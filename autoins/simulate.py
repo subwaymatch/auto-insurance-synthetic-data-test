@@ -93,23 +93,27 @@ def offense(inc: pd.DataFrame) -> np.ndarray:
 
 
 class Records:
-    """Driver incidents (violations and at-fault accidents), each with the day it became known and, for a major
-    violation, which offense it was (offense)."""
+    """Driver incidents (violations and at-fault accidents), each with the day it became known, for a major
+    violation which offense it was (offense), and for a violation its court date (population.conviction_days;
+    population.NO_CONVICTION for an accident)."""
 
     def __init__(self, inc: pd.DataFrame) -> None:
         self.parts: list[tuple] = []
         self._frame = None
-        self.add(inc.drv, inc.day, inc.kind.map(KIND), inc.known_day, offense(inc))
+        conv = inc.conviction_day if "conviction_day" in inc else None
+        self.add(inc.drv, inc.day, inc.kind.map(KIND), inc.known_day, offense(inc), conv)
 
-    def add(self, drv, day, kind, known, what=None) -> None:
-        what = np.full(len(np.asarray(drv)), -1) if what is None else what
-        self.parts.append(tuple(np.asarray(a, dtype=np.int64) for a in (drv, day, kind, known, what)))
+    def add(self, drv, day, kind, known, what=None, conv=None) -> None:
+        n = len(np.asarray(drv))
+        what = np.full(n, -1) if what is None else what
+        conv = np.full(n, population.NO_CONVICTION) if conv is None else conv
+        self.parts.append(tuple(np.asarray(a, dtype=np.int64) for a in (drv, day, kind, known, what, conv)))
         self._frame = None
 
     def frame(self) -> pd.DataFrame:
         if self._frame is None:
-            d, t, k_, kn, w = (np.concatenate(a) for a in zip(*self.parts))
-            self._frame = pd.DataFrame({"drv": d, "t": t, "k": k_, "kn": kn, "w": w})
+            d, t, k_, kn, w, cv = (np.concatenate(a) for a in zip(*self.parts))
+            self._frame = pd.DataFrame({"drv": d, "t": t, "k": k_, "kn": kn, "w": w, "c": cv})
         return self._frame
 
     @staticmethod
@@ -187,6 +191,7 @@ class Sim:
     dev: claims.Development
     recs: Records
     R_renew: np.random.Generator = None     # the renewal decisions' own draws (see _renewals)
+    R_conv: np.random.Generator = None      # court dates of the violations of drivers added during the simulation
     # Effective-dated histories, so a decision dated in the past sees the household as it stood then:
     assign: History = field(default_factory=History)    # car -> (rated driver, garaging ZIP), from the exposure rows
     marital: History = field(default_factory=History)   # driver -> married (1) or not
@@ -271,6 +276,9 @@ class Term:
     adjust_day: np.ndarray = None
     adjust_reason: np.ndarray = None
     issued_rows: pd.DataFrame = None
+    # a renewal issued before the company knew the expiring term had been cancelled (from the day after its last car was
+    # written off, the claim reported only after the renewal took effect): cancelled from its first day once known
+    voided: np.ndarray = None
 
     def __post_init__(self):
         n = len(self.s)
@@ -280,6 +288,7 @@ class Term:
         self.issued = np.full(n, np.nan) if self.issued is None else self.issued
         self.adjust_day = np.full(n, -1) if self.adjust_day is None else self.adjust_day
         self.adjust_reason = np.full(n, "", dtype=object) if self.adjust_reason is None else self.adjust_reason
+        self.voided = np.zeros(n, dtype=bool) if self.voided is None else self.voided
 
 
 def run(cfg: C.Config, ref, pop) -> Result:
@@ -296,7 +305,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
 
     sim = Sim(ref=ref, pop=pop, st=st, plan=plan, R=stream(cfg.seed, "simulate"),
               dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail")), recs=recs,
-              R_renew=stream(cfg.seed, "renewal"))
+              R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"))
     off = C.warm_up_days(cfg)
     if off > 0:
         wcal = refdata.load(replace(cfg, start=str(cal.start - np.timedelta64(off, "D")))).cal
@@ -386,6 +395,13 @@ def run(cfg: C.Config, ref, pop) -> Result:
         reason = np.where((reason == 2) & (missed < 0), 0, reason)          # no instalment left to miss inside the extract
         cday = np.where(reason == 2, np.minimum(due + grace, e - 1), cday)
         cancelled = (reason > 0) & (cday >= 0) & (cday <= V_DAY)
+        # a renewal that took effect before the company knew its expiring term had been cancelled (backdated to the day
+        # after the last car was written off, the claim reported after the renewal date: _renewals) was issued and
+        # billed; once the claim is reported it is cancelled from its first day, as the policy had ended before it
+        voided = (last_cancel[P] >= 0) if k > 0 else np.zeros(len(P), dtype=bool)
+        reason = np.where(voided, CANCEL_REASONS.index("Insured Request"), reason)
+        cday = np.where(voided, s, cday)
+        cancelled |= voided
         cancel_day, cancel_reason = np.full(n, -1), np.zeros(n, dtype=int)
         cancel_day[P[cancelled]], cancel_reason[P[cancelled]] = cday[cancelled], reason[cancelled]
         x_pol = np.zeros(n, dtype=int)
@@ -410,8 +426,10 @@ def run(cfg: C.Config, ref, pop) -> Result:
         missed_inst[P[cancelled & (reason == 2)]] = missed[cancelled & (reason == 2)]
         T = Term(s=s_all, e=e_all, x_pol=x_pol, cancel_day=cancel_day, cancel_reason=cancel_reason, rate_day=rated,
                  tenure=tenure_years, ty=ty, term_of_pol=term_of_pol, last_gone=np.full(n, -1))
+        T.voided[P[voided]] = True
+        T.cancel_known[P[voided]] = cancel_seen[P[voided]]
         if k > 0:
-            _issued_before_known(sim, T, P)
+            _issued_before_known(sim, T, P, _salvage_at_renewal(sim, T, P))
         term_rows = _simulate_term(sim, T, P, events)
 
         terms.append(pd.DataFrame(dict(
@@ -421,7 +439,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
             # the instalment whose non-payment cancelled the term (a term cancelled earlier for another reason,
             # such as its last car going, keeps that reason)
             missed_installment=np.where(cancel_reason[P] == CANCEL_REASONS.index("Non-Payment"), missed_inst[P], -1),
-            issued=T.issued[P], adjust_day=T.adjust_day[P], adjust_reason=T.adjust_reason[P])))
+            issued=T.issued[P], adjust_day=T.adjust_day[P], adjust_reason=T.adjust_reason[P], voided=T.voided[P])))
         rows.append(term_rows)
         prev_rows = term_rows if T.issued_rows is None else pd.concat([term_rows, T.issued_rows], ignore_index=True)
         if T.issued_rows is not None:
@@ -482,30 +500,63 @@ def offer_due(active, cancelled, cancel_seen, offer_day) -> np.ndarray:
     return active | ((cancelled >= 0) & (np.maximum(cancelled, cancel_seen) > offer_day))
 
 
-def _issued_before_known(sim: Sim, T: Term, P: np.ndarray) -> None:
+PHYSICAL_DAMAGE = ("has_coll", "has_comp", "full_glass", "has_rent", "has_tow")
+SALVAGE_ADJUSTMENT = "Physical Damage Removed (Salvage Title)"
+
+
+def _salvage_at_renewal(sim: Sim, T: Term, P: np.ndarray) -> np.ndarray:
+    """A car its owner kept after a total loss is on a salvage title: it loses its physical damage cover at the
+    renewal, once the company knows of the loss (the claim's first notice). Known by the day the renewal was rated (its
+    offer, or a revision after a later household change), the renewal is written without that cover; reported after,
+    but by the valuation date, the renewal is issued with it and adjusted back to its start on the report day
+    (_issued_before_known, which this returns those cars for); not reported by then, the company does not know: the
+    car keeps its cover and, a wreck no one drives, has no further losses (as a car lost in a claim not yet reported)."""
+    v, V_DAY = sim.st.v, sim.ref.cal.valuation_day
+    on = np.zeros(len(T.s), dtype=bool)
+    on[P] = True
+    vp = v["pol"]
+    pd_on = np.zeros(len(vp), dtype=bool)
+    for c in PHYSICAL_DAMAGE:
+        pd_on |= v[c]
+    cars = np.flatnonzero(on[vp] & v["active"] & v["salvage_title"] & pd_on & (v["salvage_day"] < T.s[vp]))
+    known = v["salvage_known"][cars]
+    now, unknown = cars[known <= T.rate_day[vp[cars]]], cars[known > V_DAY]
+    for c in PHYSICAL_DAMAGE:
+        v[c][now] = False
+    v["lost_unknown"][unknown] = True
+    return cars[(known > T.rate_day[vp[cars]]) & (known <= V_DAY)]
+
+
+def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray = None) -> None:
     """A renewal is issued from the policy as the company knew it on the term's rating day. A car written off before
     the renewal took effect whose claim is reported only after that day (by the valuation date) was still on the
     policy as far as the company knew: the renewal is written with it, and with the other cars as they then stood
-    (the drivers assigned to them, their multi-car discount), and billed for that. Once the claim is reported, the
-    term is re-rated back to its start without the lost car: its rows (which hold no lost car, so it has no exposure
-    after the loss) are rated on the report day, and the difference is an endorsement effective on the term's first
-    day, booked then (tables._transactions), which billing reconciles. Sets T.issued (the full-term premium as
-    written), T.adjust_day, T.adjust_reason and T.rate_from for those policies."""
+    (the drivers assigned to them, their multi-car discount), and billed for that. So is a car its owner kept after a
+    total loss reported after that day (`salvage`, from _salvage_at_renewal), with its physical damage cover. Once
+    the claim is reported, the term is re-rated back to its start without the lost car, or without the kept car's
+    physical damage cover: its rows (which hold no lost car, so it has no exposure after the loss) are rated on the
+    report day, and the difference is an endorsement effective on the term's first day, booked then
+    (tables._transactions), which billing reconciles. A renewal voided because the expiring term had ended (T.voided:
+    its last car written off, reported after the renewal date) has no rows: the cancellation from its first day returns
+    the premium written instead. Sets T.issued (the full-term premium as written), T.adjust_day, T.adjust_reason
+    and T.rate_from for those policies, and T.issued_rows."""
     st, v, drv = sim.st, sim.st.v, sim.pop.drv
     n = len(T.s)
     on = np.zeros(n, dtype=bool)
     on[P] = True
     vp = v["pol"]
+    salvage = np.zeros(0, dtype=int) if salvage is None else salvage
     wreck = np.isin(v["removal_reason"], [REMOVAL_REASONS.index("Total Loss"), REMOVAL_REASONS.index("Destroyed or Stolen")])
     lost = np.flatnonzero(on[vp] & ~v["active"] & wreck & (v["removed_day"] >= 0) & (v["removed_day"] <= T.s[vp])
                           & (v["removal_known"] > T.rate_day[vp]) & (v["removal_known"] <= sim.ref.cal.valuation_day))
-    if len(lost) == 0:
+    if len(lost) == 0 and len(salvage) == 0:
         return
-    pols = np.unique(vp[lost])
+    pols = np.unique(np.r_[vp[lost], vp[salvage]])
     mine = np.zeros(n, dtype=bool)
     mine[pols] = True
     kept = np.flatnonzero(mine[vp] & v["active"] & (v["added_day"] <= T.s[vp]))
-    # the policy as issued: the lost cars back on it, their drivers counted as having a car
+    # the policy as issued: the lost cars back on it, their drivers counted as having a car (and the kept wrecks still
+    # with their physical damage cover)
     saved = v["active"][lost].copy(), v["removed_day"][lost].copy()
     assigned = drv.assigned.to_numpy().copy()
     v["active"][lost], v["removed_day"][lost] = True, -1
@@ -520,9 +571,11 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray) -> None:
         prem, cd, _ = _premium(sim, V, s, s, points, acc, T.tenure[p_], T.ty[p_])
         p = st.p
         # the term's first rows as written (superseded at once, from its first day, once the report came): what an
-        # offer made before the report saw (evaluate_offers), never published
+        # offer made before the report saw (evaluate_offers), never published. A voided renewal's run, as far as the
+        # company knew, until the report
         T.issued_rows = pd.DataFrame(dict(
-            term=T.term_of_pol[p_], pol=p_, veh=V, drv=v["primary_drv"][V], s=s, x=s, gone_known=-1, rated_on=T.rate_day[p_],
+            term=T.term_of_pol[p_], pol=p_, veh=V, drv=v["primary_drv"][V], s=s, x=s,
+            gone_known=np.where(T.voided[p_], T.cancel_known[p_], -1), rated_on=T.rate_day[p_],
             issued=True,
             zi=v["zi"][V], married=cd["married"], homeowner=cd["homeowner"], multi_car=cd["multi_car"],
             occasional_youthful=cd["occasional_youthful"], reported_miles=v["reported_miles"][V], use=v["use"][V],
@@ -534,14 +587,20 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray) -> None:
     finally:
         v["active"][lost], v["removed_day"][lost] = saved
         drv["assigned"] = assigned
+    # the renewal as it runs: the kept wrecks without physical damage cover
+    for c in PHYSICAL_DAMAGE:
+        v[c][salvage] = False
     T.issued[pols] = np.bincount(p_, sum(prem.values()), n)[pols]
     known = np.full(n, -1)
     np.maximum.at(known, vp[lost], v["removal_known"][lost])
-    T.adjust_day[pols] = known[pols]
-    T.rate_from[pols] = np.maximum(T.rate_from[pols], known[pols])
-    why = np.full(n, "", dtype=object)
-    why[vp[lost]] = "Vehicle Removed (" + np.array(REMOVAL_REASONS, dtype=object)[v["removal_reason"][lost]] + ")"
-    T.adjust_reason[pols] = why[pols]
+    np.maximum.at(known, vp[salvage], v["salvage_known"][salvage])
+    adjusted = pols[~T.voided[pols]]
+    T.adjust_day[adjusted] = known[adjusted]
+    T.rate_from[adjusted] = np.maximum(T.rate_from[adjusted], known[adjusted])
+    why = pd.Series(np.r_["Vehicle Removed (" + np.array(REMOVAL_REASONS, dtype=object)[v["removal_reason"][lost]] + ")",
+                          np.full(len(salvage), SALVAGE_ADJUSTMENT, dtype=object)]).groupby(np.r_[vp[lost], vp[salvage]]).agg(
+        lambda x: "; ".join(dict.fromkeys(x)))
+    T.adjust_reason[adjusted] = why.reindex(adjusted).to_numpy()
 
 
 # ----------------------------------------------------------------------------------------- one term
@@ -684,9 +743,11 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
     vp = v["pol"][V]
     b = nb[vp]
     dr = v["primary_drv"][V]
-    # a change is rated with what is known that day (a write-off's removal, backdated, once the company knows of it)
+    # a change is rated with what is known that day (a write-off's removal, backdated, once the company knows of it).
+    # A term's first rows re-rated back to its start on a later report (_issued_before_known) keep the driving record
+    # as known when the term was rated: the adjustment changes only what the report concerns (the car, or its cover)
     asof = np.where(a == T.s[vp], np.maximum(T.rate_day[vp], T.rate_from[vp]), np.maximum(a, T.rate_from[vp]))
-    points, _, acc = sim.recs.for_rows(dr, a, asof)
+    points, _, acc = sim.recs.for_rows(dr, a, np.where(a == T.s[vp], T.rate_day[vp], asof))
     prem, cd, fair = _premium(sim, V, a, T.s[vp], points, acc, T.tenure[vp], T.ty[vp])
     ctx = truth.context(st, cal, V, a, b)
     watched = np.where(v["tele_on"][V], telematics.BEHAVIOUR_FACTOR, 1.0)     # drivers take more care while monitored
@@ -749,6 +810,8 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         kept = occ.occ.isin(feat.occ[feat.retained.to_numpy().astype(bool)])
         v["salvage_title"][V[occ.vrow[kept].to_numpy()]] = True      # owner kept a paid total loss
         v["salvage_day"][V[occ.vrow[kept].to_numpy()]] = occ.day[kept].to_numpy()
+        # (which the company learns of at the claim's first notice: _salvage_at_renewal)
+        v["salvage_known"][V[occ.vrow[kept].to_numpy()]] = occ.notice[kept].to_numpy()
         v["ownership"][V[occ.vrow[kept].to_numpy()]] = "Owned"        # the settlement paid off any loan or lease on it
         occ["term"] = T.term_of_pol[occ.pol.to_numpy()]
         occ["row"] = row_ids[occ.pop("vrow").to_numpy()]
@@ -1237,6 +1300,9 @@ CHANNEL_RETENTION = np.array([C.CHANNEL_RETENTION[c] for c in C.CHANNELS])
 
 MATURE_YEARS = 5                # 215 ILCS 5/143.19.1: a policy in force this long is non-renewed only on listed grounds
 SERIOUS = ("DUI", "Leaving the scene")       # convictions in the 36 months before the notice: 143.19.1(e)(5)
+# the statute's windows, in calendar months back from the notice: a conviction for one of SERIOUS (e)(5); a license under
+# suspension (e)(1); convictions for three or more moving violations (e)(5)
+STATUTE_MONTHS = {"conviction": 36, "suspension": 12, "violations": 12}
 REVIEW_RULES = ["Two at-fault accidents in three years", "Two major violations in three years",
                 "An at-fault accident and a major violation in three years"]
 GROUNDS = ["{} conviction within 36 months (215 ILCS 5/143.19.1(e)(5))",
@@ -1249,9 +1315,9 @@ def underwriting_grounds(sim: Sim, pols: np.ndarray, offer_day: np.ndarray, eff:
     a driver on the policy that day with two or more at-fault accidents, two or more major violations, or one of each,
     dated in the three years before the renewal and known by then, flags the policy. A policy in force five years or
     more (completed years since it was first written, on the notice day) may be non-renewed only on the grounds 215
-    ILCS 5/143.19.1 lists, so its driver must also have one the record shows: a DUI or leaving-the-scene conviction in
-    the 36 months before the notice, a license under suspension in the 12 months before it (driving while
-    suspended), or three or more moving violations in those 12 months. (The 60-day notice that lets an insurer
+    ILCS 5/143.19.1 lists, so its driver must also have one the record shows: a DUI or leaving-the-scene conviction
+    (its court date) in the 36 calendar months before the notice, a license under suspension in the 12 months before
+    it (driving while suspended), or convictions for three or more moving violations in those 12 months. (The 60-day notice that lets an insurer
     non-renew such a policy without a listed ground is not modeled: those policies are renewed.) Returns, aligned
     with pols: flag, the reason, and the driver and incident (day, kind) the reason rests on (-1 where not
     flagged); for a mature policy, the incident is the one that gives the statutory ground."""
@@ -1265,7 +1331,7 @@ def underwriting_grounds(sim: Sim, pols: np.ndarray, offer_day: np.ndarray, eff:
     on = (j_d >= 0) & (drv.added_day.to_numpy() <= o_d) & ((rem < 0) | (rem > o_d))
     f = sim.recs.frame()
     f = f[on[f.drv.to_numpy()]]
-    d, t, k_, kn, w = (f[c].to_numpy() for c in ("drv", "t", "k", "kn", "w"))
+    d, t, k_, kn, w, cv = (f[c].to_numpy() for c in ("drv", "t", "k", "kn", "w", "c"))
     j = j_d[d]
     o, e = offer_day[j], eff[j]
     known = kn <= o
@@ -1274,11 +1340,17 @@ def underwriting_grounds(sim: Sim, pols: np.ndarray, offer_day: np.ndarray, eff:
     acc = np.bincount(d[in3 & (k_ == 2)], minlength=nd)
     maj = np.bincount(d[in3 & (k_ == 1)], minlength=nd)
     rule = np.select([acc >= 2, maj >= 2, (acc >= 1) & (maj >= 1)], [0, 1, 2], -1)
-    # the statutory grounds, from the notice day back
+    # the statutory grounds, from the notice day back in calendar months (fewer than n completed months from the event
+    # to the notice: completed_months): a conviction (the court date the driving record shows) in the 36 months before
+    # the notice, a license under suspension in the 12 before it (the day the driver was caught driving on it), or
+    # convictions for three or more moving violations in those 12 months; each known to the company by the notice day
+    convicted = known & (cv > population.NO_CONVICTION) & (cv <= o)
+    within = lambda day, n: cal.months_since(o, day) < n
     serious = np.isin(w, [C.MAJOR_VIOLATIONS.index(x) for x in SERIOUS])
-    g_conv = known & (k_ == 1) & serious & (t > o - 3 * 365)
-    g_susp = known & (k_ == 1) & (w == C.MAJOR_VIOLATIONS.index("Driving while suspended")) & (t > o - 365)
-    year = known & (k_ <= 1) & (t > o - 365)
+    g_conv = convicted & (k_ == 1) & serious & within(cv, STATUTE_MONTHS["conviction"])
+    g_susp = known & (k_ == 1) & (w == C.MAJOR_VIOLATIONS.index("Driving while suspended")) & (t <= o) \
+        & within(t, STATUTE_MONTHS["suspension"])
+    year = convicted & (k_ <= 1) & within(cv, STATUTE_MONTHS["violations"])
     g_three = year & (np.bincount(d[year], minlength=nd)[d] >= 3)
     ground = np.select([g_conv, g_susp, g_three], [0, 1, 2], -1)
     mature = cal.age(offer_day, sim.st.p["inception_day"][pols]) >= MATURE_YEARS
@@ -1427,10 +1499,14 @@ def _renewals(sim: Sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_t
     # cancelled after the offer, or before it but known only after it (a last-car cancellation backdated to a write-off
     # reported later): the offer was sent all the same (offer days can fall before the start: negative)
     seen = last_cancel if cancel_seen is None else np.maximum(last_cancel, cancel_seen)
-    cancelled = (last_cancel[P] >= 0) & (seen[P] > o)
+    cancelled = (last_cancel[P] >= 0) & (seen[P] > o) & (seen[P] <= eff)
+    # ... known only after the renewal date: the renewal was decided as the policy then stood, with the car still on
+    # it as far as anyone at the company knew (the customer's decision stands; run cancels a renewal that took effect
+    # from its first day once the claim is reported)
+    late = (last_cancel[P] >= 0) & (seen[P] > eff)
     has_car = np.bincount(v["pol"][v["active"]], minlength=n) > 0
     has_car[v["pol"][sim.pending]] = True
-    outcome = np.select([cancelled, company, eff > V_DAY, (u_stay >= p_accept) | ~has_car[P]],
+    outcome = np.select([cancelled, company, eff > V_DAY, (u_stay >= p_accept) | ~(has_car[P] | late)],
                         ["Canceled Before Renewal", "Company Non-Renewal", "Pending", "Insured Did Not Renew"], "Renewed")
     renew = outcome == "Renewed"
     # a household change after the offer re-rates a renewal still to come: a revised offer (for a renewal that takes
@@ -1442,8 +1518,10 @@ def _renewals(sim: Sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_t
     joined_now, offered_now = np.isin(P, joined), np.isin(P, offered)
     out = ~renew & (outcome != "Pending")
     tl = sim.tele
-    tl.end(P[out & joined_now], s_all[P[out & joined_now]], "", st, void=True)
-    gone = P[out & ~cancelled]
+    # (an opt-in on a renewal cancelled from its first day never started either)
+    never = (out | (renew & late)) & joined_now
+    tl.end(P[never], s_all[P[never]], "", st, void=True)
+    gone = P[out & ~cancelled & ~late]          # (a cancelled policy's enrolment ends on its cancellation day: run)
     tl.end(gone, s_all[gone], "Policy Ended", st)
     off = pd.DataFrame(dict(
         pol=P, exp_term=last_term[P], offer_day=o, eff=eff, n_veh=ev["n_veh"], expiring=ev["expiring"],
@@ -1870,8 +1948,9 @@ def _new_drivers(sim: Sim, pol, day, role, age, male, licensed, marital) -> np.n
         inc.append(population.prior_accidents(R, new.assign(assigned=True), t0, day, day, hazard, cal))
     inc = pd.concat(inc, ignore_index=True)
     inc["pol"] = sim.pop.drv.pol.to_numpy()[inc.drv.to_numpy()]
+    inc["conviction_day"] = population.conviction_days(sim.R_conv, cal, inc)
     sim.pop.incidents = pd.concat([sim.pop.incidents, inc[sim.pop.incidents.columns]], ignore_index=True)
-    sim.recs.add(inc.drv, inc.day, inc.kind.map(KIND), inc.known_day, offense(inc))
+    sim.recs.add(inc.drv, inc.day, inc.kind.map(KIND), inc.known_day, offense(inc), inc.conviction_day)
     return ids
 
 
@@ -1944,6 +2023,7 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
     new["added_day"], new["removed_day"], new["active"] = day, -1, True
     new["removal_reason"], new["replaces"], new["salvage_title"] = 0, -1, False
     new["salvage_day"], new["removal_known"], new["lost_unknown"] = -10 ** 9, -1, False
+    new["salvage_known"] = -1
     st.add_vehicles(new)
     np.add.at(p["n_veh"], pol, 1)
 
@@ -2015,15 +2095,13 @@ def _miles_then(sim: Sim, car, s, e) -> np.ndarray:
 
 
 def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndarray, change: np.ndarray) -> None:
-    """Coverage changes at renewal: salvage-title cars lose physical damage cover, loans are paid off, older
-    owned cars drop collision, and after a large increase some customers raise their deductibles."""
+    """The customers' coverage changes at renewal: loans are paid off, older owned cars drop collision, and after a
+    large increase some customers raise their deductibles. (A car on a salvage title is not among them: it loses its
+    physical damage cover once the company knows of it, _salvage_at_renewal.)"""
     st, R, cal = sim.st, sim.R, sim.ref.cal
     v = st.v
-    idx = np.flatnonzero(v["active"] & renewing[v["pol"]])
+    idx = np.flatnonzero(v["active"] & renewing[v["pol"]] & ~v["salvage_title"])
     pol = v["pol"][idx]
-    salvage = idx[v["salvage_title"][idx]]
-    for c in ("has_coll", "has_comp", "full_glass", "has_rent", "has_tow"):
-        v[c][salvage] = False
     paid_off = idx[(v["ownership"][idx] == "Financed") & (R.random(len(idx)) < 1 - np.exp(-ty[pol] / C.LOAN_YEARS))]
     v["ownership"][paid_off] = "Owned"
     age = cal.year_frac(s_all[pol]) - v["model_year"][idx]
@@ -2091,4 +2169,5 @@ def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFra
     new["added_day"], new["removed_day"], new["active"] = day, -1, True
     new["removal_reason"], new["replaces"], new["salvage_title"] = 0, old, False
     new["salvage_day"], new["removal_known"], new["lost_unknown"] = -10 ** 9, -1, False
+    new["salvage_known"] = -1
     return new

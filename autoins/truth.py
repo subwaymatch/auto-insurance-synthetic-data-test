@@ -517,6 +517,23 @@ def _pick_driver(c, key, vi, rng):
     return c["u_drv"][np.searchsorted(c[key], q)]
 
 
+def number_claimants(feat: pd.DataFrame) -> pd.DataFrame:
+    """Number each injured person once within a claim (an occurrence), so that one claimant number is one person on
+    every coverage they claim under. The insured car's people come first, as uninsured motorist and medical payments
+    claims already number them alike: the driver 1, the household's listed drivers riding along 2 and up, then the
+    car's other occupants. Bodily injury claimants, people outside the car, are numbered after the last of them on the
+    claim, so the insured driver's medical payments claim and a third party's bodily injury claim never share a
+    number. Other coverages keep claimant 1."""
+    if len(feat) == 0:
+        return feat
+    occ, cvg, k = feat.occ.to_numpy(), feat.cvg.to_numpy(), feat.claimant.to_numpy().astype(np.int64)
+    own = np.isin(cvg, ["UM", "MED"])
+    last_own = pd.Series(k[own]).groupby(occ[own]).max()
+    offset = last_own.reindex(occ).fillna(0).to_numpy().astype(np.int64)
+    feat["claimant"] = np.where(cvg == "BI", k + offset, k)
+    return feat
+
+
 def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_offset: int):
     """Simulate losses for the vehicles in context c. Returns (occurrences, features, wrecks, crash deaths, next
     occurrence id). A crash death (occ, vrow, pol, drv, day, death_delay) is a listed driver killed in a crash, at
@@ -888,7 +905,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         comp_features(peril, vi, np.full(len(vi), d), cat=i)
 
     occ = pd.concat(occs, ignore_index=True) if occs else pd.DataFrame()
-    feat = pd.concat(feats, ignore_index=True) if feats else pd.DataFrame()
+    feat = number_claimants(pd.concat(feats, ignore_index=True)) if feats else pd.DataFrame()
     # the insured who died in a crash: the death stands whether or not anything is claimed for it
     dead = pd.concat(died, ignore_index=True) if died else pd.DataFrame(dict(occ=[], victim=[], death_delay=[]))
     cols = ["occ", "vrow", "pol", "drv", "day", "death_delay"]

@@ -211,6 +211,21 @@ def _pick_vendor(v: pd.DataFrame, vtype: str, zi: np.ndarray, ref, r: np.random.
     return c.vendor.to_numpy()[k]
 
 
+def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray) -> np.ndarray:
+    """Which person each feature pays (0, 1, ...): the same person for every coverage they claim under on one claim. An
+    injury claimant is one person by their number within the claim (truth.number_claimants: the insured car's people
+    first, so a driver's medical payments and uninsured motorist claims share one, and bodily injury claimants after
+    them); the owner of the other property, paid under property damage liability, is the claim's first bodily injury
+    claimant when there is one (the other driver), else a person of their own. People outside the car (bodily injury,
+    property damage) are never one of the car's own."""
+    num = np.asarray(claimant).astype(np.int64)
+    bi, pd_ = cvg == "BI", cvg == "PD"
+    first_bi = pd.Series(num[bi]).groupby(np.asarray(claim_id)[bi]).min()
+    num = np.where(pd_, first_bi.reindex(claim_id).fillna(0).to_numpy().astype(np.int64), num)
+    side = np.isin(cvg, ["BI", "PD"]).astype(np.int64)
+    return pd.MultiIndex.from_arrays([np.asarray(claim_id), side, num]).factorize()[0]
+
+
 def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, claims: pd.DataFrame, office: np.ndarray,
             claim_zi: np.ndarray, insured_name: np.ndarray, party_name: np.ndarray, close_day: np.ndarray, emp: pd.DataFrame,
             desks: pd.DataFrame, vend: pd.DataFrame) -> tuple[dict, np.ndarray]:
@@ -277,7 +292,7 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     vendor[m] = _pick_vendor(vend, "Plaintiff Law Firm", zi[m], ref, R)
 
     # claimants are people: the same person for every coverage they claim under on one claim
-    who = pd.MultiIndex.from_arrays([f.claim_id.to_numpy(), f.claimant.to_numpy()]).factorize()[0]
+    who = claimant_person(f.claim_id.to_numpy(), cvg, f.claimant.to_numpy())
     n_who = who.max() + 1 if nF else 0
     first_zi = np.zeros(n_who, dtype=np.int64)
     first_zi[who] = zi

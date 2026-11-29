@@ -88,6 +88,18 @@ def completed_years(start, day, birth_day) -> np.ndarray:
     return (year(d) - year(b) - (md(d) < md(b))).astype(np.int64)
 
 
+def completed_months(start, day, since) -> np.ndarray:
+    """Whole calendar months completed between `since` and `day` (day numbers from `start`), counted as completed_years
+    counts years: a month is completed on the same day of the month, or, when that month is shorter, on the 1st of the
+    month after (31 January is a month old on 1 March; 29 February 2024 twelve months old on 1 March 2025). An event
+    falls in "the n months preceding" a day when fewer than n months are completed from it to that day."""
+    d = start + np.asarray(day).astype("timedelta64[D]")
+    b = start + np.asarray(since).astype("timedelta64[D]")
+    month = lambda x: x.astype("M8[M]").astype(np.int64)
+    dom = lambda x: (x.astype("M8[D]") - x.astype("M8[M]")).astype(np.int64)
+    return (month(d) - month(b) - (dom(d) < dom(b))).astype(np.int64)
+
+
 @dataclass
 class Calendar:
     """Day 0 is the start date. Arrays are indexed by day number."""
@@ -109,6 +121,10 @@ class Calendar:
     def age(self, day, birth_day) -> np.ndarray:
         """Whole years completed on `day` since `birth_day` (completed_years)."""
         return completed_years(self.start, day, birth_day)
+
+    def months_since(self, day, since) -> np.ndarray:
+        """Whole calendar months completed on `day` since `since` (completed_months)."""
+        return completed_months(self.start, day, since)
 
     # ---- the working calendar. Day numbers may be negative (before the start) or beyond the horizon.
     def weekday(self, day) -> np.ndarray:

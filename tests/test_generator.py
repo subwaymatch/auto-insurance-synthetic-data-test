@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import release_formats  # noqa: E402
 import validate  # noqa: E402
 from autoins import config as C  # noqa: E402
-from autoins import billing, claims, identifiers, ledger, market, names, population, quotes, rating, refdata, schema, simulate, telematics, truth  # noqa: E402
+from autoins import billing, claims, identifiers, ledger, market, names, payments, population, quotes, rating, refdata, schema, simulate, tables, telematics, truth  # noqa: E402
 from autoins.claims import SUIT_LIMIT_DAYS, chargeable_days, litigation_timeline  # noqa: E402
 from autoins.pipeline import generate  # noqa: E402
 from autoins.refdata import Calendar  # noqa: E402
@@ -1292,6 +1292,9 @@ class WriteOffChronologyTest(unittest.TestCase):
         o = t["renewal_offer"][t["renewal_offer"]["outcome"] == "Renewed"]
         c = self.writeoffs().merge(o, on="policy_id")
         c = c[(c["removed_date"] <= c["renewal_effective_date"]) & (c["renewal_effective_date"] < c["known"])]
+        # (a renewal of a policy that had ended before it, its last car written off, is cancelled instead: PairedRenewalTest)
+        flat = t["policy_term"].loc[t["policy_term"]["cancel_date"] == t["policy_term"]["effective_date"], "policy_term_id"]
+        c = c[~c["renewal_policy_term_id"].isin(flat)]
         self.assertGreater(len(c), 0)
         for _, x in c.iterrows():
             term_id = int(x["renewal_policy_term_id"])
@@ -1321,7 +1324,9 @@ class WriteOffChronologyTest(unittest.TestCase):
         o = t["renewal_offer"].set_index("expiring_policy_term_id")
         c = c[c["policy_term_id"].isin(o.index)]
         offer_day = o.loc[c["policy_term_id"], "offer_date"].to_numpy()
-        c = c[(c["cancel_date"].to_numpy() <= offer_day) & (c["known"].to_numpy() > offer_day)]   # backdated past the offer
+        eff = o.loc[c["policy_term_id"], "renewal_effective_date"].to_numpy()
+        # backdated past the offer, and known by the renewal date (after it, the renewal is decided: PairedRenewalTest)
+        c = c[(c["cancel_date"].to_numpy() <= offer_day) & (c["known"].to_numpy() > offer_day) & (c["known"].to_numpy() <= eff)]
         self.assertGreater(len(c), 0)
         self.assertTrue((o.loc[c["policy_term_id"], "outcome"] == "Canceled Before Renewal").all())
 
@@ -1329,28 +1334,289 @@ class WriteOffChronologyTest(unittest.TestCase):
         rep, out = validate.Report(), io.StringIO()
         with contextlib.redirect_stdout(out):
             validate.integrity_audit_v1111(rep, self.t, np.datetime64(self.valuation))
+            validate.integrity_audit_v1112(rep, self.t, np.datetime64(self.valuation))
         self.assertEqual(rep.failures, 0, out.getvalue())
+
+
+@contextlib.contextmanager
+def _moved(notice=None, force=None):
+    """Run the generator with one loss's first notice moved ({(vehicle, loss day): notice day}) and some renewal
+    decisions' draws set ({(draw, policy): value}; simulate._renewals takes two draws per pass, the company's then the
+    customer's): everything else is drawn as before."""
+    first_notice, stream = claims.first_notice, simulate.stream
+
+    def moved(cal, occ, R):
+        out = first_notice(cal, occ, R)
+        for (veh, day), n in (notice or {}).items():
+            out = np.where((occ.veh.to_numpy() == veh) & (occ.day.to_numpy() == day), n, out)
+        return out
+
+    class Decisions:
+        def __init__(self, base):
+            self.base, self.draws = base, 0
+
+        def random(self, n):
+            x = self.base.random(n)
+            for (draw, pol), value in (force or {}).items():
+                if draw == self.draws:
+                    x[pol] = value
+            self.draws += 1
+            return x
+
+    claims.first_notice = moved
+    simulate.stream = lambda seed, name: Decisions(stream(seed, name)) if name == "renewal" else stream(seed, name)
+    try:
+        yield
+    finally:
+        claims.first_notice, simulate.stream = first_notice, stream
+
+
+class PairedRenewalTest(unittest.TestCase):
+    """The audit of v1.1.12's paired fixtures, on one book (seed 13, 3,000 policies) run again with one claim's first
+    notice moved and, for the second, the customer's decision set. The tables are read before their keys are
+    renumbered, so a policy is 1,000,001 plus its index and a vehicle or a term 1 plus its own.
+
+    A retained wreck (a one-car, paid-in-full policy whose owner kept the car the company paid as a total loss before
+    the renewal offer): reported before the offer, the renewal is written without physical damage cover; reported
+    between the offer and the renewal date, or after the renewal date, it is written, booked and billed with the cover,
+    the same bill either way, and adjusted back to its start once reported.
+
+    A last-car cancellation (a one-car policy cancelled from the day after its only car was written off): reported
+    between the offer and the renewal date, the offer ends 'Canceled Before Renewal'; reported after the renewal date,
+    the customer's decision stands: a renewal taken is issued, booked and billed, then cancelled from its first day on
+    the report; one declined is not renewed."""
+
+    @staticmethod
+    def book(notice=None, force=None):
+        cfg = replace(C.Config(), n_policies=3000, seed=13)
+        with _moved(notice, force):
+            ref = refdata.load(cfg)
+            pop = population.build(cfg, ref)
+            res = simulate.run(cfg, ref, pop)
+            T, _ = tables.build(cfg, ref, pop, res, claims.develop(cfg, ref, res))
+        return res, T, ref.cal
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        res, T, cal = cls.book()
+        cls.date = lambda _, d: str(cal.start + np.timedelta64(int(d), "D"))
+        occ, feat, off, terms = res.occ, res.feat, res.offers, res.terms
+        v, p = res.sim.st.v, res.sim.st.p
+        n_veh = pd.Series(v["pol"]).value_counts()
+        # the retained wreck
+        kept = feat.retained.astype(bool) & feat.total.astype(bool) & feat.cvg.isin(["COLL", "COMP"])
+        w = occ[occ.occ.isin(feat.occ[kept])].merge(off, left_on=["pol", "term"], right_on=["pol", "exp_term"])
+        w = w[(w.day < w.offer_day) & (w.report_day < w.offer_day) & (w.outcome == "Renewed")
+              & (n_veh.reindex(w.pol).to_numpy() == 1) & (p["pay_plan"][w.pol] == 0)]
+        assert len(w), "no retained wreck to move"
+        cls.w = w.iloc[0]
+        # the last-car cancellation, reported between its offer and the renewal date
+        c = terms[(terms.cancel_reason == "Insured Request") & (terms.cancel_known > terms.cancel_day)].drop(columns="offer_day")
+        c = c.merge(off, left_on=["pol", "term"], right_on=["pol", "exp_term"])
+        c = c[(c.cancel_day <= c.offer_day) & (c.cancel_known > c.offer_day) & (c.cancel_known <= c.eff)
+              & (n_veh.reindex(c.pol).to_numpy() == 1)]
+        assert len(c), "no last-car cancellation to move"
+        cls.c = c.iloc[0]
+        car = int(np.flatnonzero(v["pol"] == cls.c.pol)[0])
+        cls.c_veh, cls.c_loss = car, int(cls.c.cancel_day) - 1
+        w_ = cls.w
+        cls.w_notice = {"before": int(w_.report_day), "between": int((w_.offer_day + w_.eff) // 2), "after": int(w_.eff) + 40}
+        cls.wreck = {"before": T}
+        for case in ("between", "after"):
+            cls.wreck[case] = cls.book({(int(w_.veh), int(w_.day)): cls.w_notice[case]})[1]
+        cls.c_notice = int(cls.c.eff) + 25
+        k = int(cls.c.k)
+        moved = {(car, cls.c_loss): cls.c_notice}
+        decide = lambda u: {(2 * (k - 1), int(cls.c.pol)): 0.999999, (2 * (k - 1) + 1, int(cls.c.pol)): u}
+        cls.last = {"control": T, "accept": cls.book(moved, decide(0.0))[1], "decline": cls.book(moved, decide(0.999999))[1]}
+
+    def renewal(self, T, pol, eff):
+        t = T["policy_term"]
+        return t[(t["policy_id"] == 1_000_001 + pol) & (t["effective_date"] == self.date(eff))]
+
+    def reconciled(self, T, tid):
+        tx = T["premium_transaction"]
+        inv, rec = T["billing_invoice"], T["billing_receipt"]
+        billed = inv.loc[(inv["policy_term_id"] == tid) & (inv["invoice_status"] != "Canceled"), "premium_amount"].sum()
+        refunded = -rec.loc[(rec["policy_term_id"] == tid) & (rec["receipt_type"] == "Refund"), "amount"].sum()
+        return round(billed - refunded - tx.loc[tx["policy_term_id"] == tid, "written_premium"].sum(), 2) == 0
+
+    def test_a_retained_wreck_is_billed_as_known(self):
+        w, salvage = self.w, simulate.SALVAGE_ADJUSTMENT
+        seen = {}
+        for case, T in self.wreck.items():
+            notice = self.date(self.w_notice[case])
+            term = self.renewal(T, int(w.pol), int(w.eff))
+            self.assertEqual(len(term), 1, case)
+            term = term.iloc[0]
+            tid = term["policy_term_id"]
+            clm = T["claim"][(T["claim"]["insured_vehicle_id"] == int(w.veh) + 1) & (T["claim"]["loss_date"] == self.date(w.day))]
+            self.assertEqual(clm["report_date"].tolist(), [notice], case)
+            tx = T["premium_transaction"][T["premium_transaction"]["policy_term_id"] == tid]
+            ren = tx[tx["transaction_type"] == "Renewal"].iloc[0]
+            adj = tx[(tx["transaction_type"] == "Endorsement") & tx["change_reason"].str.contains(salvage, regex=False)]
+            bill = T["billing_invoice"][(T["billing_invoice"]["policy_term_id"] == tid) & (T["billing_invoice"]["installment_number"] == 1)].iloc[0]
+            rows = T["exposure"][(T["exposure"]["policy_term_id"] == tid) & (T["exposure"]["endorsement_number"] == 0)]
+            car = rows[rows["insured_vehicle_id"] == int(w.veh) + 1].iloc[0]
+            # the renewal runs without physical damage cover on the wreck, whenever it was reported
+            self.assertEqual((car["collision_premium"], car["comprehensive_premium"]), (0, 0), case)
+            self.assertEqual(bill["invoice_type"], "Paid in Full")
+            self.assertAlmostEqual(bill["premium_amount"], term["written_premium"], places=2)
+            self.assertLess(ren["processed_date"], self.date(w.eff))
+            self.assertTrue(self.reconciled(T, tid), case)
+            if case == "before":
+                # known when it was rated: written without the cover, nothing to adjust
+                self.assertEqual(len(adj), 0)
+                self.assertAlmostEqual(rows["total_premium"].sum(), term["written_premium"], places=2)
+                continue
+            # reported after the bill went out: written and billed with the cover, adjusted once reported
+            self.assertLess(bill["issue_date"], notice, case)
+            self.assertLess(ren["processed_date"], notice, case)
+            self.assertEqual(len(adj), 1, case)
+            adj = adj.iloc[0]
+            self.assertEqual(adj["effective_date"], self.date(w.eff))
+            self.assertGreaterEqual(adj["processed_date"], notice)
+            self.assertLess(adj["written_premium"], 0)
+            self.assertAlmostEqual(adj["written_premium"], rows["total_premium"].sum() - term["written_premium"], places=2)
+            self.assertTrue((rows["rating_date"] >= notice).all(), case)
+            seen[case] = (bill["issue_date"], bill["premium_amount"], ren["processed_date"], ren["written_premium"])
+        # moving the report from before the renewal date to after it leaves the bill already sent as it was
+        self.assertEqual(seen["between"], seen["after"])
+
+    def test_a_last_car_cancellation_reported_after_the_renewal_date(self):
+        c, loss, notice = self.c, self.c_loss, self.date(self.c_notice)
+        pid = 1_000_001 + int(c.pol)
+        for case, T in self.last.items():
+            t = T["policy_term"]
+            exp = t[(t["policy_id"] == pid) & (t["expiration_date"] == self.date(c.eff))].iloc[0]
+            offer = T["renewal_offer"][T["renewal_offer"]["expiring_policy_term_id"] == exp["policy_term_id"]].iloc[0]
+            renewal = self.renewal(T, int(c.pol), int(c.eff))
+            # the car's cover ends the day after the loss, and the expiring term is cancelled from then, once reported
+            car = T["exposure"][T["exposure"]["insured_vehicle_id"] == self.c_veh + 1]
+            self.assertEqual(car["coverage_end_date"].max(), self.date(loss + 1), case)
+            self.assertEqual(exp["cancel_date"], self.date(loss + 1), case)
+            tx = T["premium_transaction"]
+            back = tx[(tx["policy_term_id"] == exp["policy_term_id"]) & (tx["transaction_type"] == "Cancellation")].iloc[0]
+            known = self.date(c.cancel_known) if case == "control" else notice
+            self.assertGreaterEqual(back["processed_date"], known, case)
+            if case == "control":
+                self.assertEqual(offer["outcome"], "Canceled Before Renewal")
+                self.assertEqual(len(renewal), 0)
+                continue
+            clm = T["claim"][(T["claim"]["insured_vehicle_id"] == self.c_veh + 1) & (T["claim"]["loss_date"] == self.date(loss))]
+            self.assertEqual(clm["report_date"].tolist(), [notice], case)
+            if case == "decline":
+                self.assertEqual(offer["outcome"], "Insured Did Not Renew")
+                self.assertEqual(len(renewal), 0)
+                self.assertEqual(exp["nonrenewal_reason"], "Insured Did Not Renew")
+                continue
+            # taken: issued, booked and billed before the report; cancelled from its first day on the report
+            self.assertEqual(offer["outcome"], "Renewed")
+            self.assertEqual(len(renewal), 1)
+            r = renewal.iloc[0]
+            self.assertEqual(int(offer["renewal_policy_term_id"]), r["policy_term_id"])
+            self.assertEqual((r["cancel_date"], r["cancel_reason"]), (r["effective_date"], "Insured Request"))
+            self.assertFalse((T["exposure"]["policy_term_id"] == r["policy_term_id"]).any())
+            mine = tx[tx["policy_term_id"] == r["policy_term_id"]]
+            ren = mine[mine["transaction_type"] == "Renewal"].iloc[0]
+            can = mine[mine["transaction_type"] == "Cancellation"].iloc[0]
+            self.assertLess(ren["processed_date"], notice)
+            self.assertGreater(r["written_premium"], 0)
+            self.assertAlmostEqual(ren["written_premium"], r["written_premium"], places=2)
+            self.assertEqual(can["effective_date"], r["effective_date"])
+            self.assertGreaterEqual(can["processed_date"], notice)
+            self.assertAlmostEqual(can["written_premium"], -r["written_premium"], places=2)
+            bills = T["billing_invoice"][T["billing_invoice"]["policy_term_id"] == r["policy_term_id"]]
+            self.assertGreater(len(bills), 0)
+            self.assertTrue((bills["issue_date"] < notice).all())
+            # the books the day before the report hold the renewal as written; after it, nothing is left of it
+            before = mine[mine["processed_date"] < notice]
+            self.assertAlmostEqual(before["written_premium"].sum(), r["written_premium"], places=2)
+            self.assertAlmostEqual(mine["written_premium"].sum(), 0.0, places=2)
+            self.assertTrue(self.reconciled(T, r["policy_term_id"]))
+
+
+class ClaimantIdentityTest(unittest.TestCase):
+    """One claimant number is one person within a claim (truth.number_claimants), and the payee generator keys unnamed
+    people by it (payments.claimant_person): an injured insured driver and a third party stay apart, and a driver
+    claiming medical payments and uninsured motorist cover is one person."""
+
+    def test_numbers_and_people(self):
+        f = pd.DataFrame([
+            # an at-fault crash: the driver's medical payments, two bodily injury claimants
+            (0, "MED", 1, 7), (0, "BI", 1, -1), (0, "BI", 2, -1), (0, "PD", 1, -1),
+            # hit by an uninsured driver: the driver, a listed driver riding along who died, a friend in the car; their
+            # medical payments; the other driver's claim against the insured, denied
+            (1, "UM", 1, 9), (1, "UM", 2, 10), (1, "UM", 3, -1), (1, "MED", 1, 9), (1, "MED", 2, 10), (1, "BI", 1, -1),
+            # bodily injury alone
+            (2, "BI", 1, -1), (2, "BI", 2, -1)], columns=["occ", "cvg", "claimant", "injured"])
+        g = truth.number_claimants(f.copy())
+        self.assertEqual(g.claimant.tolist(), [1, 2, 3, 1, 1, 2, 3, 1, 2, 4, 1, 2])
+        who = payments.claimant_person(g.occ.to_numpy(), g.cvg.to_numpy(), g.claimant.to_numpy())
+        self.assertNotEqual(who[0], who[1])          # the insured driver and the first third party
+        self.assertEqual(who[3], who[1])             # the other car's owner is its driver, the first third party
+        self.assertEqual(who[4], who[7])             # the driver's uninsured motorist and medical payments claims
+        self.assertEqual(who[5], who[8])             # ... and the passenger's
+        self.assertEqual(len({who[4], who[5], who[6], who[9]}), 4)
+        self.assertEqual(len(set(who[10:])), 2)
+        # within each claim an injury claimant number never covers two people
+        injury = g.cvg.isin(["BI", "UM", "MED"]).to_numpy()
+        self.assertEqual(g[injury].assign(who=who[injury]).groupby(["occ", "claimant"]).who.nunique().max(), 1)
+
+
+class InjuryCodingTest(unittest.TestCase):
+    """claims._injury_detail codes the injury from the harm (the damages), not from whether the feature pays: the same
+    documented fracture is a fracture whether the claim is paid or denied. A claim presented with no injury damages (a
+    precautionary claim, never pursued) is an alleged soft-tissue injury; an insured who died is a fatality."""
+
+    def code(self, **cols):
+        cal = Calendar(start=np.datetime64("2022-01-01"), valuation_day=1825, horizon=1826)
+        cal.sev_trend = {"BI": np.ones(1827)}
+        base = dict(cvg="BI", gross=C.BI_SEV["median"] * np.exp(C.BI_SEV["sigma"] * 1.0), day=100, open_day=110,
+                    close_day=400, litigated=False, paid=0.0, claimant=2, injured=-1, death=False, nominal=False)
+        f = pd.DataFrame([{**base, **cols}])
+        return claims._injury_detail(f, cal, np.random.default_rng(0))["injury_type"].iloc[0]
+
+    def test_the_same_fracture_paid_or_not(self):
+        paid = self.code(paid=40_000.0)
+        self.assertEqual(paid, "Fracture")
+        self.assertEqual(self.code(paid=0.0), paid)                    # liability or coverage denied
+        self.assertEqual(self.code(gross=0.0, nominal=True), "Soft Tissue")     # never pursued
+        # the policy's own people: a fatality exactly when they died, otherwise at worst a head or spinal injury
+        worst = C.UM_SEV["median"] * np.exp(C.UM_SEV["sigma"] * 4.0)
+        self.assertEqual(self.code(cvg="UM", claimant=1, injured=5, gross=worst, paid=0.0), "Head or Spinal Injury")
+        self.assertEqual(self.code(cvg="UM", claimant=1, injured=5, death=True, paid=1.0), "Fatality")
 
 
 class UnderwritingGroundsTest(unittest.TestCase):
     """The underwriting review is per driver, and a policy in force five years or more on the notice day is non-renewed
-    only on a ground 215 ILCS 5/143.19.1 lists (simulate.underwriting_grounds)."""
+    only on a ground 215 ILCS 5/143.19.1 lists (simulate.underwriting_grounds): a conviction's window runs from its
+    court date, the one the driving record shows, in calendar months back from the notice."""
+    CAL = Calendar(start=np.datetime64("2022-01-01"), valuation_day=1825, horizon=1826)
 
-    def review(self, incidents, inception, n_drv=1):
+    def day(self, iso):
+        return int((np.datetime64(iso) - self.CAL.start).astype(int))
+
+    def review(self, incidents, inception, n_drv=1, notice=1000):
         from types import SimpleNamespace
-        cal = Calendar(start=np.datetime64("2022-01-01"), valuation_day=1825, horizon=1826)
         drv = pd.DataFrame(dict(drv=np.arange(n_drv), pol=0, added_day=-5000, removed_day=-1))
-        inc = pd.DataFrame(incidents, columns=["drv", "day", "kind", "known_day", "description"])
-        sim = SimpleNamespace(pop=SimpleNamespace(drv=drv), recs=simulate.Records(inc), ref=SimpleNamespace(cal=cal),
+        rows = [r if len(r) == 6 else (*r, population.NO_CONVICTION) for r in incidents]
+        inc = pd.DataFrame(rows, columns=["drv", "day", "kind", "known_day", "description", "conviction_day"])
+        sim = SimpleNamespace(pop=SimpleNamespace(drv=drv), recs=simulate.Records(inc), ref=SimpleNamespace(cal=self.CAL),
                               st=SimpleNamespace(p={"zi": np.zeros(1), "inception_day": np.array([inception])}))
-        return simulate.underwriting_grounds(sim, np.array([0]), np.array([1000]), np.array([1040])).iloc[0]
+        return simulate.underwriting_grounds(sim, np.array([0]), np.array([notice]), np.array([notice + 40])).iloc[0]
+
+    acc = staticmethod(lambda d, day: (d, day, "accident", day + 30, "At-fault accident"))
+    # a violation convicted 25 days after the offense (or on `conv`), posted to the record five days after that
+    major = staticmethod(lambda d, day, what, conv=None, known=None: (
+        d, day, "major", (day + 25 if conv is None else conv) + 5 if known is None else known, what,
+        day + 25 if conv is None else conv))
+    minor = staticmethod(lambda d, day, conv: (d, day, "minor", conv + 5, "Speeding 15+ mph over", conv))
 
     def test_rules(self):
-        cal = Calendar(start=np.datetime64("2022-01-01"), valuation_day=1825, horizon=1826)
-        notice = cal.start + np.timedelta64(1000, "D")
-        five = int((np.datetime64(f"{notice.astype('M8[Y]').astype(int) + 1970 - 5}-{str(notice)[5:]}") - cal.start).astype(int))
-        acc = lambda d, day: (d, day, "accident", day + 30, "At-fault accident")
-        major = lambda d, day, what: (d, day, "major", day + 40, what)
+        notice = self.CAL.start + np.timedelta64(1000, "D")
+        five = int((np.datetime64(f"{notice.astype('M8[Y]').astype(int) + 1970 - 5}-{str(notice)[5:]}") - self.CAL.start).astype(int))
+        acc, major = self.acc, self.major
         # two drivers with one accident each: no operator has a record, so no flag
         self.assertFalse(self.review([acc(0, 700), acc(1, 800)], five + 1, n_drv=2).flag)
         # one driver with two: flagged on a policy a day short of five years, not on its fifth anniversary
@@ -1358,7 +1624,7 @@ class UnderwritingGroundsTest(unittest.TestCase):
         self.assertTrue(young.flag)
         self.assertEqual((young.drv, young.day, young.reason), (0, 800, "Two at-fault accidents in three years"))
         self.assertFalse(self.review([acc(0, 700), acc(0, 800)], five).flag)
-        # in force five years or more: an accident and a DUI within 36 months is a ground, reckless driving is not
+        # in force five years or more: an accident and a DUI convicted within 36 months is a ground, reckless driving is not
         dui = self.review([acc(0, 700), major(0, 300, "DUI")], five - 2000)
         self.assertTrue(dui.flag and "143.19.1(e)(5)" in dui.reason and dui.day == 300)
         self.assertFalse(self.review([acc(0, 700), major(0, 300, "Reckless driving")], five - 2000).flag)
@@ -1366,6 +1632,38 @@ class UnderwritingGroundsTest(unittest.TestCase):
         susp = self.review([acc(0, 700), major(0, 900, "Driving while suspended")], five - 2000)
         self.assertTrue(susp.flag and "143.19.1(e)(1)" in susp.reason)
         self.assertFalse(self.review([acc(0, 700), major(0, 600, "Driving while suspended")], five - 2000).flag)
+
+    def test_conviction_window_runs_from_the_court_date(self):
+        """The audit's example: a DUI committed 15 October 2022, convicted 30 November 2022 and known 5 December, on a
+        notice of 29 October 2025, with two at-fault accidents that flag the policy. The offense is 36 months before
+        the notice, the conviction inside them: a ground. Convicted on the notice's date 36 months back, it is not;
+        learned only after the notice, it is not either."""
+        d = self.day
+        notice, old = d("2025-10-29"), d("2015-01-01")
+        accs = [self.acc(0, d("2024-03-12")), self.acc(0, d("2024-04-27"))]
+        dui = lambda conv, known=None: self.major(0, d("2022-10-15"), "DUI", d(conv), None if known is None else d(known))
+        got = self.review(accs + [dui("2022-11-30", "2022-12-05")], old, notice=notice)
+        self.assertTrue(got.flag and "DUI conviction within 36 months" in got.reason, got.reason)
+        self.assertEqual(got.day, d("2022-10-15"))
+        self.assertFalse(self.review(accs + [dui("2022-10-29", "2022-11-03")], old, notice=notice).flag)
+        self.assertTrue(self.review(accs + [dui("2022-10-30", "2022-11-04")], old, notice=notice).flag)
+        self.assertFalse(self.review(accs + [dui("2022-11-30", "2025-10-30")], old, notice=notice).flag)
+        # (a policy under five years is reviewed on the accidents alone, whatever the conviction)
+        self.assertTrue(self.review(accs + [dui("2022-10-29", "2022-11-03")], notice - 400, notice=notice).flag)
+
+    def test_twelve_calendar_months_across_a_leap_day(self):
+        """Three moving violations convicted in the 12 months before a 29 February 2024 notice: the first, convicted
+        1 March 2023, is 365 days before it but inside the 12 calendar months; on a 1 March 2024 notice it is not."""
+        d = self.day
+        accs = [self.acc(0, d("2023-01-10")), self.acc(0, d("2023-02-10"))]
+        tickets = [self.minor(0, d(x) - 20, d(x)) for x in ("2023-03-01", "2023-06-01", "2023-09-01")]
+        old = d("2015-01-01")
+        self.assertEqual(d("2024-02-29") - d("2023-03-01"), 365)
+        leap = self.review(accs + tickets, old, notice=d("2024-02-29"))
+        self.assertTrue(leap.flag and "Three moving violations" in leap.reason, leap.reason)
+        self.assertFalse(self.review(accs + tickets, old, notice=d("2024-03-01")).flag)
+        self.assertEqual(self.CAL.months_since(d("2025-03-01"), d("2024-02-29")), 12)
+        self.assertEqual(self.CAL.months_since(d("2025-02-28"), d("2024-02-29")), 11)
 
 
 class BillingCashTest(unittest.TestCase):

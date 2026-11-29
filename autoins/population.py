@@ -439,6 +439,7 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     veh["replaces"] = -1               # the vehicle this one replaced
     veh["salvage_title"] = False       # owner kept it after a total loss
     veh["salvage_day"] = -10 ** 9      # the loss after which they kept it
+    veh["salvage_known"] = -1          # the day the company learned of it (the claim's first notice)
     veh["removal_known"] = -1          # the day the company learned the car had left
     veh["lost_unknown"] = False        # lost in a claim the company has not heard of by the valuation date
     veh["active"] = True
@@ -715,4 +716,19 @@ def _driver_records(cfg, ref, pol, drv, zt, r) -> pd.DataFrame:
     out.append(prior_accidents(r, drv, t0, t1, first_day, zt.true_crash_hazard.to_numpy()[pol.zi.to_numpy()[p_]], cal))
     inc = pd.concat(out, ignore_index=True)
     inc["pol"] = p_[inc.drv.to_numpy()]
+    inc["conviction_day"] = conviction_days(stream(cfg.seed, "convictions"), cal, inc)
     return inc.sort_values(["drv", "day"], kind="stable").reset_index(drop=True)
+
+
+NO_CONVICTION = -10 ** 9
+
+
+def conviction_days(R: np.random.Generator, cal, inc: pd.DataFrame) -> np.ndarray:
+    """The court date of each violation: a few days to two weeks before the conviction posts to the driving record
+    (known_day), on a day the courts sit, after the offense; NO_CONVICTION for an accident. Drawn once, here: the
+    driving record (tables) and the underwriting review (simulate.underwriting_grounds, whose statutory grounds run
+    from the conviction) use the same date."""
+    day, known = inc.day.to_numpy(), inc.known_day.to_numpy()
+    conv = np.minimum(np.maximum(known - R.integers(3, 15, len(inc)), day + 1), known)
+    conv = cal.business_between(conv, day + 1, known, R.random(len(inc)))
+    return np.where(inc.kind.isin(["minor", "major"]).to_numpy(), conv, NO_CONVICTION)
