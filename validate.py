@@ -86,6 +86,15 @@ def completed_age(on, born) -> np.ndarray:
     return (on.dt.year - born.dt.year - before.astype(int)).to_numpy()
 
 
+def completed_months(since, on) -> np.ndarray:
+    """Whole calendar months completed on dates `on` since dates `since` (a month is completed on the same day of the
+    month, or on the 1st of the next when that month is shorter); NaN where either date is missing. An event is in
+    "the n months preceding" a date when fewer than n are completed."""
+    on, since = pd.to_datetime(pd.Series(np.asarray(on))), pd.to_datetime(pd.Series(np.asarray(since)))
+    m = (on.dt.year - since.dt.year) * 12 + (on.dt.month - since.dt.month) - (on.dt.day < since.dt.day).astype(float)
+    return m.where(on.notna() & since.notna()).to_numpy()
+
+
 CLASS_AGES = {"16-17": (16, 17), "18-20": (18, 20), "21-24": (21, 24), "25-29": (25, 29), "30-39": (30, 39),
               "40-49": (40, 49), "50-64": (50, 64), "65-74": (65, 74), "75+": (75, 200)}
 
@@ -735,6 +744,17 @@ def integrity_renewals(rep, offers, term, risk, valuation, veh=None, clm=None, f
             n_lost = x.groupby("renewal_offer_id").size()
             g.loc[redo.index, "n"] = redo["n"] + n_lost.reindex(redo.index).fillna(0)
             g.loc[redo.index, "prem"] = tt["written_premium"].reindex(redo["term_id"]).to_numpy()
+        # a renewal cancelled from its first day, the policy having ended before it (its last car written off and reported
+        # after the renewal date), has no rows: an offer made before the report saw it as written, with the lost cars
+        void = term[(term["cancel_date"] == term["effective_date"]) & ~term["policy_term_id"].isin(risk["policy_term_id"])]
+        vo = o[o["expiring_policy_term_id"].isin(void["policy_term_id"])][["renewal_offer_id", "expiring_policy_term_id",
+                                                                           "offer_date", "policy_id"]]
+        if len(vo):
+            lost = writeoff_known(veh, clm, feat).merge(veh[["insured_vehicle_id", "policy_id"]], on="insured_vehicle_id")
+            x = vo.merge(tt[["effective_date"]], left_on="expiring_policy_term_id", right_index=True).merge(lost, on="policy_id")
+            x = x[(x["removed_date"] <= x["effective_date"]) & (x["known"] > x["offer_date"])]
+            g.loc[vo["renewal_offer_id"], "n"] = x.groupby("renewal_offer_id").size().reindex(vo["renewal_offer_id"]).fillna(0).to_numpy()
+            g.loc[vo["renewal_offer_id"], "prem"] = tt["written_premium"].reindex(vo["expiring_policy_term_id"]).to_numpy()
     rep.check("each offer covers the vehicles in force on its offer date as the company then knew them, at the premium "
               "they were then insured for (a car written off before the offer and reported after it is still on it)",
               (g["n"].to_numpy() == o["vehicles_offered"].to_numpy()).all()
@@ -771,18 +791,25 @@ def integrity_renewals(rep, offers, term, risk, valuation, veh=None, clm=None, f
                            "s": exp["effective_date"].to_numpy(), "c": exp["cancel_date"].fillna("").to_numpy(),
                            "request": (exp["cancel_reason"] == "Insured Request").to_numpy()})
         ec = ec[ec["request"] & (ec["c"] != "")].merge(wk, on="policy_id")
-        ec = ec[(ec["removed_date"] > ec["s"]) & (ec["removed_date"] <= ec["c"])]
+        # (a renewal cancelled from its first day, the policy having ended before it: by the write-off before it)
+        ec = ec[((ec["removed_date"] > ec["s"]) & (ec["removed_date"] <= ec["c"]))
+                | ((ec["c"] == ec["s"]) & (ec["removed_date"] <= ec["c"]) & (ec["known"] > ec["c"]))]
         kk = np.full(len(exp), "", dtype=object)
         top = ec.groupby("i")["known"].max()
         kk[top.index.to_numpy()] = top.to_numpy()
         kk = kk.astype(str)
         seen = np.where(kk > seen.astype(str), kk, seen)
+    # (a cancellation the company learned of only after the renewal took effect, backdated to the day after the last car
+    # was written off, does not decide the offer: the renewal was decided as the policy then stood, integrity_audit_v1112)
+    by_eff = seen.astype(str) <= o["renewal_effective_date"].to_numpy().astype(str)
+    cbr = cx & by_eff
     rep.check("an offer ends 'Canceled Before Renewal' exactly when its expiring term was canceled after the offer date, "
-              "or before it but known only after it (a cancellation backdated to a write-off reported later)",
-              ((o["outcome"] == "Canceled Before Renewal").to_numpy() == cx).all()
+              "or before it but known only after it (a cancellation backdated to a write-off reported later), and known "
+              "by the renewal date",
+              ((o["outcome"] == "Canceled Before Renewal").to_numpy() == cbr).all()
               and (seen[cx].astype(str) > o.loc[cx, "offer_date"].to_numpy().astype(str)).all(),
               f"{(cx & (exp['cancel_date'].fillna('').to_numpy() <= o['offer_date'].to_numpy())).sum():,} offers sent after a "
-              "backdated cancellation not yet known")
+              f"backdated cancellation not yet known; {(cx & ~by_eff).sum():,} known only after the renewal date")
     pending = o["outcome"] == "Pending"
     company = o["underwriting_decision"] == "Non-Renew"
     rep.check("a renewal is pending only when it takes effect after the valuation date; a company non-renewal is never "
@@ -921,9 +948,14 @@ def integrity_records(rep, risk, veh, pay, stmt, quotes, inv, rec, vend, feat, r
               (settled["case_reserve"] == 0).all() and not after.any(),
               f"{len(settled):,} open features awaiting closure after their final payment")
     offers_ok = (offers["vehicles_offered"] >= 1).all() and (offers["renewal_premium"] > 0).all()
-    rep.check("every renewal offer is for at least one car and a premium; every term has cars on it",
-              offers_ok and term["policy_term_id"].isin(risk["policy_term_id"]).all(),
-              f"{len(offers):,} offers, {len(term):,} terms")
+    # (except a renewal issued before the company knew the policy had ended before it, its last car written off and
+    # reported after the renewal date: cancelled from its first day, so no car was ever on it; integrity_audit_v1112)
+    carless = term[~term["policy_term_id"].isin(risk["policy_term_id"])]
+    flat = (carless["cancel_date"] == carless["effective_date"]) & (carless["business_type"] == "Renewal")
+    rep.check("every renewal offer is for at least one car and a premium; every term has cars on it, but a renewal "
+              "cancelled from its first day",
+              offers_ok and bool(flat.all()), f"{len(offers):,} offers, {len(term):,} terms, {len(carless):,} renewals "
+              "cancelled from their first day with no car")
     paid_in = rec.groupby("invoice_id")["amount"].sum()
     can = inv[inv["invoice_status"] == "Canceled"]["invoice_id"]
     rep.check("a canceled bill keeps no money: what was received on it was returned or refunded",
@@ -1083,7 +1115,12 @@ def integrity_lifecycle(rep, risk, term, pol, veh, drv, clm, feat, pay, inc, r_s
     rep.check("renewals and changes are rated with the car, driver and address on the policy on the rating date",
               on_v.all() and on_d.all() and not moved.any(), f"{len(r_):,} rows; {len(x.exposure_id.unique()):,} had cover on their rating date")
     i = inc.assign(d=dt(inc["incident_date"]), k=dt(inc["known_date"]))
-    j = risk[["exposure_id", "driver_id", "coverage_start_date", "rating_date"]].merge(
+    # (a term's first rows re-rated back to its start on a later report, a car written off or a kept wreck's cover,
+    # keep the record as known on the term's rating date: the adjustment changes only what the report concerns)
+    known_by = risk["rating_date"].where(~((risk["endorsement_number"] == 0)
+                                           & (risk["rating_date"].to_numpy() > t["rating_date"].reindex(risk["policy_term_id"]).to_numpy())),
+                                         t["rating_date"].reindex(risk["policy_term_id"]).to_numpy())
+    j = risk[["exposure_id", "driver_id", "coverage_start_date"]].assign(rating_date=known_by).merge(
         i[["driver_id", "d", "k", "incident_type"]], on="driver_id")
     je, jr = dt(j["coverage_start_date"]).to_numpy(), dt(j["rating_date"]).to_numpy()
     j = j[(j.d.to_numpy() <= je) & (j.d.to_numpy() > je - np.timedelta64(3 * 365, "D")) & (j.k.to_numpy() <= jr)]
@@ -1368,14 +1405,18 @@ def integrity_audit_records(rep, t: dict, valuation) -> None:
     rep.check("a revised renewal offer is dated by the valuation date",
               bool((offers["revised_offer_date"].dropna() <= V).all()), f"{offers['revised_offer_date'].notna().sum():,} revised offers")
 
-    # injuries: a claim closed without payment is an alleged soft-tissue injury; a fatal crash has a police report
+    # injuries: the type is the harm, not the payment (a fracture denied or withdrawn is still a fracture), so injuries
+    # closed without payment are not all soft tissue; a fatal crash has a police report
     loss_paid = loss.groupby("claim_feature_id")["amount"].sum()
     inj = feat[feat["coverage_code"].isin(["BI", "UM", "MED"]) & (feat["feature_status"] == "Closed")]
     unpaid = inj[inj["claim_feature_id"].map(loss_paid).fillna(0) <= 0.005]
+    serious = unpaid["injury_type"].isin(["Laceration", "Fracture", "Head or Spinal Injury"])
     fatal = clm[clm["claim_id"].isin(feat.loc[feat["injury_type"] == "Fatality", "claim_id"])]
-    rep.check("an injury claim closed without payment is an alleged soft-tissue injury, and a crash that killed someone "
-              "has a police report", bool((unpaid["injury_type"] == "Soft Tissue").all() and (fatal["police_report"] == "Y").all()),
-              f"{len(unpaid):,} injury features closed without payment, {len(fatal):,} fatal crashes")
+    rep.check("an injury's type is coded from the harm, not from whether the feature pays: injury claims closed without "
+              "payment include lacerations, fractures and worse (denied or withdrawn), and a crash that killed someone has "
+              "a police report", bool((len(unpaid) < 300 or serious.any()) and (fatal["police_report"] == "Y").all()),
+              f"{len(unpaid):,} injury features closed without payment, {serious.sum():,} of them beyond soft tissue; "
+              f"{len(fatal):,} fatal crashes")
     # no rental after a crash that killed every driver of the household
     own = feat.dropna(subset=["injured_driver_id"])
     died = own[own["injury_type"] == "Fatality"].groupby("claim_id")["injured_driver_id"].nunique()
@@ -1620,6 +1661,9 @@ def integrity_audit_v1111(rep, t: dict, valuation) -> None:
     r = wk.merge(ren, on="policy_id").merge(term[["policy_term_id", "rating_date", "written_premium"]],
                                              left_on="renewal_policy_term_id", right_on="policy_term_id")
     r = r[(r["removed_date"] <= r["renewal_effective_date"]) & (r["known"] > r["rating_date"]) & (r["known"] <= V)]
+    # (a renewal voided because the policy had ended before it, its last car gone, is integrity_audit_v1112's)
+    flat = term.loc[term["cancel_date"] == term["effective_date"], "policy_term_id"]
+    r = r[~r["policy_term_id"].isin(flat)]
     r = r.sort_values("known").groupby("policy_term_id").tail(1)
     adj = ledger[ledger["transaction_type"] == "Endorsement"].merge(
         r[["policy_term_id", "renewal_effective_date", "known"]], left_on=["policy_term_id", "effective_date"],
@@ -1646,18 +1690,26 @@ def integrity_audit_v1111(rep, t: dict, valuation) -> None:
                                                           "renewal_policy_term_id"]], on="policy_id")
     q = q[(q["removed_date"] <= q["renewal_effective_date"]) & (q["known"] > q["offer_date"]) & (q["known"] <= q["renewal_effective_date"])]
     rated_on = term.set_index("policy_term_id")["rating_date"].reindex(q["renewal_policy_term_id"].astype("int64")).to_numpy()
+    # (or, when the car was already off the policy as the company knew it, the loss reported a term late, written with
+    # it and adjusted back to its first day on the report)
+    rem = ledger[(ledger["transaction_type"] == "Endorsement") & ledger["change_reason"].str.contains("Vehicle Removed (", regex=False, na=False)]
+    adj_on = rem.groupby(["policy_term_id", "effective_date"])["processed_date"].min()
+    adj_on = adj_on.reindex(pd.MultiIndex.from_arrays([q["renewal_policy_term_id"].astype("int64"), q["renewal_effective_date"]])).to_numpy()
+    revised = rated_on >= q["known"].to_numpy()
+    adjusted = ~revised & ~pd.isna(adj_on) & (adj_on.astype(str) >= q["known"].to_numpy().astype(str))
     rep.check("a renewal whose car was written off and reported between the offer and the renewal date is re-rated on or "
-              "after the report, not on the backdated removal", bool((rated_on >= q["known"].to_numpy()).all()),
-              f"{len(q):,} such renewals")
+              "after the report, not on the backdated removal (or written with the car and adjusted back to its start on "
+              "the report, when the loss was a term earlier)", bool((revised | adjusted).all()),
+              f"{len(q):,} such renewals, {adjusted.sum():,} of them adjusted")
 
     # a cancellation backdated to a write-off, known only at the claim's report, leaves the offer sent before then
     last_car = term[term["cancel_reason"] == "Insured Request"][["policy_term_id", "policy_id", "cancel_date", "expiration_date"]]
     lc = last_car.merge(wk, left_on=["policy_id", "cancel_date"], right_on=["policy_id", "removed_date"])
     must = lc[(lc["cancel_date"] <= shift(lc["expiration_date"], -45)) & (lc["known"] > shift(lc["expiration_date"], -30))
-              & (shift(lc["expiration_date"], -30) <= V)].drop_duplicates("policy_term_id")
+              & (lc["known"] <= lc["expiration_date"]) & (shift(lc["expiration_date"], -30) <= V)].drop_duplicates("policy_term_id")
     got = offers.set_index("expiring_policy_term_id")["outcome"].reindex(must["policy_term_id"])
     rep.check("a term cancelled from the day after its last car was written off, the claim reported only after the "
-              "renewal offer was due, still had its offer sent, ending 'Canceled Before Renewal'",
+              "renewal offer was due (and by the renewal date), still had its offer sent, ending 'Canceled Before Renewal'",
               bool((got == "Canceled Before Renewal").all()), f"{len(must):,} such terms")
 
     # company non-renewals: a reason, the driver and the incident it rests on; the five-year rule
@@ -1679,21 +1731,133 @@ def integrity_audit_v1111(rep, t: dict, valuation) -> None:
     mature = completed_age(x["offer_date"], x["original_inception_date"]) >= 5
     # the grounds, from the driver's record known on the notice day
     rec = x[["renewal_offer_id", "underwriting_driver_id", "offer_date"]].merge(
-        inc[["driver_id", "incident_date", "known_date", "incident_type", "description"]],
+        inc[["driver_id", "incident_date", "known_date", "conviction_date", "incident_type", "description"]],
         left_on="underwriting_driver_id", right_on="driver_id")
     rec = rec[rec["known_date"] <= rec["offer_date"]]
-    within = lambda n: rec["incident_date"] > shift(rec["offer_date"], -n)
-    viol = rec["incident_type"].isin(["Minor Violation", "Major Violation"])
-    conv = rec["description"].isin(["DUI", "Leaving the scene"]) & within(3 * 365)
-    susp = (rec["description"] == "Driving while suspended") & within(365)
-    three = (viol & within(365)).groupby(rec["renewal_offer_id"]).transform("sum") >= 3
+    # (in calendar months back from the notice: a conviction by its court date, a suspension by the day the driver was
+    # caught driving on it)
+    within = lambda col, n: completed_months(rec[col], rec["offer_date"]) < n
+    viol = rec["incident_type"].isin(["Minor Violation", "Major Violation"]) & rec["conviction_date"].notna()
+    conv = rec["description"].isin(["DUI", "Leaving the scene"]) & viol & within("conviction_date", 36)
+    susp = (rec["description"] == "Driving while suspended") & within("incident_date", 12)
+    three = (viol & within("conviction_date", 12)).groupby(rec["renewal_offer_id"]).transform("sum") >= 3
     ground = (conv | susp | three).groupby(rec["renewal_offer_id"]).any().reindex(x["renewal_offer_id"]).fillna(False).to_numpy()
     cites = x["underwriting_reason"].str.contains("143.19.1", regex=False).to_numpy()
     rep.check("a company non-renewal rests on a driver on the policy on the notice date and an incident of theirs known "
               "by then; a policy in force five years or more only on a ground 215 ILCS 5/143.19.1 lists (a DUI or "
-              "leaving-the-scene conviction in 36 months, a suspended license or three moving violations in 12), cited",
+              "leaving-the-scene conviction in the 36 calendar months before the notice, by its court date, a suspended "
+              "license or convictions for three moving violations in 12), cited",
               bool(on_day.all() and own.all() and (ground[mature] & cites[mature]).all() and not cites[~mature].any()),
               f"{mature.sum():,} of {len(x):,} on policies in force five years or more")
+
+
+def integrity_audit_v1112(rep, t: dict, valuation) -> None:
+    """Record-level consistency found by the audit of v1.1.12: a car its owner kept after a total loss loses its
+    physical damage cover at the renewal only once the company knows of the loss (the claim's report), so a renewal
+    issued before the report is billed with the cover and adjusted after it; a renewal that took effect before the
+    company learned the policy had ended (its last car written off) was issued and billed, and is cancelled from its
+    first day once the claim is reported; one claimant number is one person on every injury coverage of a claim."""
+    term, risk, clm, feat, veh = t["policy_term"], t["exposure"], t["claim"], t["claim_feature"], t["insured_vehicle"]
+    offers, ledger, inv, pol = t["renewal_offer"], t["premium_transaction"], t["billing_invoice"], t["policy"]
+    V = str(np.datetime64(valuation, "D"))
+    tid = lambda x: x.astype("int64")
+    booked = ledger[ledger["transaction_type"] == "Renewal"].set_index("policy_term_id")["processed_date"]
+    first = inv[inv["installment_number"] == 1].set_index("policy_term_id")
+    plan = pol.set_index("policy_id")
+    n_inst = lambda pid: np.where(plan["payment_plan"].reindex(pid).to_numpy() == "Paid in Full", 1,
+                                  plan["term_months"].reindex(pid).to_numpy())
+
+    # retained salvage: the renewal after the loss, by when the claim was reported
+    kept = feat[feat["coverage_code"].isin(["COLL", "COMP"]) & (feat["total_loss"] == "Y") & (feat["owner_retained_salvage"] == "Y")]
+    k = clm[clm["claim_id"].isin(kept["claim_id"])][["claim_id", "policy_term_id", "insured_vehicle_id", "loss_date", "report_date"]]
+    k = k.merge(offers[offers["outcome"] == "Renewed"][["expiring_policy_term_id", "renewal_policy_term_id", "policy_id"]],
+                left_on="policy_term_id", right_on="expiring_policy_term_id")
+    k["renewal_policy_term_id"] = tid(k["renewal_policy_term_id"])
+    k = k.merge(term[["policy_term_id", "effective_date", "rating_date", "written_premium"]],
+                left_on="renewal_policy_term_id", right_on="policy_term_id", suffixes=("", "_r"))
+    e0 = risk[risk["endorsement_number"] == 0]
+    car = e0.set_index(["policy_term_id", "insured_vehicle_id"])[["collision_premium", "comprehensive_premium", "rating_date"]]
+    car = car.reindex(pd.MultiIndex.from_arrays([k["renewal_policy_term_id"], k["insured_vehicle_id"]]))
+    pd_prem = car["collision_premium"].fillna(0).to_numpy() + car["comprehensive_premium"].fillna(0).to_numpy()
+    salv = ledger[(ledger["transaction_type"] == "Endorsement")
+                  & ledger["change_reason"].str.contains("Physical Damage Removed (Salvage Title)", regex=False, na=False)]
+    s_tx = salv.groupby("policy_term_id").agg(amount=("written_premium", "sum"), eff=("effective_date", "min"),
+                                              processed=("processed_date", "min"), reason=("change_reason", "first"))
+    sx = s_tx.reindex(k["renewal_policy_term_id"])
+    before = (k["report_date"] <= k["rating_date"]).to_numpy()
+    after = ((k["report_date"] > k["rating_date"]) & (k["report_date"] <= V)).to_numpy()
+    unknown = (k["report_date"] > V).to_numpy()
+    rows_prem = e0.groupby("policy_term_id")["total_premium"].sum().reindex(k["renewal_policy_term_id"]).to_numpy()
+    alone = (sx["reason"].to_numpy() == "Physical Damage Removed (Salvage Title)")
+    bill_ok = np.abs(first["premium_amount"].reindex(k["renewal_policy_term_id"]).to_numpy() * n_inst(k["policy_id"])
+                     - k["written_premium"].to_numpy()) <= 0.01 * n_inst(k["policy_id"]) + 0.005
+    ok_before = (pd_prem[before] == 0).all() and sx["amount"].isna().to_numpy()[before].all()
+    ok_after = ((pd_prem[after] == 0).all() and sx["amount"].notna().to_numpy()[after].all()
+                and (sx["eff"].to_numpy()[after] == k["effective_date"].to_numpy()[after]).all()
+                and (sx["processed"].to_numpy()[after] >= k["report_date"].to_numpy()[after]).all()
+                and (car["rating_date"].to_numpy()[after] >= k["report_date"].to_numpy()[after]).all()
+                and (booked.reindex(k["renewal_policy_term_id"]).to_numpy()[after] < k["report_date"].to_numpy()[after]).all()
+                and np.allclose(sx["amount"].to_numpy()[after & alone],
+                                rows_prem[after & alone] - k["written_premium"].to_numpy()[after & alone], atol=0.011)
+                and (sx["amount"].to_numpy()[after] < 0).all() and bill_ok[after].all())
+    ok_unknown = sx["amount"].isna().to_numpy()[unknown].all()
+    rep.check("a car its owner kept after a total loss loses its physical damage cover at the renewal as the company knew "
+              "it: reported by the renewal's rating date, the renewal is written without the cover; reported after, the "
+              "renewal is written, booked and first billed with it and adjusted back to its start once the claim is "
+              "reported (an endorsement booked then); not reported by the valuation date, the cover stays",
+              bool(ok_before and ok_after and ok_unknown and len(salv) == int(after.sum())),
+              f"{before.sum():,} reported by the rating date, {after.sum():,} after (adjustments "
+              f"${sx['amount'].fillna(0).to_numpy()[after].sum():,.0f}), {unknown.sum():,} not yet reported")
+
+    # a renewal voided once the company learned its policy had ended before it
+    wk = writeoff_known(veh, clm, feat).merge(veh[["insured_vehicle_id", "policy_id"]], on="insured_vehicle_id")
+    exp = term[(term["cancel_reason"] == "Insured Request")][["policy_term_id", "policy_id", "effective_date", "cancel_date",
+                                                              "expiration_date"]]
+    lc = exp.merge(wk, left_on=["policy_id", "cancel_date"], right_on=["policy_id", "removed_date"])
+    ew = exp.merge(wk, on="policy_id")
+    ew = ew[(ew["removed_date"] > ew["effective_date"]) & (ew["removed_date"] <= ew["cancel_date"])]
+    known = ew.groupby("policy_term_id")["known"].max()
+    lc = lc.drop_duplicates("policy_term_id").assign(known=lambda d: known.reindex(d["policy_term_id"]).to_numpy())
+    late = lc[lc["known"] > lc["expiration_date"]]
+    o = offers.set_index("expiring_policy_term_id").reindex(late["policy_term_id"])
+    decided = o["outcome"].isin(["Renewed", "Insured Did Not Renew", "Company Non-Renewal"]).all()
+    rn = late.assign(renewal=o["renewal_policy_term_id"].to_numpy())[o["outcome"].to_numpy() == "Renewed"]
+    rn = rn.assign(renewal=tid(rn["renewal"]))
+    nt = term.set_index("policy_term_id").reindex(rn["renewal"])
+    can = ledger[ledger["transaction_type"] == "Cancellation"].set_index("policy_term_id").reindex(rn["renewal"])
+    issued = first["issue_date"].reindex(rn["renewal"]).to_numpy()
+    voided = term[(term["cancel_date"] == term["effective_date"]) & (term["business_type"] == "Renewal")
+                  & ~term["policy_term_id"].isin(risk["policy_term_id"])]
+    ok = (decided and (nt["cancel_date"].to_numpy() == nt["effective_date"].to_numpy()).all()
+          and (nt["cancel_reason"] == "Insured Request").all()
+          and ~rn["renewal"].isin(risk["policy_term_id"]).any()
+          and (booked.reindex(rn["renewal"]).to_numpy() < rn["known"].to_numpy()).all()
+          and (can["effective_date"].to_numpy() == nt["effective_date"].to_numpy()).all()
+          and (can["processed_date"].to_numpy() >= rn["known"].to_numpy()).all()
+          and np.allclose(-can["written_premium"].to_numpy(), nt["written_premium"].to_numpy(), atol=0.011)
+          and (pd.isna(issued) | (issued < rn["known"].to_numpy())).all()
+          and set(voided["policy_term_id"]) <= set(rn["renewal"]))
+    rep.check("a term cancelled from the day after its last car was written off, the claim reported only after the "
+              "renewal date, had its renewal decided as the policy then stood: a renewal the customer took was issued, "
+              "booked and billed, and is cancelled from its first day once the claim is reported, returning all it wrote",
+              bool(ok), f"{len(late):,} such terms: {o['outcome'].value_counts().to_dict()}; "
+              f"{len(voided):,} renewals cancelled from their first day")
+
+    # one claimant number, one person: the same listed driver on every coverage they claim under, and a bodily injury
+    # claimant (someone outside the car) never numbered as one of the car's own people
+    inj = feat[feat["coverage_code"].isin(["BI", "UM", "MED"])]
+    key = ["claim_id", "claimant_number"]
+    who = inj.assign(who=inj["injured_driver_id"].fillna(-1)).groupby(key)["who"].nunique()
+    mixed = inj.assign(bi=inj["coverage_code"] == "BI").groupby(key)["bi"].nunique()
+    drv = clm.set_index("claim_id")["involved_driver_id"].reindex(inj["claim_id"]).to_numpy()
+    at_wheel = inj[(inj["injured_driver_id"].to_numpy() == drv)]
+    rep.check("a claimant number is one person within a claim: one listed driver (or none) on every injury coverage "
+              "under it, no bodily injury claimant numbered as one of the insured car's people, and the driver at the "
+              "wheel, when they claim, claimant 1",
+              bool((who <= 1).all() and (mixed <= 1).all() and (at_wheel["claimant_number"] == 1).all()),
+              f"{len(who):,} injured people on {inj['claim_id'].nunique():,} claims; "
+              f"{int(((inj['coverage_code'] == 'BI').groupby(inj['claim_id']).any() & (inj['coverage_code'] == 'MED').groupby(inj['claim_id']).any()).sum()):,} "
+              "claims with both bodily injury and medical payments")
 
 
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
@@ -1981,6 +2145,7 @@ def main() -> None:
     integrity_audit_v119(rep, t, valuation, out)
     integrity_animal_drivers(rep, clm, risk, pol)
     integrity_audit_v1111(rep, t, valuation)
+    integrity_audit_v1112(rep, t, valuation)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",

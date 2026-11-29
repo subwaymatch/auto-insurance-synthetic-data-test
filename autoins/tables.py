@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from . import billing, names, payments, rating, telematics, truth
+from . import billing, names, payments, population, rating, telematics, truth
 from .claims import NO_DAY
 from .refdata import stream
 from .simulate import DRIVER_REMOVAL_REASONS, END_ENDORSED, END_GONE, REMOVAL_REASONS
@@ -120,6 +120,10 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     if "issued" in terms:
         issued = terms.issued.notna().to_numpy()
         terms.loc[issued, "written"] = terms.issued[issued]
+        # a renewal voided once the company learned the policy had ended before it (simulate.Term.voided): cancelled from
+        # its first day, which returns all it wrote
+        voided = issued & terms.voided.fillna(False).to_numpy().astype(bool) if "voided" in terms else np.zeros(len(terms), dtype=bool)
+        terms.loc[voided, "returned"] = terms.issued[voided]
     # A household that stops paying is cancelled for non-payment a few weeks after the instalment it does not pay
     # (simulate._missed_installment chooses it when the term begins). If nothing was left on that instalment (a
     # car written off and not yet replaced, say), no bill was sent and there was nothing to miss: the household,
@@ -189,7 +193,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     with_us = (acc & (inc_day >= inception[inc.pol.to_numpy()]) & (inc_day < 0)
                & (inc_day >= drv.added_day.to_numpy()[inc.drv.to_numpy()]))
     records = pd.concat([
-        pd.DataFrame({"drv": inc.drv, "day": inc.day, "known": inc.known_day,
+        pd.DataFrame({"drv": inc.drv, "day": inc.day, "known": inc.known_day, "conv": inc.conviction_day,
                       "incident_type": inc.kind.map({"minor": "Minor Violation", "major": "Major Violation", "accident": "At-Fault Accident"}),
                       "description": np.where(with_us, "At-fault accident (company claim before the extract)",
                                               np.where(acc, "At-fault accident (prior carrier)", inc.description)),
@@ -209,7 +213,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     records = records.sort_values(["day", "drv"], kind="stable").reset_index(drop=True)
     T["driver_incident"] = pd.DataFrame({
         "incident_id": np.arange(1, len(records) + 1), "driver_id": records.drv + 1, "incident_date": D(records.day),
-        "known_date": D(records.known), "conviction_date": _conviction_dates(cfg, cal, records, D),
+        "known_date": D(records.known), "conviction_date": _conviction_dates(records, D),
         "incident_type": records["incident_type"], "description": records.description,
         "source": records.source, "claim_id": records["claim_id"]})
 
@@ -573,17 +577,13 @@ def _sr22(cfg, cal, inc: pd.DataFrame, drv: pd.DataFrame, end_day: np.ndarray, D
     return {"sr22_filed_date": np.where(on, D(np.where(on, filed, 0)), ""), "sr22_end_date": np.where(on, D(np.where(on, end, 0)), "")}
 
 
-def _conviction_dates(cfg, cal, records: pd.DataFrame, D) -> np.ndarray:
-    """Court conviction date for violations: a few days to two weeks before it posts to the driving record, on a
-    day the courts sit."""
-    R = stream(cfg.seed, "convictions")
+def _conviction_dates(records: pd.DataFrame, D) -> np.ndarray:
+    """Court conviction date for violations on the driving record: the one drawn with the violation
+    (population.conviction_days), which the underwriting review's statutory grounds also run from."""
     mvr = records.source.to_numpy() == "Motor Vehicle Record"
-    day, known = records.day.to_numpy(), records.known.to_numpy()
-    # on or after the day after the incident, and before the record posts (a conviction before the start keeps
-    # its own date: clipping it to the start would put it after the day it became known)
-    conv = np.minimum(np.maximum(known - R.integers(3, 15, len(records)), day + 1), known)
-    conv = cal.business_between(conv, day + 1, known, R.random(len(records)))
-    return np.where(mvr, D(conv), "")
+    conv = records.conv.fillna(population.NO_CONVICTION).to_numpy().astype(np.int64) if "conv" in records else np.full(len(records), population.NO_CONVICTION)
+    assert (conv[mvr] > population.NO_CONVICTION).all()
+    return np.where(mvr, D(np.where(mvr, conv, 0)), "")
 
 
 def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -609,7 +609,7 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> t
     gone_known = rows.gone_known.to_numpy() if "gone_known" in rows else x
     # a renewal issued with a car written off before it took effect but reported after: re-rated back to its first day
     # without the car once the claim is reported (the written premium is the premium as issued)
-    adj = terms[terms.issued.notna()] if "issued" in terms else terms.iloc[:0]
+    adj = terms[terms.issued.notna() & (terms.adjust_day >= 0)] if "issued" in terms else terms.iloc[:0]
     endorse = pd.concat([
         pd.DataFrame({"term": rows.term[starts], "day": a[starts], "amount": (tp * (e - a) / span)[starts],
                       "reason": rows.reason[starts].fillna(""), "known": rated[starts]}),

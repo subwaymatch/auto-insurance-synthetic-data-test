@@ -214,6 +214,8 @@ def _minimum_bias(variables: dict, y: np.ndarray, sweeps: int = 40, credibility:
     f = {k: np.ones(len(LEVELS[k])) for k in variables}
     off = np.ones(len(y)) if offset is None else np.asarray(offset, dtype=float)
     mean = y.sum() / off.sum()
+    if not mean > 0:                              # nothing to fit (no losses in a small book): every level stays at 1.0
+        return {k: np.round(a, 3) for k, a in f.items()}
     pred = mean * off
     for _ in range(sweeps):
         for k, code in variables.items():

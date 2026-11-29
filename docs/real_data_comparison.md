@@ -40,13 +40,13 @@ with the driver, vehicle and policy, how claim costs and premiums spread, and ho
   rating and a full set of discounts (coefficient of variation 0.41 real, 0.54 synthetic, was 0.48; §5).
 - **Loss ratios and retention are in a plausible range.** Real mature years run 57% to 102% (78% overall);
   synthetic years run 62% to 84% (71% overall; §5). The real book loses 25% of contracts a year and the
-  synthetic 19.1%, which is in line with US retention (§8).
+  synthetic 19.2%, which is in line with US retention (§8).
 - **A claim costs customers in both books.** A real contract with a claim in the period is 1.45 times as
-  likely to end as one without (32.5% against 22.4%); a synthetic one 1.51 times (27.2% against 18.0%; was
-  1.06 before the second round). 508 of the 11,195 synthetic non-renewals are the company's decision (was
+  likely to end as one without (32.5% against 22.4%); a synthetic one 1.50 times (27.1% against 18.1%; was
+  1.06 before the second round). 514 of the 11,234 synthetic non-renewals are the company's decision (was
   165 of 10,958).
 - **The premium ranks risk.** On the synthetic book it captures most of the ranking that the answer key's true
-  expected loss can achieve (Gini 0.185 against 0.225 on claim counts; §7). The gap between the two is wider than
+  expected loss can achieve (Gini 0.186 against 0.233 on claim counts; §7). The gap between the two is wider than
   it first was (0.211 against 0.247) because the plan now files round discounts and cannot see household
   stability, the new-customer effect or an agency's book quality. Both are lower than before the second round
   (0.213 and 0.255): comprehensive claims, which owe little to the driver, are now a larger share of all claims.
@@ -90,8 +90,8 @@ real claims do not (§6).
 The response to price can now be compared too: `renewal_offer` (added after the third external review)
 records every renewal offer, declined ones included. The real data shows a clear response: 11% of contracts
 leave after a premium cut of more than 5%, against 28.5% after an increase of 10% or more. Synthetic
-customers respond only above about a 5% increase: 4.3% to 4.9% leave after anything from a cut of more than
-5% to a 5% rise, 6.5% after 5% to 10% and 15.1% after 10% or more (§8). The synthetic response is weaker for
+customers respond only above about a 5% increase: 4.4% to 4.9% leave after anything from a cut of more than
+5% to a 5% rise, 6.5% after 5% to 10% and 15.3% after 10% or more (§8). The synthetic response is weaker for
 small changes and lower overall, in line with its lower attrition.
 
 **What the real data cannot tell us.** The real claim counts have a defect of their own (§10). Within a
@@ -112,7 +112,7 @@ calendar year has 1.3 times the at-fault claim frequency of other cars the next.
 | 1 | Make attrition respond to claims: customers with a recent claim or surcharge shop more, and the company non-renews repeat at-fault drivers. Tenure then becomes protective through selection, as in real books. | Real: leaving after a claim is 1.45 times as likely, and 10+ year customers claim 0.69 times as often. Synthetic: was 1.06 times and 0.84 times, with only 165 company non-renewals (§6, §7, §8). | Done: a claim since the last offer lowers the chance of renewing, an at-fault or second claim more, and the underwriting review non-renews half the policies with two at-fault accidents (or two major violations, or one of each) in three years. Leaving after a claim is now 1.51 times as likely and there are 508 company non-renewals (a policy in force five years or more only on a statutory ground). Tenure is protective through hidden household stability (0.85 times) |
 | 2 | Let payment plan carry real risk, for example through the latent risk factor or financial stress beyond the insurance score. | Real half-yearly payers claim 1.61 times as often, other factors held equal; synthetic installment payers claim 1.09 times as often (was 1.04; §7). | Partly done: household stability drives the payment plan, so the filed 6% paid-in-full discount now has risk behind it; the effect is weaker than in the real book |
 | 3 | Age the fleet, keeping physical damage take-up falling with age. | Was 7.6 years with 29% aged 10+ (§2). | Done: tuned to Chicago crash-involved personal vehicles (9.4 years on average across vehicle-terms, 42% aged 10+) |
-| 4 | Record renewal offers, including those declined: the offered premium, the change and the outcome. | The real data supports price-elasticity exercises (11% to 28.5% leaving across price changes); the synthetic `renewal_offer` table now does too, with a flatter response (4.3% to 15.1%; §8). | Done (`renewal_offer`) |
+| 4 | Record renewal offers, including those declined: the offered premium, the change and the outcome. | The real data supports price-elasticity exercises (11% to 28.5% leaving across price changes); the synthetic `renewal_offer` table now does too, with a flatter response (4.4% to 15.3%; §8). | Done (`renewal_offer`) |
 | 5 | Add a modest channel effect, for example selection on independent-agent business. | Real broker business: 1.12 times the book's average frequency and 1.20 times its average loss cost. Synthetic independent-agent business: 1.00 times, and 1.02 times exclusive-agent business with other factors equal (§6, §7). | Done: channels differ in risk and retention, and each agency has its own book quality |
 | 6 | Check the bodily injury severity tail against US large-loss data, such as the share of claims at the policy limit. | The top 1% of claim-years make up 24% of real cost against 17% of synthetic; limits explain part of this (§4). | Partly done: [benchmarks.md](benchmarks.md) reports the share of injury claimants paid the full per-person limit and paid-amount percentiles across five seeds; no US figure on comparable terms is published to check them against |
 | 7 | Optionally, a "messy extract" mode that injects documented defects (stub rows, out-of-order dates, `NA` text, zeros for missing values, snapshot fields) and logs each one in the answer key. | Real extracts need this cleaning (§10); the synthetic tables are perfectly clean. | Open |
@@ -130,7 +130,7 @@ products differ; §9).
 | Market | Spain (inferred), euros | Chicago area, US dollars |
 | Years | Annual periods starting Nov 2015 to Nov 2018 | 1 Jan 2022 to 31 Dec 2026 |
 | Grain | One row per vehicle contract per annual period | 34 linked tables; rolled up to one row per policy term and vehicle |
-| Size | 105,555 rows, 53,502 contracts | 371,853 vehicle-terms, 43,368 policies, 175,340 vehicle-years |
+| Size | 105,555 rows, 53,502 contracts | 372,723 vehicle-terms, 43,368 policies, 175,623 vehicle-years |
 | Vehicles | 79% cars, 13% vans, 8% motorbikes, 1% agricultural | Private passenger cars and light trucks |
 | Terms | 12 months | 6 months (66% of exposure) or 12 months |
 | Used here | Passenger cars, periods starting by end of 2017: 46,376 rows, 45,197 vehicle-years | All vehicle-terms with exposure in the extract |
@@ -171,29 +171,29 @@ Levels differ by a factor of four to eight. Real counts include breakdown assist
 claim-type lines (§9), glass and legal claims, and they carry the counting defect described above. Synthetic
 counts are claims with a cost (0.130 per vehicle-year if claims closed without payment are included). On
 full-year rows, 72% of real vehicles have no claim and 8% have three or more; for synthetic 12-month terms
-the figures are 91.9% and under 0.1%.
+the figures are 92.1% and under 0.1%.
 
 ### Claim cost (§4): vehicle-years with a claim
 
 | | Real | Synthetic |
 |---|---|---|
-| Median | EUR 311 | USD 2,884 |
+| Median | EUR 311 | USD 2,945 |
 | Coefficient of variation | 4.39 | 2.22 |
 | 90th percentile / median | 5.5 | 6.3 |
 | 99th percentile / median | 28.8 | 27.1 |
-| Share of cost in the costliest 1% / 10% | 23.8% / 58.7% | 16.8% / 54.9% |
+| Share of cost in the costliest 1% / 10% | 23.8% / 58.7% | 17.8% / 55.7% |
 
 ### Premium and loss ratio (§5)
 
 | | Real (annual premium) | Synthetic (annual rate) |
 |---|---|---|
-| Median | EUR 298 | USD 1,078 |
+| Median | EUR 298 | USD 1,081 |
 | Coefficient of variation | 0.41 | 0.54 |
 | 90th / 10th percentile | 2.21 | 3.61 |
 | 99th percentile / median | 2.85 | 3.22 |
 
 Loss ratio by period start year: real 101.5% (2015), 98.3% (2016) and 56.9% (2017), 78.4% over all three;
-synthetic 83.8% (2022), 77.8% (2023), 62.0% (2024), 65.4% (2025) and 68.9% (2026), 71.4% over all years.
+synthetic 81.6% (2022), 80.5% (2023), 67.1% (2024), 65.4% (2025) and 71.0% (2026), 72.9% over all years.
 The real drop between 2016 and 2017 matches the unexplained drop in claim counts.
 
 ### Risk relationships (§6 and §7)
@@ -236,14 +236,14 @@ rating plan is fitted to experience simulated from the true costs, with a bureau
 
 | | Real | Synthetic |
 |---|---|---|
-| Contracts or policies lost per year | 25.3% | 19.1% |
-| of which mid-term cancellation / not renewed | 5.3% / 20.0% | 9.4% / 10.7% |
-| Lost in a period with a claim / without | 32.5% / 22.4% | 27.2% / 18.0% |
+| Contracts or policies lost per year | 25.3% | 19.2% |
+| of which mid-term cancellation / not renewed | 5.3% / 20.0% | 9.5% / 10.7% |
+| Lost in a period with a claim / without | 32.5% / 22.4% | 27.1% / 18.1% |
 
 Real renewal offers and how many were declined: price cut of more than 5%, 11.1%; cut of 0% to 5%, 13.1%;
 rise of 0% to 2%, 18.4%; 2% to 5%, 21.7%; 5% to 10%, 26.4%; 10% or more, 28.5%. Synthetic offers the company
-made that reached their renewal date (`renewal_offer`), on the same bands: 4.3%, 4.9%, 4.5%, 4.9%, 6.5% and
-15.1% (suggestion 4).
+made that reached their renewal date (`renewal_offer`), on the same bands: 4.4%, 4.9%, 4.6%, 4.9%, 6.5% and
+15.3% (suggestion 4).
 
 ### What a claim is (§9)
 

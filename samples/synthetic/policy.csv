@@ -1,101 +1,101 @@
 policy_id,policy_number,location_id,agency_id,producer_id,company_id,distribution_channel,original_inception_date,term_months,policy_status,named_insured_driver_id,homeowner,multi_policy,prior_insurance,insurance_score,payment_plan
-321,0100001-LFM-10,91,3,2,2,Exclusive Agent,2000-01-28,12,In Force,582,Y,Y,Y,754,Paid in Full
-356,0100204-LFP-48,231,5,3,1,Independent Agent,2000-01-31,6,Non-Renewed,647,Y,Y,Y,854,Paid in Full
-366,0100273-LFM-94,139,6,4,2,Independent Agent,2000-02-01,6,Non-Renewed,658,Y,N,Y,761,Monthly Bill
-431,0100604-LFM-55,181,7,6,2,Independent Agent,2000-02-07,12,Canceled,769,Y,N,Y,734,Monthly EFT
-438,0100649-LFM-96,236,8,7,2,Independent Agent,2000-02-08,6,Non-Renewed,790,N,N,Y,760,Paid in Full
-509,0101003-LFP-28,67,9,8,1,Exclusive Agent,2000-02-14,6,In Force,921,Y,Y,Y,876,Paid in Full
-1081,0103720-LFM-53,257,1,,2,Direct,2000-03-31,12,In Force,1974,Y,Y,Y,804,Monthly EFT
-1087,0103721-LFM-69,172,11,9,2,Independent Agent,2000-03-31,6,Canceled,1984,Y,Y,Y,801,Monthly EFT
-1137,0104009-LFP-12,111,12,10,1,Independent Agent,2000-04-05,12,In Force,2092,Y,Y,Y,826,Paid in Full
-1216,0104459-LFP-34,163,13,12,1,Independent Agent,2000-04-12,6,In Force,2222,Y,Y,Y,753,Monthly EFT
-1502,0105786-LFM-32,30,14,14,2,Independent Agent,2000-05-05,6,In Force,2734,Y,Y,Y,693,Monthly EFT
-1558,0106108-LFM-43,171,15,16,2,Independent Agent,2000-05-10,6,Canceled,2853,Y,Y,Y,741,Monthly EFT
-1759,0107056-LFM-79,247,17,19,2,Independent Agent,2000-05-25,6,Non-Renewed,3215,N,N,Y,589,Monthly Bill
-1954,0107914-LFP-24,182,1,,1,Direct,2000-06-08,6,Non-Renewed,3514,Y,N,Y,773,Monthly Bill
-2144,0108892-LFM-64,208,18,23,2,Independent Agent,2000-06-25,6,In Force,3889,Y,Y,Y,890,Paid in Full
-2260,0109353-LFM-68,191,1,,2,Direct,2000-07-03,6,In Force,4070,Y,Y,Y,756,Paid in Full
-2382,0109949-LFP-89,72,21,26,1,Independent Agent,2000-07-13,12,Non-Renewed,4293,Y,N,Y,834,Monthly Bill
-2461,0110367-LFP-84,152,1,,1,Direct,2000-07-20,6,In Force,4458,Y,Y,Y,835,Monthly EFT
-2472,0110404-LFM-06,215,22,27,2,Independent Agent,2000-07-21,12,In Force,4481,Y,Y,Y,749,Monthly EFT
-2665,0111296-LFM-19,268,23,28,2,Independent Agent,2000-08-05,12,In Force,4853,Y,Y,Y,794,Paid in Full
-2806,0112035-LFM-09,189,9,8,2,Exclusive Agent,2000-08-16,6,In Force,5074,Y,Y,Y,724,Monthly EFT
-2814,0112036-LFP-16,124,25,31,1,Independent Agent,2000-08-16,6,Non-Renewed,5087,Y,Y,Y,827,Paid in Full
-2863,0112262-LFP-43,127,20,25,1,Independent Agent,2000-08-20,6,In Force,5196,Y,Y,Y,741,Monthly EFT
-2965,0112730-LFP-62,257,1,,1,Direct,2000-08-28,6,In Force,5398,Y,Y,Y,781,Paid in Full
-3145,0113593-LFM-08,263,20,25,2,Independent Agent,2000-09-10,6,Non-Renewed,5706,N,Y,Y,760,Monthly EFT
-3301,0114294-LFM-69,139,1,,2,Direct,2000-09-21,6,In Force,5990,Y,N,Y,784,Paid in Full
-3532,0115412-LFM-12,16,2,,2,Direct,2000-10-09,12,In Force,6417,Y,N,Y,845,Monthly EFT
-3830,0116818-LFM-04,36,27,35,2,Exclusive Agent,2000-11-01,6,Non-Renewed,6997,Y,Y,Y,,Paid in Full
-4063,0117815-LFP-39,165,29,37,1,Independent Agent,2000-11-18,6,In Force,7400,Y,Y,Y,894,Paid in Full
-4164,0118232-LFP-18,227,30,38,1,Independent Agent,2000-11-25,12,In Force,7564,Y,Y,Y,755,Paid in Full
-4192,0118345-LFP-80,9,31,39,1,Independent Agent,2000-11-27,12,In Force,7609,Y,Y,Y,826,Paid in Full
-4307,0118856-LFM-20,257,32,40,2,Independent Agent,2000-12-05,12,Non-Renewed,7806,Y,Y,Y,715,Paid in Full
-4591,0120154-LFM-30,257,34,43,2,Independent Agent,2000-12-27,12,In Force,8369,Y,Y,Y,684,Monthly EFT
-4818,0121029-LFM-62,286,37,45,2,Independent Agent,2001-01-11,12,Non-Renewed,8723,N,N,Y,734,Paid in Full
-4823,0121030-LFP-69,237,17,19,1,Independent Agent,2001-01-11,12,Canceled,8738,Y,N,Y,794,Paid in Full
-4830,0121090-LFM-68,122,9,8,2,Exclusive Agent,2001-01-12,12,Canceled,8749,Y,Y,Y,737,Monthly EFT
-5002,0121903-LFM-78,243,2,,2,Direct,2001-01-25,6,In Force,9074,Y,Y,Y,764,Paid in Full
-5029,0122020-LFM-10,4,38,46,2,Independent Agent,2001-01-27,6,In Force,9122,Y,Y,Y,732,Paid in Full
-5069,0122142-LFP-13,234,18,23,1,Independent Agent,2001-01-29,12,In Force,9173,Y,Y,Y,877,Paid in Full
-5108,0122308-LFM-59,225,25,31,2,Independent Agent,2001-02-01,6,In Force,9243,Y,N,Y,752,Paid in Full
-5118,0122309-LFP-66,239,25,31,1,Independent Agent,2001-02-01,6,In Force,9258,Y,Y,Y,854,Paid in Full
-5140,0122439-LFM-21,290,2,,2,Direct,2001-02-03,6,Canceled,9310,Y,N,Y,703,Monthly Bill
-5619,0124380-LFM-37,238,26,32,2,Independent Agent,2001-03-07,12,In Force,10094,Y,Y,Y,705,Monthly EFT
-5651,0124499-LFP-89,113,1,,1,Direct,2001-03-09,6,In Force,10147,Y,N,Y,764,Paid in Full
-5832,0125430-LFP-47,111,1,,1,Direct,2001-03-23,6,Canceled,10492,Y,Y,Y,857,Paid in Full
-5841,0125495-LFP-20,262,1,,1,Direct,2001-03-24,12,In Force,10519,Y,Y,Y,838,Monthly EFT
-6101,0126657-LFP-85,234,42,49,1,Exclusive Agent,2001-04-12,6,In Force,10990,N,Y,Y,823,Paid in Full
-6196,0127086-LFP-62,155,43,50,1,Independent Agent,2001-04-19,12,In Force,11166,Y,Y,Y,855,Monthly EFT
-6208,0127087-LFP-78,10,2,,1,Direct,2001-04-19,6,Non-Renewed,11184,Y,Y,Y,835,Paid in Full
-6361,0127789-PPC-93,116,44,51,3,Exclusive Agent,2001-05-01,6,Non-Renewed,11474,Y,Y,Y,,Monthly EFT
-6396,0127921-LFP-36,79,45,52,1,Exclusive Agent,2001-05-03,12,In Force,11526,Y,Y,Y,900,Paid in Full
-6419,0128039-LFP-81,4,7,6,1,Independent Agent,2001-05-05,6,Non-Renewed,11583,Y,Y,Y,826,Paid in Full
-7079,0130859-LFP-96,129,1,,1,Direct,2001-06-19,6,In Force,12747,Y,N,Y,750,Monthly Bill
-7166,0131213-LFP-37,277,1,,1,Direct,2001-06-25,12,Non-Renewed,12897,Y,Y,Y,787,Monthly EFT
-7265,0131693-LFM-63,270,49,57,2,Independent Agent,2001-07-03,6,In Force,13079,Y,Y,Y,900,Paid in Full
-7273,0131694-LFM-79,246,49,57,2,Independent Agent,2001-07-03,6,Non-Renewed,13096,N,Y,Y,576,Monthly EFT
-7295,0131806-LFP-19,206,25,31,1,Independent Agent,2001-07-05,12,In Force,13138,Y,N,Y,900,Paid in Full
-7316,0131873-LFP-24,68,50,58,1,Exclusive Agent,2001-07-06,6,In Force,13165,Y,Y,Y,899,Paid in Full
-7375,0132178-LFP-54,111,45,52,1,Exclusive Agent,2001-07-11,6,Non-Renewed,13313,Y,Y,Y,900,Monthly Bill
-7659,0133427-LFM-65,6,1,,2,Direct,2001-07-31,6,In Force,13808,Y,N,Y,806,Paid in Full
-7895,0134344-LFP-81,89,44,51,1,Exclusive Agent,2001-08-15,6,In Force,14215,Y,Y,Y,777,Paid in Full
-7929,0134457-LFM-55,275,51,59,2,Independent Agent,2001-08-17,6,In Force,14262,Y,Y,Y,578,Monthly EFT
-7974,0134648-LFP-95,271,45,52,1,Exclusive Agent,2001-08-20,6,In Force,14328,Y,Y,Y,761,Paid in Full
-7979,0134649-LFP-14,36,27,47,1,Exclusive Agent,2001-08-20,6,Non-Renewed,14337,Y,Y,Y,759,Monthly Bill
-7984,0134707-LFM-78,255,26,32,2,Independent Agent,2001-08-21,6,In Force,14354,Y,Y,Y,763,Monthly EFT
-7992,0134708-LFM-94,39,44,51,2,Exclusive Agent,2001-08-21,6,In Force,14366,Y,N,Y,738,Monthly EFT
-8002,0134778-LFP-41,151,1,,1,Direct,2001-08-22,12,Non-Renewed,14373,Y,Y,Y,886,Paid in Full
-8012,0134779-LFP-57,269,19,24,1,Independent Agent,2001-08-22,6,In Force,14386,Y,Y,Y,787,Monthly EFT
-8015,0134780-LFP-73,164,18,23,1,Independent Agent,2001-08-22,6,Canceled,14389,Y,Y,Y,788,Monthly Bill
-8119,0135239-LFP-45,46,2,,1,Direct,2001-08-29,12,Non-Renewed,14565,N,N,Y,798,Paid in Full
-8155,0135401-LFP-18,4,1,,1,Direct,2001-09-01,6,In Force,14626,Y,N,Y,866,Paid in Full
-8253,0135837-LFM-19,255,20,25,2,Independent Agent,2001-09-08,12,In Force,14832,N,Y,Y,,Paid in Full
-8308,0136002-LFP-31,110,2,,1,Direct,2001-09-11,6,Non-Renewed,14906,Y,N,Y,762,Paid in Full
-8320,0136003-LFP-47,35,3,2,1,Exclusive Agent,2001-09-11,6,In Force,14915,Y,Y,Y,830,Monthly Bill
-8506,0136775-LFM-89,236,51,59,2,Independent Agent,2001-09-24,12,Canceled,15284,Y,Y,Y,734,Paid in Full
-8628,0137199-LFM-83,144,1,,2,Direct,2001-10-01,6,In Force,15500,Y,N,Y,699,Monthly EFT
-8663,0137379-LFM-53,68,1,,2,Direct,2001-10-04,12,In Force,15579,Y,Y,Y,660,Monthly EFT
-8742,0137678-LFP-75,100,38,46,1,Independent Agent,2001-10-09,6,In Force,15694,Y,Y,Y,834,Monthly EFT
-8838,0138038-LFM-24,263,34,43,2,Independent Agent,2001-10-15,6,Non-Renewed,15863,Y,Y,Y,665,Monthly EFT
-8882,0138218-LFM-91,65,52,61,2,Independent Agent,2001-10-18,6,Canceled,15960,N,N,Y,741,Monthly Bill
-9043,0138874-LFP-05,89,54,64,1,Exclusive Agent,2001-10-29,6,In Force,16245,Y,Y,Y,781,Paid in Full
-9325,0140083-LFP-46,85,9,8,1,Exclusive Agent,2001-11-18,12,In Force,16813,Y,Y,Y,757,Monthly EFT
-9444,0140580-LFP-44,277,37,45,1,Independent Agent,2001-11-26,6,Non-Renewed,17028,Y,Y,Y,805,Monthly Bill
-9797,0141956-LFM-50,167,1,,2,Direct,2001-12-19,6,Non-Renewed,17644,Y,Y,Y,690,Monthly Bill
-10042,0142895-LFP-30,129,1,,1,Direct,2002-01-04,6,Non-Renewed,18054,Y,N,Y,763,Monthly EFT
-10130,0143186-LFP-30,114,45,52,1,Exclusive Agent,2002-01-09,6,In Force,18202,Y,Y,Y,791,Paid in Full
-10150,0143243-LFP-69,72,45,52,1,Exclusive Agent,2002-01-10,12,Non-Renewed,18243,Y,Y,Y,796,Paid in Full
-10175,0143366-LFM-09,210,56,69,2,Independent Agent,2002-01-12,6,Canceled,18316,Y,Y,Y,616,Monthly Bill
-10235,0143567-LFP-15,147,58,71,1,Exclusive Agent,2002-01-15,6,In Force,18388,Y,Y,Y,840,Paid in Full
-10300,0143811-LFM-48,269,1,,2,Direct,2002-01-19,6,In Force,18502,Y,Y,Y,726,Paid in Full
-10435,0144305-LFP-86,237,60,74,1,Independent Agent,2002-01-28,6,In Force,18774,Y,Y,Y,747,Monthly EFT
-10448,0144369-LFP-43,128,2,,1,Direct,2002-01-29,6,Canceled,18796,Y,N,Y,900,Monthly EFT
-10567,0144876-LFP-07,160,54,64,1,Exclusive Agent,2002-02-06,6,In Force,18994,Y,Y,Y,785,Paid in Full
-10609,0145046-LFP-11,196,22,27,1,Independent Agent,2002-02-09,6,In Force,19061,Y,Y,Y,772,Monthly EFT
-10711,0145380-LFP-20,234,9,8,1,Exclusive Agent,2002-02-15,6,Canceled,19237,Y,Y,Y,900,Paid in Full
-10720,0145381-LFP-36,55,44,51,1,Exclusive Agent,2002-02-15,12,Non-Renewed,19244,Y,N,Y,809,Paid in Full
-10727,0145382-LFM-61,206,18,23,2,Independent Agent,2002-02-15,6,In Force,19259,Y,N,Y,691,Paid in Full
-10809,0145766-LFP-85,197,1,,1,Direct,2002-02-21,6,Non-Renewed,19431,Y,N,Y,754,Paid in Full
-10871,0146037-LFP-56,208,1,,1,Direct,2002-02-25,6,Canceled,19554,Y,Y,Y,843,Paid in Full
-10960,0146338-LFP-22,248,62,76,1,Independent Agent,2002-03-02,6,In Force,19690,N,N,Y,900,Paid in Full
+321,0100001-LFM-10,91,4,1,2,Exclusive Agent,2000-01-28,12,In Force,601,Y,Y,Y,754,Paid in Full
+356,0100204-LFP-48,282,5,2,1,Independent Agent,2000-01-31,6,Non-Renewed,671,Y,Y,Y,854,Paid in Full
+366,0100273-LFM-94,139,6,3,2,Independent Agent,2000-02-01,6,Canceled,693,Y,N,Y,761,Monthly Bill
+431,0100604-LFM-55,275,7,4,2,Independent Agent,2000-02-07,12,Canceled,829,Y,N,Y,734,Monthly EFT
+438,0100649-LFM-96,236,8,5,2,Independent Agent,2000-02-08,6,Non-Renewed,843,N,N,Y,760,Paid in Full
+509,0101003-LFP-28,67,9,6,1,Exclusive Agent,2000-02-14,6,In Force,969,Y,Y,Y,876,Paid in Full
+1081,0103720-LFM-53,93,1,,2,Direct,2000-03-31,12,In Force,1963,Y,Y,Y,804,Monthly EFT
+1087,0103721-LFM-69,172,10,7,2,Independent Agent,2000-03-31,6,In Force,1988,Y,Y,Y,801,Monthly EFT
+1137,0104009-LFP-12,253,11,8,1,Independent Agent,2000-04-05,12,In Force,2103,N,Y,Y,826,Paid in Full
+1216,0104459-LFP-34,163,12,9,1,Independent Agent,2000-04-12,6,In Force,2269,Y,Y,Y,753,Monthly EFT
+1502,0105786-LFM-32,30,14,11,2,Independent Agent,2000-05-05,6,In Force,2760,Y,Y,Y,693,Monthly EFT
+1558,0106108-LFM-43,171,15,12,2,Independent Agent,2000-05-10,6,Canceled,2866,Y,Y,Y,741,Monthly EFT
+1759,0107056-LFM-79,247,17,16,2,Independent Agent,2000-05-25,6,Canceled,3191,N,N,Y,589,Monthly Bill
+1954,0107914-LFP-24,182,1,,1,Direct,2000-06-08,6,Non-Renewed,3504,Y,N,Y,773,Monthly Bill
+2144,0108892-LFM-64,208,19,17,2,Independent Agent,2000-06-25,6,In Force,3922,Y,Y,Y,890,Paid in Full
+2260,0109353-LFM-68,162,1,,2,Direct,2000-07-03,6,In Force,4081,Y,Y,Y,756,Paid in Full
+2382,0109949-LFP-89,72,22,21,1,Independent Agent,2000-07-13,12,Non-Renewed,4305,Y,N,Y,834,Monthly Bill
+2461,0110367-LFP-84,152,1,,1,Direct,2000-07-20,6,In Force,4472,Y,Y,Y,835,Monthly EFT
+2472,0110404-LFM-06,215,24,22,2,Independent Agent,2000-07-21,12,Canceled,4504,Y,Y,Y,749,Monthly EFT
+2665,0111296-LFM-19,136,26,25,2,Independent Agent,2000-08-05,12,In Force,4870,Y,Y,Y,794,Paid in Full
+2806,0112035-LFM-09,175,9,6,2,Exclusive Agent,2000-08-16,6,Canceled,5110,Y,Y,Y,724,Monthly EFT
+2814,0112036-LFP-16,124,28,27,1,Independent Agent,2000-08-16,6,Non-Renewed,5123,Y,Y,Y,827,Paid in Full
+2863,0112262-LFP-43,127,21,19,1,Independent Agent,2000-08-20,6,In Force,5210,Y,Y,Y,741,Monthly EFT
+2965,0112730-LFP-62,164,1,,1,Direct,2000-08-28,6,In Force,5396,Y,Y,Y,781,Paid in Full
+3145,0113593-LFM-08,263,21,19,2,Independent Agent,2000-09-10,6,Non-Renewed,5706,N,Y,Y,760,Monthly EFT
+3301,0114294-LFM-69,139,1,,2,Direct,2000-09-21,6,In Force,5972,Y,N,Y,784,Paid in Full
+3532,0115412-LFM-12,16,2,,2,Direct,2000-10-09,12,In Force,6425,Y,N,Y,845,Monthly EFT
+3830,0116818-LFM-04,36,31,32,2,Exclusive Agent,2000-11-01,6,Non-Renewed,6997,Y,Y,Y,,Paid in Full
+4063,0117815-LFP-39,165,33,34,1,Independent Agent,2000-11-18,6,In Force,7406,Y,Y,Y,894,Paid in Full
+4164,0118232-LFP-18,153,34,35,1,Independent Agent,2000-11-25,12,In Force,7571,Y,Y,Y,755,Paid in Full
+4192,0118345-LFP-80,9,35,36,1,Independent Agent,2000-11-27,12,In Force,7620,Y,Y,Y,826,Paid in Full
+4307,0118856-LFM-20,257,36,37,2,Independent Agent,2000-12-05,12,Non-Renewed,7807,Y,Y,Y,715,Paid in Full
+4591,0120154-LFM-30,257,39,39,2,Independent Agent,2000-12-27,12,Canceled,8308,Y,Y,Y,684,Monthly EFT
+4818,0121029-LFM-62,286,42,41,2,Independent Agent,2001-01-11,12,Non-Renewed,8660,N,N,Y,734,Paid in Full
+4823,0121030-LFP-69,237,17,16,1,Independent Agent,2001-01-11,12,Canceled,8671,Y,N,Y,794,Paid in Full
+4830,0121090-LFM-68,122,9,6,2,Exclusive Agent,2001-01-12,12,In Force,8698,Y,Y,Y,737,Monthly EFT
+5002,0121903-LFM-78,243,2,,2,Direct,2001-01-25,6,In Force,9004,Y,Y,Y,764,Paid in Full
+5029,0122020-LFM-10,4,43,42,2,Independent Agent,2001-01-27,6,In Force,9053,Y,Y,Y,732,Paid in Full
+5069,0122142-LFP-13,234,19,17,1,Independent Agent,2001-01-29,12,In Force,9101,Y,Y,Y,877,Paid in Full
+5108,0122308-LFM-59,225,28,27,2,Independent Agent,2001-02-01,6,In Force,9172,Y,N,Y,752,Paid in Full
+5118,0122309-LFP-66,239,28,27,1,Independent Agent,2001-02-01,6,In Force,9184,Y,Y,Y,854,Paid in Full
+5140,0122439-LFM-21,290,2,,2,Direct,2001-02-03,6,Canceled,9225,Y,N,Y,703,Monthly Bill
+5619,0124380-LFM-37,238,30,28,2,Independent Agent,2001-03-07,12,In Force,10007,Y,Y,Y,705,Monthly EFT
+5651,0124499-LFP-89,113,1,,1,Direct,2001-03-09,6,In Force,10060,Y,N,Y,764,Paid in Full
+5832,0125430-LFP-47,106,1,,1,Direct,2001-03-23,6,In Force,10384,Y,Y,Y,857,Paid in Full
+5841,0125495-LFP-20,262,1,,1,Direct,2001-03-24,12,In Force,10405,Y,Y,Y,838,Monthly EFT
+6101,0126657-LFP-85,254,46,44,1,Exclusive Agent,2001-04-12,6,In Force,10891,N,Y,Y,823,Paid in Full
+6196,0127086-LFP-62,155,47,45,1,Independent Agent,2001-04-19,12,In Force,11059,Y,Y,Y,855,Monthly EFT
+6208,0127087-LFP-78,10,2,,1,Direct,2001-04-19,6,Non-Renewed,11069,Y,Y,Y,835,Paid in Full
+6361,0127789-PPC-93,116,49,46,3,Exclusive Agent,2001-05-01,6,Non-Renewed,11344,Y,Y,Y,,Monthly EFT
+6396,0127921-LFP-36,262,50,47,1,Exclusive Agent,2001-05-03,12,In Force,11404,Y,Y,Y,900,Paid in Full
+6419,0128039-LFP-81,4,7,4,1,Independent Agent,2001-05-05,6,In Force,11463,Y,Y,Y,826,Paid in Full
+7079,0130859-LFP-96,253,1,,1,Direct,2001-06-19,6,Canceled,12560,Y,N,Y,750,Monthly Bill
+7166,0131213-LFP-37,277,1,,1,Direct,2001-06-25,12,Non-Renewed,12710,Y,Y,Y,787,Monthly EFT
+7265,0131693-LFM-63,270,55,52,2,Independent Agent,2001-07-03,6,In Force,12907,Y,Y,Y,900,Paid in Full
+7273,0131694-LFM-79,257,55,52,2,Independent Agent,2001-07-03,6,In Force,12923,N,Y,Y,576,Monthly EFT
+7295,0131806-LFP-19,206,28,27,1,Independent Agent,2001-07-05,12,In Force,12950,Y,N,Y,900,Paid in Full
+7316,0131873-LFP-24,8,56,55,1,Exclusive Agent,2001-07-06,6,In Force,12970,Y,Y,Y,899,Paid in Full
+7375,0132178-LFP-54,111,50,47,1,Exclusive Agent,2001-07-11,6,Non-Renewed,13115,Y,Y,Y,900,Monthly Bill
+7659,0133427-LFM-65,58,1,,2,Direct,2001-07-31,6,In Force,13622,Y,N,Y,806,Paid in Full
+7895,0134344-LFP-81,89,49,46,1,Exclusive Agent,2001-08-15,6,In Force,13990,Y,Y,Y,777,Paid in Full
+7929,0134457-LFM-55,275,57,56,2,Independent Agent,2001-08-17,6,In Force,14059,Y,Y,Y,578,Monthly EFT
+7974,0134648-LFP-95,271,50,47,1,Exclusive Agent,2001-08-20,6,In Force,14120,Y,Y,Y,761,Paid in Full
+7979,0134649-LFP-14,36,31,43,1,Exclusive Agent,2001-08-20,6,Non-Renewed,14135,Y,Y,Y,759,Monthly Bill
+7984,0134707-LFM-78,255,30,28,2,Independent Agent,2001-08-21,6,Canceled,14142,Y,Y,Y,763,Monthly EFT
+7992,0134708-LFM-94,39,49,46,2,Exclusive Agent,2001-08-21,6,In Force,14156,Y,N,Y,738,Monthly EFT
+8002,0134778-LFP-41,151,1,,1,Direct,2001-08-22,12,Non-Renewed,14167,Y,Y,Y,886,Paid in Full
+8012,0134779-LFP-57,33,20,18,1,Independent Agent,2001-08-22,6,In Force,14184,Y,Y,Y,787,Monthly EFT
+8015,0134780-LFP-73,164,19,17,1,Independent Agent,2001-08-22,6,Canceled,14193,Y,Y,Y,788,Monthly Bill
+8119,0135239-LFP-45,46,2,,1,Direct,2001-08-29,12,Non-Renewed,14363,N,N,Y,798,Paid in Full
+8155,0135401-LFP-18,4,1,,1,Direct,2001-09-01,6,In Force,14444,Y,N,Y,866,Paid in Full
+8253,0135837-LFM-19,240,21,19,2,Independent Agent,2001-09-08,12,In Force,14634,N,Y,Y,,Paid in Full
+8308,0136002-LFP-31,110,2,,1,Direct,2001-09-11,6,Non-Renewed,14709,Y,N,Y,762,Paid in Full
+8320,0136003-LFP-47,1,4,1,1,Exclusive Agent,2001-09-11,6,In Force,14718,Y,Y,Y,830,Monthly Bill
+8506,0136775-LFM-89,236,57,56,2,Independent Agent,2001-09-24,12,In Force,15076,Y,Y,Y,734,Paid in Full
+8628,0137199-LFM-83,144,1,,2,Direct,2001-10-01,6,Non-Renewed,15255,Y,N,Y,699,Monthly EFT
+8663,0137379-LFM-53,68,1,,2,Direct,2001-10-04,12,Canceled,15329,Y,Y,Y,660,Monthly EFT
+8742,0137678-LFP-75,100,43,42,1,Independent Agent,2001-10-09,6,In Force,15464,Y,Y,Y,834,Monthly EFT
+8838,0138038-LFM-24,263,39,39,2,Independent Agent,2001-10-15,6,Non-Renewed,15647,Y,Y,Y,665,Monthly EFT
+8882,0138218-LFM-91,56,58,59,2,Independent Agent,2001-10-18,6,In Force,15720,N,N,Y,741,Monthly Bill
+9043,0138874-LFP-05,89,60,62,1,Exclusive Agent,2001-10-29,6,In Force,15991,Y,Y,Y,781,Paid in Full
+9325,0140083-LFP-46,212,9,6,1,Exclusive Agent,2001-11-18,12,In Force,16521,N,Y,Y,757,Monthly EFT
+9444,0140580-LFP-44,277,42,41,1,Independent Agent,2001-11-26,6,Non-Renewed,16728,Y,Y,Y,805,Monthly Bill
+9797,0141956-LFM-50,167,1,,2,Direct,2001-12-19,6,Non-Renewed,17365,Y,Y,Y,690,Monthly Bill
+10042,0142895-LFP-30,129,1,,1,Direct,2002-01-04,6,Non-Renewed,17786,Y,N,Y,763,Monthly EFT
+10130,0143186-LFP-30,114,50,47,1,Exclusive Agent,2002-01-09,6,Canceled,17937,Y,Y,Y,791,Paid in Full
+10150,0143243-LFP-69,66,50,47,1,Exclusive Agent,2002-01-10,12,Non-Renewed,17970,Y,Y,Y,796,Paid in Full
+10175,0143366-LFM-09,210,62,65,2,Independent Agent,2002-01-12,6,Non-Renewed,18024,Y,Y,Y,616,Monthly Bill
+10235,0143567-LFP-15,147,64,67,1,Exclusive Agent,2002-01-15,6,In Force,18106,Y,Y,Y,840,Paid in Full
+10300,0143811-LFM-48,269,1,,2,Direct,2002-01-19,6,In Force,18224,Y,Y,Y,726,Paid in Full
+10435,0144305-LFP-86,237,66,69,1,Independent Agent,2002-01-28,6,In Force,18494,Y,Y,Y,747,Monthly EFT
+10448,0144369-LFP-43,128,2,,1,Direct,2002-01-29,6,In Force,18521,Y,N,Y,900,Monthly EFT
+10567,0144876-LFP-07,160,60,62,1,Exclusive Agent,2002-02-06,6,In Force,18731,Y,Y,Y,785,Paid in Full
+10609,0145046-LFP-11,196,24,22,1,Independent Agent,2002-02-09,6,In Force,18812,Y,Y,Y,772,Monthly EFT
+10711,0145380-LFP-20,222,9,6,1,Exclusive Agent,2002-02-15,6,In Force,18953,Y,Y,Y,900,Paid in Full
+10720,0145381-LFP-36,55,49,46,1,Exclusive Agent,2002-02-15,12,Non-Renewed,18967,Y,N,Y,809,Paid in Full
+10727,0145382-LFM-61,206,19,17,2,Independent Agent,2002-02-15,6,In Force,18977,Y,N,Y,691,Paid in Full
+10809,0145766-LFP-85,197,1,,1,Direct,2002-02-21,6,Non-Renewed,19149,Y,N,Y,754,Paid in Full
+10871,0146037-LFP-56,208,1,,1,Direct,2002-02-25,6,Canceled,19247,Y,Y,Y,843,Paid in Full
+10960,0146338-LFP-22,234,68,70,1,Independent Agent,2002-03-02,6,In Force,19364,Y,N,Y,900,Paid in Full

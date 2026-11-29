@@ -3,11 +3,118 @@
 An outside reviewer (another AI coding assistant) has reviewed the generator three times, a dataset
 realism audit followed on 20 November 2026, two further realism audits on 22 November 2026, follow-up checks
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
-v1.1.9 on 25 November 2026, and audits of v1.1.10 and v1.1.11 the same day. The newest is answered first, then the
-earlier ones in reverse order: the audits of v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
+v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, and an audit of v1.1.12 on 28 November 2026.
+The newest is answered first, then the earlier ones in reverse order: the audits of v1.1.11, v1.1.10, v1.1.9, v1.1.8
+and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of v1.1.12 (28 November 2026)
+
+An audit of v1.1.12 (`main` at `936ac8c`, report in [realism-audit-v1.1.12.md](realism-audit-v1.1.12.md)) rebuilt the
+default run (content hash `fd98210cf77e83ca`, matching the release byte for byte) and seed 101 (`d7222a17a76d0047`);
+both passed all 212 checks, and it confirmed the previous round's adjusted renewals, offers and non-renewal reasons. It
+reported five findings. All five reproduce exactly on both books and are **confirmed and fixed**. "After" figures are
+from the default run after these changes (content hash `0c7f9c9ced41ba29`) and seed 101 (`dbec253450113d56`); both
+pass all 215 checks.
+
+| # | Finding | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|
+| F1 | An owner-retained wreck's renewal written and billed without physical damage cover before the loss was reported | 40 (32 billed before the loss itself); 37 (33) | None. The audit's query still lists 29 and 41 renewals, each now written and billed with the cover and adjusted back to its start on the report, the adjustment equal to the cover removed |
+| F2 | A renewal suppressed when the last car's backdated cancellation was reported after the renewal date | 18 offers `Canceled Before Renewal`; 16 | 0; 0. The customer's decision stands: 16 renewed then cancelled from their first day; 12 renewed and 2 declined |
+| F3 | One claimant number for the insured driver's medical payments and a third party's bodily injury claim | 90 claims; 76 | 0; 0 |
+| F4 | Every injury feature that never pays coded `Soft Tissue` | 3,168 of 3,168; 2,978 of 2,978. Open bodily injury features coded worse than soft tissue and unpaid so far: 156 of 156 and 168 of 168 paid in the end | 3,014 of 3,180; 2,843 of 2,981 (the rest fractures, lacerations, head or spinal injuries and one fatality). 169 of 186 and 143 of 153 |
+| F5 | The five-year rule's 36-month conviction window measured from the offense | Offense date, 1,095 days | Court date (`conviction_date`, drawn once with the violation), in calendar months; 13 and 26 offers whose conviction falls inside the window and offense outside it |
+
+**F1. A retained wreck's renewal as the company knew it.** Confirmed: `_renewal_changes` stripped physical damage
+cover from every car on a salvage title at the boundary, whether or not the company had heard of the loss, and the
+renewal was then rated, booked and billed that way on its offer day. The loss's first notice is now recorded on the car
+(`salvage_known`), and the cover comes off at renewal as the company knows of it (`simulate._salvage_at_renewal`).
+Reported by the renewal's rating day (151 and 147 renewals), the renewal is written without it, as before. Reported
+after it but by the valuation date (29 and 41), the renewal is written, booked and billed with the cover, and on the
+report an endorsement effective on the term's first day (`Physical Damage Removed (Salvage Title)`) takes it off: the
+same mechanism as a car written off and reported late (`simulate._issued_before_known`). Not reported by the valuation
+date, the company does not know: the cover stays and the wreck, which no one drives, has no further losses. The
+adjusted term's rows are rated on the report day with the driving record as known when the renewal was rated, so the
+adjustment is exactly the cover removed (and the same now holds for a car written off and reported late). The
+customer's own coverage changes at renewal no longer touch a car on a salvage title. The audit's query still lists such
+renewals, as it expected for a before-and-after comparison: each now has the adjustment, and none strips the cover
+without one. A paired test runs one book three times with one one-car, paid-in-full policy's first notice moved: before
+the offer (written without the cover), between the offer and the renewal date, and after the renewal date. The last two
+leave the bill sent on the offer day, the renewal transaction and the written premium identical, and each reconciles
+to the premium ledger and the bills less refunds. A check covers all three cases on every renewal after a retained
+total loss.
+
+**F2. A renewal that took effect before the company learned the policy had ended.** Confirmed: the offer outcome was
+decided from the cancellation whenever the company learned of it, so a report after the renewal date still turned the
+outcome into `Canceled Before Renewal`. Now only a cancellation known by the renewal date does that. Known later, the
+renewal is decided as the policy then stood, the lost car still on it as far as the company knew. A renewal the
+customer takes is issued, booked and billed. On the report it is cancelled from its first day (`Insured Request`,
+processed on or after the report), returning all it wrote; it has no exposure rows (the loss ended the car's cover the
+day after it), and billing refunds what was paid. A declined renewal ends `Insured Did Not Renew`, and the expiring
+term's backdated cancellation follows on the report. Default: 21 such terms, all renewed and cancelled from their first
+day. Seed 101: 16 terms, 14 renewed and 2 declined. When the report comes after the next offer too, that offer is made
+as well, and it ends `Canceled Before Renewal` if the report lands before its renewal date (one in seed 101). The
+paired test runs a one-car policy with
+the report between the offer and the renewal date (the control: `Canceled Before Renewal`), and after the renewal
+date with the customer's decision set to accept and to decline. For the accepted renewal it checks the books the day
+before the report (the renewal as written) and after it (nothing left), the bills all issued before the report, and the
+wrecked car's cover ending the day after the loss.
+
+**F3. One claimant number, one person.** Confirmed: bodily injury claimants and the insured car's own people were
+numbered from 1 independently. `truth.number_claimants` now keeps the insured car's numbering, which uninsured
+motorist and medical payments claims already share (the driver 1, listed household members riding along 2 and up, the
+car's other occupants after them), and numbers bodily injury claimants, people outside the car, after the last of them.
+The payee generator keys unnamed people by that person (`payments.claimant_person`); the other property's owner, paid
+under property damage liability, stays the claim's first bodily injury claimant. A check requires one listed driver
+(or none) per claim and claimant number, no bodily injury claimant sharing a number with the car's people, and the
+driver at the wheel as claimant 1 when they claim; a unit test covers an injured driver with a third party and a driver
+with medical payments and uninsured motorist claims. The dictionary now says that `(claim_id, claimant_number)` is
+one person.
+
+**F4. Injury type from the harm.** Confirmed: `claims._injury_detail` forced the lowest severity whenever the feature's
+eventual payment was zero. The injury is now coded from its damages whatever the feature pays, so a denied or withdrawn
+fracture stays a fracture; only a claim presented with no injury damages (a precautionary claim, one never pursued,
+`truth.simulate`'s nominal claims) is an alleged soft-tissue injury. The policy's own people are still a fatality
+exactly when they died, and otherwise at worst a head or spinal injury. Closing without payment does not depend on how
+severe the injury is (limits, denials and withdrawals are drawn as before), so serious injuries close unpaid at the
+base rate; real denials probably concentrate in minor injuries, which has no target here and is listed in
+`limitations.md`. The audit's table now reads, by type (never paid / paid in the end): soft tissue 3,014 / 1,534,
+laceration 71 / 436, fracture 90 / 587, head or spinal 5 / 80, fatality 0 / 26 (seed 101: 2,843 / 1,447, 47 / 370,
+82 / 544, 8 / 78, 1 / 16). Third-party fatality codes rise from 15 to 26, as claims closed without payment keep theirs.
+The coding changes no payment, so the share of closed injury claims without payment is as before. The check that an
+unpaid claim is soft tissue is replaced by one that unpaid claims include worse injuries, and a paired unit test holds a
+fracture fixed while the claim is paid or denied.
+
+**F5. The conviction window from the court date.** Confirmed: the review measured the DUI and leaving-the-scene
+window from the offense, and the conviction date was drawn later, in the tables. The court date is now drawn once with
+the violation (`population.conviction_days`, a few days to two weeks before it posts to the record, after the offense),
+carried on the driver's record (`simulate.Records`) and published as `driver_incident.conviction_date`. The statutory
+grounds use calendar months back from the notice, counted as ages are (fewer than n whole months completed, so a
+conviction on the notice's day 36 months earlier is outside, and twelve months from 29 February end on 1 March):
+a DUI or leaving-the-scene conviction in the 36 months before the notice, a license under suspension in the 12 months
+before it (the driving-while-suspended violation's date), and convictions for three or more moving violations in those
+12 months (215 ILCS 5/143.19.1(e)(1) and (e)(5), as quoted in the previous round). Every ground is still known by the
+notice day, and eligibility is still decided before the company's discretionary draw. Company non-renewals of policies
+in force five years or more are 12 and 19 (were 13 and 13), each citing a ground the validator recomputes from the
+published conviction dates. Unit tests cover the audit's example (offense outside the window, conviction inside), a
+conviction on the boundary day, one learned after the notice, and three tickets around a leap day.
+
+**External comparisons.** Agreed, already documented. The section repeats the comparisons answered in earlier rounds
+(the tail of claim cost, the claim-count Gini on shared factors, collision frequency against the national figure on
+its own definition); `real_data_comparison.md`, `benchmarks.md` and `limitations.md` give them with these figures, and
+none was used for tuning. No change.
+
+### What changed in the data
+
+These changes move later random draws (renewals cancelled from their first day, salvage cars kept out of coverage
+elections, claimant names), so every figure moves a little: loss ratios by accident year 80.2%, 84.7%, 71.8%, 63.1% and
+69.9% for 2022 to 2026 (were 82.4%, 83.7%, 67.5%, 61.3% and 68.1%), overall 72.9% (was 71.4%; 69.3% to 72.9% across five
+seeds); 23,184 claims (was 23,104); annualized retention 81.5% (was 81.6%); terms with a claim end the policy 1.52 times
+as often as terms without (was 1.54). `validate.py` runs 215 checks (was 212), all passing on the default run and seed
+101. The test suite has 105 tests (104 pass, and one needs `pyarrow`); the rating suite's invalid-divide warning, from
+a fit with no losses, is gone.
 
 ## Audit of v1.1.11 (25 November 2026)
 

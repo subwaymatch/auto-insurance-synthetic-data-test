@@ -81,10 +81,16 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
     miles driven, ages are counted in completed years so a driver changes class on the birthday, only the 2011-21
     Kias and Hyundais built without an immobiliser are in the theft wave, a void follows its check, a mid-December
     valuation leaves the year open, and an animal collision names the driver at the wheel.
-18. **Unreleased, An audit of v1.1.11.** A renewal is written and billed as the company knew the policy and adjusted
+18. **2026-11-26, [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12): An audit of v1.1.11 ([PR #20](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/20)).** A renewal is written and billed as the company knew the policy and adjusted
     back to its start when a write-off is reported later, a cancellation backdated to a write-off no longer stops the
     offer sent before it was known, and a company non-renewal rests on one driver's record, with its reason recorded,
     and on a statutory ground for a policy in force five years or more.
+
+19. **Unreleased, An audit of v1.1.12.** A kept wreck loses its physical damage cover at renewal only once the claim
+    is reported, a renewal that took effect before a backdated last-car cancellation was known is issued, billed and
+    then cancelled from its first day, one claimant number is one person on a claim, an injury is coded from its harm
+    rather than from whether it pays, and the five-year rule's conviction window runs from the court date in calendar
+    months.
 
 ### Releases
 
@@ -106,12 +112,66 @@ published files; it is given where the changelog recorded it.
 | [v1.1.9](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.9) | 2026-11-24 | `de3495e` | #17 | 43,368 policies to 2026-12-31 | `4612b99cdbc9e521` |
 | [v1.1.10](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.10) | 2026-11-25 | `7f6f4d1` | #18 | 43,368 policies to 2026-12-31 | `9774ec39a673aeea` |
 | [v1.1.11](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.11) | 2026-11-25 | `04e6659` | #19 | 43,368 policies to 2026-12-31 | `f50d197acf7a40b4` |
-| Unreleased | | | this branch | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
+| [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
+| Unreleased | | | this branch | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
 
-## Unreleased: an audit of v1.1.11
+## Unreleased: an audit of v1.1.12
+
+An audit of v1.1.12 (default run and seed 101; [docs/realism-audit-v1.1.12.md](docs/realism-audit-v1.1.12.md)) found
+five issues; both books passed every check. Figures are for the default run after these changes (content hash
+`0c7f9c9ced41ba29`). `docs/review_response.md` ("Audit of v1.1.12") answers each finding.
+
+- **A kept wreck's cover comes off once the company knows.** A car its owner kept after a total loss lost its physical
+  damage cover at the next renewal even when the claim was reported after the renewal was rated, booked and billed (40
+  renewals, 32 of them billed before the loss itself). The car now records the claim's first notice. Reported by the
+  renewal's rating date, the renewal is written without the cover. Reported after it, the renewal is written and billed
+  with it and adjusted back to its first day on the report (an endorsement, `Physical Damage Removed (Salvage Title)`),
+  as a car written off and reported late already was. Not reported by the valuation date, the cover stays and the
+  wreck has no further losses. An adjusted term's rows keep the driving record as known when the renewal was rated, so
+  an adjustment is exactly what the report changes. Customers' own coverage changes at renewal leave such cars alone.
+- **A renewal that took effect before the policy was known to have ended.** A policy cancelled from the day after its
+  last car was written off, the claim reported only after the renewal date, ended `Canceled Before Renewal` with no
+  renewal (18 offers, 17 of whose customers would have renewed). The renewal is now decided as the policy then stood:
+  one the customer takes is issued and billed, then cancelled from its first day on the report, returning all it wrote
+  (21 renewals with no exposure rows); one declined ends `Insured Did Not Renew`. Only a cancellation known by the
+  renewal date ends an offer `Canceled Before Renewal`.
+- **One claimant number, one person.** Bodily injury claimants were numbered from 1 alongside the insured driver's own
+  medical payments and uninsured motorist claims, so `(claim_id, claimant_number)` could be two people (90 claims).
+  They are now numbered after the insured car's people, and the payee generator keys unnamed people by that person.
+- **Injury type from the harm.** Every injury feature that never paid was coded `Soft Tissue`, so the code revealed
+  whether an open claim would pay. The injury is now coded from its damages whatever it pays; only a claim presented
+  with no injury damages (never pursued) is an alleged soft-tissue injury. Of 3,180 features that never pay, 166 are
+  now lacerations, fractures or head or spinal injuries.
+- **The conviction window from the court date.** The five-year rule's DUI and leaving-the-scene window ran from the
+  offense, in days. The court date is now drawn once with the violation and shared by the driving record and the
+  review, and the statutory windows are calendar months back from the notice (convictions for the three-violations
+  ground too). Company non-renewals of policies in force five years or more: 12 (was 13).
+- **Checks and tests.** `validate.py` adds three checks (a kept wreck's renewal in each timing case; a renewal decided
+  before a backdated cancellation was known; one person per claimant number), replaces the soft-tissue check with one
+  that unpaid injuries include worse ones, and widens four (a car-less renewal cancelled from its first day; `Canceled
+  Before Renewal` only when known by the renewal date; a renewal written with a car lost a term earlier and adjusted on
+  the report; the five-year rule on conviction dates in calendar months): 215 in all. New tests run one book with one
+  claim's report moved (a kept wreck reported before the offer, between it and the renewal date, and after; a last-car
+  cancellation as control, accepted and declined), and cover claimant numbering, injury coding with the same fracture
+  paid or denied, and the conviction window (the audit's example, the boundary day, a conviction learned after the
+  notice, a leap day). A fit with no losses no longer divides by zero in the rating suite.
+- **The default run** (content hash `0c7f9c9ced41ba29`): loss ratios by accident year 80.2%, 84.7%, 71.8%, 63.1% and
+  69.9% for 2022 to 2026, of which catastrophes 0.0%, 3.4%, 2.2%, 0.7% and 6.1%; overall 72.9% (was 71.4% in v1.1.12;
+  69.3% to 72.9% across five seeds); annualized retention 81.5%. 196,801 policy terms, 448,618 exposure rows, $214.0 million
+  earned premium, 23,184 claims, 40,845 features, 62,109 claim payments, 106,404 reserve transactions, 884,312 bills and
+  895,907 receipts, 118,808 quotes and 170,043 renewal offers. Renewals cancelled from their first day, salvage cars kept
+  out of coverage elections and the claimant numbering move later random draws, so every figure moves a little; terms
+  with a claim end the policy 1.52 times as often as terms without (was 1.54; the real portfolio's 1.45). All 215
+  checks pass on the default run and on seeds 7, 11, 23, 42 and 101 (content hashes `829ae37f5a6db384`,
+  `7470c62e58ee8fe5`, `63d9af156720a6c5`, `d533a2024eb42465` and `dbec253450113d56`).
+  A full-size build valued 15 December 2026 passes every integrity check; one calibration band misses on that book's own
+  draws (its 2023 expected loss ratio plus catastrophes is 80.4%, against a band ending at 80.0%). The test suite has 105
+  tests (104 pass, and one needs `pyarrow`).
+
+## 2026-11-26, [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12): An audit of v1.1.11 ([PR #20](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/20))
 
 An audit of v1.1.11 (default run and seed 101; [docs/realism-audit-v1.1.11.md](docs/realism-audit-v1.1.11.md)) found
 three issues about what the insurer knew when it acted; both books passed every check. Figures are for the default run

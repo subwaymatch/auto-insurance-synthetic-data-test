@@ -134,8 +134,10 @@ Those synthetic figures are plausible but unverified.
   since the last offer lowers the chance of renewing, an at-fault or second claim more. The underwriting
   rule for company non-renewals (a driver with two at-fault accidents, two major violations, or one of each, in
   three years; half of those flagged) is assumed. A policy in force five years or more is non-renewed only on a
-  ground 215 ILCS 5/143.19.1 lists that the driver's record shows (a DUI or leaving-the-scene conviction in 36
-  months, a license under suspension or three moving violations in 12); the statute's other route, 60 days'
+  ground 215 ILCS 5/143.19.1 lists that the driver's record shows (a DUI or leaving-the-scene conviction, by its
+  court date, in the 36 calendar months before the notice, a license under suspension or convictions for three
+  moving violations in 12). The statute's three-violations ground is read as convictions in the 12 months, and the
+  suspension as the driving-while-suspended violation's date. The statute's other route, 60 days'
   notice without a listed ground, is not modeled, so such policies are renewed, and the record holds no other
   ground (misrepresentation, fraud, a car unfit to drive, a medical condition).
 - Telematics discounts are not offset in the base rates, so later years run a little above the industry
@@ -151,7 +153,22 @@ Those synthetic figures are plausible but unverified.
   day when the claim comes in; the exposure table then shows only the re-rated term (the term as written is in
   `policy_term.written_premium`, the first bill and the endorsement that adjusts it). Changes between the loss and
   a late report (a car added, say) are rated only once the report is in, so an offer made in between does not
-  see them.
+  see them. A car its owner kept after a total loss is handled the same way: it loses its physical damage cover at
+  the renewal only once the claim is reported, and a renewal written before then is adjusted back to its first day
+  on the report (`Physical Damage Removed (Salvage Title)`). The adjustment keeps the driving record as known when
+  the renewal was rated, so it changes only what the report concerns (the car, or its cover); a violation posted in
+  between waits for the next renewal.
+- A renewal re-rated by a household change before it takes effect is billed on its revision day, with the revised
+  premium: no bill goes out on the offer day for the original offer. A change the company learns of between the
+  offer and the renewal date can therefore move the renewal's first bill, and as of a day in between, a renewal
+  that will be revised has no bill yet. This includes a car written off and reported in that window (the renewal is
+  revised on the report). A kept wreck reported in that window does not revise the renewal: only one car's cover
+  changes, so the renewal is billed on the offer day as offered and adjusted by an endorsement.
+- A policy whose last car was written off is cancelled from the day after the loss once the claim is reported. When
+  the report comes only after the renewal date, the renewal was decided, issued and billed as the policy then stood,
+  and is cancelled from its first day on the report (a term with no exposure rows that returns all it wrote). The
+  customer's decision at the renewal date takes no account of the car being gone, which the customer knew: a
+  household with no car would usually not pay a renewal, but the decision model has no such input.
 
 **Claims**
 
@@ -171,14 +188,21 @@ Those synthetic figures are plausible but unverified.
 - Two claims on one car within a few days stay possible (a car hit while parked the week after a crash); the
   car is not taken off the road while it is repaired.
 - A car its owner keeps after a total loss has no further losses in that term (a salvage car may not be driven
-  until rebuilt) and loses physical damage cover at the next renewal; rebuilding it is not modeled.
+  until rebuilt) and loses physical damage cover at the next renewal once the company knows of the loss; rebuilding
+  it is not modeled. A kept wreck whose claim is not reported by the valuation date keeps its cover and has no
+  further losses. The customer's own coverage changes at renewal never touch such a car.
 - `insured_fault_pct` describes the accident only: settlements are not reduced for the claimant's own
   share of fault, and fault is not allocated among several parties.
 - Report lags rest on one published study of one insurer (1996 to 2005); lags beyond a year are probably
   understated, so treat the late-reported (IBNR) tail as indicative.
-- Claimants are not people: a liability or injury feature has a claimant number within its claim only, except
-  the policy's own listed drivers on their medical payments and uninsured motorist features
-  (`claim_feature.injured_driver_id`).
+- Claimants are people only within a claim: an injury claimant number is one person across the claim's coverages
+  (the insured car's people first, bodily injury claimants after them), but nothing links a third party across
+  claims, and only the policy's own listed drivers are named (`claim_feature.injured_driver_id`). A household member
+  riding along appears as a claimant only when killed.
+- Injury type is drawn from the injury's damages, whatever the feature pays; whether a claim is closed without
+  payment (denied, withdrawn) does not depend on how severe the injury is, so serious injuries close without payment
+  as often as minor ones, beyond the claims never pursued (all alleged soft-tissue injuries). Real denials and
+  withdrawals are probably concentrated in minor injuries; the data has no target for the gradient.
 - Payment patterns, reserve review cycles and timing (rating lead times, driving-record posting lags,
   replacement delays, endorsement processing) are judgment calls.
 - Case reserves are capped so that paid plus reserve stays within each limit. Where an accident's

@@ -261,7 +261,12 @@ def _injury_detail(f: pd.DataFrame, cal, R: np.random.Generator) -> pd.DataFrame
     sigma = np.select([cvg == "BI", cvg == "UM"], [C.BI_SEV["sigma"], C.UM_SEV["sigma"]], default=C.MED_SEV["sigma"])
     z = np.log(np.maximum(gross, 1) / (median * cal.sev_trend["BI"][np.clip(day, 0, cal.horizon)])) / sigma
     paid = f.paid.to_numpy()
-    z = np.where(paid > 0, z, -9)                      # claims closed without payment: alleged soft-tissue injuries
+    # the injury is coded from the harm (its damages, `gross`), whatever the feature pays: liability or coverage
+    # denied, a claim withdrawn, a limit used up by other claimants close a fracture without payment as a fracture.
+    # Only a claim presented with no injury damages to it (truth.simulate's `unpaid`: a precautionary claim, one never
+    # pursued) is an alleged soft-tissue injury
+    alleged = f.nominal.to_numpy().astype(bool) if "nominal" in f else gross <= 0
+    z = np.where(alleged, -9, z)
     kind = np.searchsorted([0.25, 1.9, 2.75], z) + (z >= 1.9)       # 0 soft, 2 fracture, 3 head/spinal, 4 fatality
     kind = np.where((z >= 0.25) & (z < 1.9), np.where(R.random(n) < 0.4, 1, 2), kind)
     # the policy's own people (its listed drivers claiming medical payments or uninsured motorist cover) are in the
