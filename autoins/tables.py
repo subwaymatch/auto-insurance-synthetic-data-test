@@ -713,8 +713,11 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
         # every cancellation and every endorsement (a mid-term change re-rating the policy, a car taken off after a
         # loss) is confirmed when it is booked
         booked = ledger[ledger.kind == "Cancellation"].groupby("term").processed.min()
-        add(other.pol, np.maximum(other.cancel_day.to_numpy(), booked.reindex(other.term).fillna(-1).to_numpy().astype(np.int64)),
-            "Cancellation Confirmation")
+        # (one letter a day for a policy: an expiring term and the renewal after it cancelled together, once a write-off
+        # reported after the renewal date ended the policy, are confirmed once)
+        cc = pd.DataFrame({"pol": other.pol.to_numpy(),
+                           "day": np.maximum(other.cancel_day.to_numpy(), booked.reindex(other.term).fillna(-1).to_numpy().astype(np.int64))}).drop_duplicates()
+        add(cc.pol, cc.day, "Cancellation Confirmation")
         en = ledger[ledger.kind == "Endorsement"][["term", "processed"]].drop_duplicates()
         changes = pd.DataFrame({"pol": term_pol.reindex(en.term).to_numpy(), "day": en.processed.to_numpy()}).drop_duplicates()
     else:
@@ -740,8 +743,16 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     c["kind"] = np.where(late, "Written Letter", c.kind)
     c["day"] = np.where(late, cal.next_business(c.day.to_numpy()), c.day.to_numpy())
     # once a policy has been cancelled there is no change to confirm and nothing to chase or warn of: no change
-    # confirmation, past-due notice or notice of cancellation from the cancellation day on
-    ended = terms[terms.cancel_day >= 0].groupby("pol").cancel_day.max()
+    # confirmation, past-due notice or notice of cancellation from the day the cancellation is on the books (a
+    # cancellation backdated to a write-off is booked once the claim is reported: what was sent before then stands)
+    gone = terms[terms.cancel_day >= 0]
+    when = gone.cancel_day.to_numpy()
+    if ledger is not None:
+        booked = ledger[ledger.kind == "Cancellation"].groupby("term").processed.min()
+        # (an insured's death ends the household's policy that day: from then on there is only the estate, above)
+        when = np.where(gone.cancel_reason.to_numpy() == "Insured Deceased", when,
+                        np.maximum(when, booked.reindex(gone.term).fillna(-1).to_numpy().astype(np.int64)))
+    ended = pd.Series(when, index=gone.pol.to_numpy()).groupby(level=0).max()
     end_of = np.nan_to_num(ended.reindex(c.pol.to_numpy()).to_numpy().astype(float), nan=np.inf)
     moot = (c.day.to_numpy() >= end_of) & c.purpose.isin(["Notice of Cancellation", "Policy Change Confirmation",
                                                           "Past Due Notice"]).to_numpy()

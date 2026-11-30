@@ -297,7 +297,14 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     first_zi = np.zeros(n_who, dtype=np.int64)
     first_zi[who] = zi
     fn, ln, _ = _people(ref, R, first_zi, R.integers(1945, 2006, n_who))
-    claimant_name = (pd.Series(fn).str.title() + " " + pd.Series(ln).str.title()).to_numpy()[who]
+    claimant_name = (pd.Series(fn).str.title() + " " + pd.Series(ln).str.title()).to_numpy()
+    # a claimant killed in the crash (a bodily injury fatality) is paid through their estate, on every feature they claim
+    # under (as a listed driver who dies is: tables.name_on); a payment to an estate is a cheque (below)
+    if "injury_type" in f:
+        died = np.zeros(n_who, dtype=bool)
+        np.logical_or.at(died, who, f.injury_type.to_numpy() == "Fatality")
+        claimant_name = np.where(died, "Estate of " + claimant_name.astype(object), claimant_name)
+    claimant_name = claimant_name[who]
 
     # ---- each payment
     p = pays.reset_index(drop=True)

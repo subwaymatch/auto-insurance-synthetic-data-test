@@ -154,21 +154,24 @@ Those synthetic figures are plausible but unverified.
   `policy_term.written_premium`, the first bill and the endorsement that adjusts it). Changes between the loss and
   a late report (a car added, say) are rated only once the report is in, so an offer made in between does not
   see them. A car its owner kept after a total loss is handled the same way: it loses its physical damage cover at
-  the renewal only once the claim is reported, and a renewal written before then is adjusted back to its first day
-  on the report (`Physical Damage Removed (Salvage Title)`). The adjustment keeps the driving record as known when
+  the renewal only once the claim is reported (a report between the offer and the renewal date revises the
+  renewal), and a renewal that took effect before then is adjusted back to its first day on the report
+  (`Physical Damage Removed (Salvage Title)`). The adjustment keeps the driving record as known when
   the renewal was rated, so it changes only what the report concerns (the car, or its cover); a violation posted in
   between waits for the next renewal.
 - A renewal re-rated by a household change before it takes effect is billed on its revision day, with the revised
   premium: no bill goes out on the offer day for the original offer. A change the company learns of between the
   offer and the renewal date can therefore move the renewal's first bill, and as of a day in between, a renewal
-  that will be revised has no bill yet. This includes a car written off and reported in that window (the renewal is
-  revised on the report). A kept wreck reported in that window does not revise the renewal: only one car's cover
-  changes, so the renewal is billed on the offer day as offered and adjusted by an endorsement.
+  that will be revised has no bill yet. This includes a car written off, or kept by its owner after a total loss,
+  and reported in that window: the renewal is revised on the report, so it is never billed for cover the company
+  already knows it will not provide, but its first bill moves to the report day.
 - A policy whose last car was written off is cancelled from the day after the loss once the claim is reported. When
   the report comes only after the renewal date, the renewal was decided, issued and billed as the policy then stood,
   and is cancelled from its first day on the report (a term with no exposure rows that returns all it wrote). The
   customer's decision at the renewal date takes no account of the car being gone, which the customer knew: a
-  household with no car would usually not pay a renewal, but the decision model has no such input.
+  household with no car would usually not pay a renewal, but the decision model has no such input. Such a renewal is
+  written as offered (no coverage changes, its cars' telematics discounts kept), and a telematics enrollment runs on
+  with it and ends on its cancellation date, the renewal's first day.
 
 **Claims**
 
@@ -182,7 +185,8 @@ Those synthetic figures are plausible but unverified.
   sized on NHTSA's counts; how often each rides along is assumed). Children under 16 and passengers from outside the
   household are not people the data follows: they can be among a claim's unnamed claimants, but are never shown
   killed, and a household member riding along appears in the data only when killed (their lesser injuries are not
-  claims of their own). A death claim is valued simply at the policy's limit. Deaths in crashes come on top of
+  claims of their own). A bodily injury claimant outside the insured car can be a fatality (coded from the damages,
+  not from a modeled death, so no death date is shown): every payment to them goes to their estate, by check. A death claim is valued simply at the policy's limit. Deaths in crashes come on top of
   general mortality, which already includes road deaths (about 1% of deaths), a negligible overlap. The answer
   key's expected losses leave out the crash deaths' own claims (a small amount).
 - Two claims on one car within a few days stay possible (a car hit while parked the week after a crash); the
@@ -295,7 +299,9 @@ Those synthetic figures are plausible but unverified.
 - Take-up, discounts, drop-out, the score formula and the 7% behavior effect are ASSUMED, shaped on
   published descriptions of US programs, not fitted to any insurer's data.
 - A member who leaves mid-term keeps the discount, and the behavior effect, until the next renewal. A
-  car added mid-term is monitored only from the next renewal.
+  car added mid-term is monitored only from the next renewal (a replacement arriving on a renewal's first day joins
+  with that renewal). A car written off but not yet reported on a rating day is scored on its driving up to the
+  loss, as the company knew the policy; the discount it earns applies to a renewal written with it.
 - A score reads only the driver assigned to the car (its rated driver): other household drivers who use
   the car are not seen. When the assigned driver changes, the period is split, and the car's discount
   averages the parts by days.
