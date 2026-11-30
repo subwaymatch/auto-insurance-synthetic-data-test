@@ -1338,6 +1338,11 @@ class WriteOffChronologyTest(unittest.TestCase):
         self.assertEqual(rep.failures, 0, out.getvalue())
 
 
+def blank(x) -> bool:
+    """An empty field: NaN in the published files, an empty string in the tables before they are written."""
+    return bool(pd.isna(x)) or x == ""
+
+
 @contextlib.contextmanager
 def _moved(notice=None, force=None):
     """Run the generator with one loss's first notice moved ({(vehicle, loss day): notice day}) and some renewal
@@ -1372,19 +1377,24 @@ def _moved(notice=None, force=None):
 
 
 class PairedRenewalTest(unittest.TestCase):
-    """The audit of v1.1.12's paired fixtures, on one book (seed 13, 3,000 policies) run again with one claim's first
-    notice moved and, for the second, the customer's decision set. The tables are read before their keys are
-    renumbered, so a policy is 1,000,001 plus its index and a vehicle or a term 1 plus its own.
+    """The audits' paired fixtures, on one book (seed 13, 3,000 policies) run again with one claim's first notice moved
+    and, for the renewals, the customer's decision set. The tables are read before their keys are renumbered, so a
+    policy is 1,000,001 plus its index and a vehicle or a term 1 plus its own.
 
     A retained wreck (a one-car, paid-in-full policy whose owner kept the car the company paid as a total loss before
     the renewal offer): reported before the offer, the renewal is written without physical damage cover; reported
-    between the offer and the renewal date, or after the renewal date, it is written, booked and billed with the cover,
-    the same bill either way, and adjusted back to its start once reported.
+    between the offer and the renewal date, the pending renewal is revised on the report, without it (as for a car
+    written off); reported after the renewal date, it is written, booked and billed with the cover and adjusted back
+    to its start once reported, the same bill as when the report comes only after the valuation date.
 
     A last-car cancellation (a one-car policy cancelled from the day after its only car was written off): reported
     between the offer and the renewal date, the offer ends 'Canceled Before Renewal'; reported after the renewal date,
     the customer's decision stands: a renewal taken is issued, booked and billed, then cancelled from its first day on
-    the report; one declined is not renewed."""
+    the report; one declined is not renewed.
+
+    The same for a one-car policy in the telematics program whose car was written off after its renewal offer: the
+    renewal taken is written and billed as offered, its telematics discount included, whichever day after the renewal
+    date the claim is reported, and its enrollment ends with the renewal."""
 
     @staticmethod
     def book(notice=None, force=None):
@@ -1410,25 +1420,32 @@ class PairedRenewalTest(unittest.TestCase):
               & (n_veh.reindex(w.pol).to_numpy() == 1) & (p["pay_plan"][w.pol] == 0)]
         assert len(w), "no retained wreck to move"
         cls.w = w.iloc[0]
-        # the last-car cancellation, reported between its offer and the renewal date
+        # last-car cancellations reported between the offer and the renewal date: one lost before the offer, and one in
+        # the telematics program lost after it
         c = terms[(terms.cancel_reason == "Insured Request") & (terms.cancel_known > terms.cancel_day)].drop(columns="offer_day")
         c = c.merge(off, left_on=["pol", "term"], right_on=["pol", "exp_term"])
-        c = c[(c.cancel_day <= c.offer_day) & (c.cancel_known > c.offer_day) & (c.cancel_known <= c.eff)
-              & (n_veh.reindex(c.pol).to_numpy() == 1)]
-        assert len(c), "no last-car cancellation to move"
-        cls.c = c.iloc[0]
-        car = int(np.flatnonzero(v["pol"] == cls.c.pol)[0])
-        cls.c_veh, cls.c_loss = car, int(cls.c.cancel_day) - 1
+        c = c[(c.cancel_known > c.offer_day) & (c.cancel_known <= c.eff) & (n_veh.reindex(c.pol).to_numpy() == 1)]
+        enrol = res.tele["enrol"]
+        in_prog = c.apply(lambda r: bool(((enrol.pol == r.pol) & (enrol.start < r.offer_day)).any()), axis=1).to_numpy()
+        before, after = c[c.cancel_day <= c.offer_day], c[(c.cancel_day > c.offer_day) & in_prog]
+        assert len(before) and len(after), "no last-car cancellation to move"
+        cls.c, cls.d = before.iloc[0], after.iloc[0]
+        car_of = lambda pol: int(np.flatnonzero(v["pol"] == pol)[0])
+        cls.c_veh, cls.c_loss = car_of(cls.c.pol), int(cls.c.cancel_day) - 1
+        cls.d_veh, cls.d_loss = car_of(cls.d.pol), int(cls.d.cancel_day) - 1
         w_ = cls.w
-        cls.w_notice = {"before": int(w_.report_day), "between": int((w_.offer_day + w_.eff) // 2), "after": int(w_.eff) + 40}
+        cls.w_notice = {"before": int(w_.report_day), "between": int((w_.offer_day + w_.eff) // 2), "after": int(w_.eff) + 40,
+                        "unreported": int(cal.valuation_day) + 30}
         cls.wreck = {"before": T}
-        for case in ("between", "after"):
+        for case in ("between", "after", "unreported"):
             cls.wreck[case] = cls.book({(int(w_.veh), int(w_.day)): cls.w_notice[case]})[1]
+        # (each policy in runs of its own: a renewal decided differently moves the later draws of the whole book)
+        take = lambda r, u: {(2 * (int(r.k) - 1), int(r.pol)): 0.999999, (2 * (int(r.k) - 1) + 1, int(r.pol)): u}
         cls.c_notice = int(cls.c.eff) + 25
-        k = int(cls.c.k)
-        moved = {(car, cls.c_loss): cls.c_notice}
-        decide = lambda u: {(2 * (k - 1), int(cls.c.pol)): 0.999999, (2 * (k - 1) + 1, int(cls.c.pol)): u}
-        cls.last = {"control": T, "accept": cls.book(moved, decide(0.0))[1], "decline": cls.book(moved, decide(0.999999))[1]}
+        moved = {(cls.c_veh, cls.c_loss): cls.c_notice}
+        cls.last = {"control": T, "accept": cls.book(moved, take(cls.c, 0.0))[1], "decline": cls.book(moved, take(cls.c, 0.999999))[1]}
+        cls.d_notice = {"sooner": int(cls.d.eff) + 20, "later": int(cls.d.eff) + 60}
+        cls.tele = {case: cls.book({(cls.d_veh, cls.d_loss): day}, take(cls.d, 0.0))[1] for case, day in cls.d_notice.items()}
 
     def renewal(self, T, pol, eff):
         t = T["policy_term"]
@@ -1451,27 +1468,40 @@ class PairedRenewalTest(unittest.TestCase):
             term = term.iloc[0]
             tid = term["policy_term_id"]
             clm = T["claim"][(T["claim"]["insured_vehicle_id"] == int(w.veh) + 1) & (T["claim"]["loss_date"] == self.date(w.day))]
-            self.assertEqual(clm["report_date"].tolist(), [notice], case)
+            self.assertEqual(clm["report_date"].tolist(), [] if case == "unreported" else [notice], case)
             tx = T["premium_transaction"][T["premium_transaction"]["policy_term_id"] == tid]
             ren = tx[tx["transaction_type"] == "Renewal"].iloc[0]
             adj = tx[(tx["transaction_type"] == "Endorsement") & tx["change_reason"].str.contains(salvage, regex=False)]
             bill = T["billing_invoice"][(T["billing_invoice"]["policy_term_id"] == tid) & (T["billing_invoice"]["installment_number"] == 1)].iloc[0]
             rows = T["exposure"][(T["exposure"]["policy_term_id"] == tid) & (T["exposure"]["endorsement_number"] == 0)]
             car = rows[rows["insured_vehicle_id"] == int(w.veh) + 1].iloc[0]
-            # the renewal runs without physical damage cover on the wreck, whenever it was reported
-            self.assertEqual((car["collision_premium"], car["comprehensive_premium"]), (0, 0), case)
+            offer = T["renewal_offer"][T["renewal_offer"]["renewal_policy_term_id"] == tid].iloc[0]
             self.assertEqual(bill["invoice_type"], "Paid in Full")
             self.assertAlmostEqual(bill["premium_amount"], term["written_premium"], places=2)
             self.assertLess(ren["processed_date"], self.date(w.eff))
             self.assertTrue(self.reconciled(T, tid), case)
-            if case == "before":
-                # known when it was rated: written without the cover, nothing to adjust
+            if case == "unreported":
+                # the company never hears of it: the cover stays, nothing is adjusted
+                self.assertGreater(car["collision_premium"] + car["comprehensive_premium"], 0)
+                self.assertEqual(len(adj), 0)
+                seen[case] = (bill["issue_date"], bill["premium_amount"], ren["processed_date"], ren["written_premium"])
+                continue
+            # once reported, the renewal runs without physical damage cover on the wreck
+            self.assertEqual((car["collision_premium"], car["comprehensive_premium"]), (0, 0), case)
+            if case in ("before", "between"):
+                # known when it was rated (on the offer, or on a revision on the report): written and first billed
+                # without the cover, nothing to adjust
                 self.assertEqual(len(adj), 0)
                 self.assertAlmostEqual(rows["total_premium"].sum(), term["written_premium"], places=2)
+                if case == "between":
+                    self.assertEqual((term["rating_date"], offer["revised_offer_date"]), (notice, notice))
+                    self.assertGreaterEqual(bill["issue_date"], notice)
+                    self.assertEqual(ren["processed_date"], notice)
                 continue
-            # reported after the bill went out: written and billed with the cover, adjusted once reported
+            # reported after the renewal took effect: written and billed with the cover, adjusted once reported
             self.assertLess(bill["issue_date"], notice, case)
             self.assertLess(ren["processed_date"], notice, case)
+            self.assertTrue(blank(offer["revised_offer_date"]))
             self.assertEqual(len(adj), 1, case)
             adj = adj.iloc[0]
             self.assertEqual(adj["effective_date"], self.date(w.eff))
@@ -1480,8 +1510,42 @@ class PairedRenewalTest(unittest.TestCase):
             self.assertAlmostEqual(adj["written_premium"], rows["total_premium"].sum() - term["written_premium"], places=2)
             self.assertTrue((rows["rating_date"] >= notice).all(), case)
             seen[case] = (bill["issue_date"], bill["premium_amount"], ren["processed_date"], ren["written_premium"])
-        # moving the report from before the renewal date to after it leaves the bill already sent as it was
-        self.assertEqual(seen["between"], seen["after"])
+        # moving a report from after the renewal date to after the valuation date leaves the bill already sent as it was
+        self.assertEqual(seen["after"], seen["unreported"])
+
+    def test_a_telematics_renewal_is_written_as_offered(self):
+        d = self.d
+        pid = 1_000_001 + int(d.pol)
+        seen = {}
+        for case, T in self.tele.items():
+            notice = self.date(self.d_notice[case])
+            r = self.renewal(T, int(d.pol), int(d.eff))
+            self.assertEqual(len(r), 1, case)
+            r = r.iloc[0]
+            offer = T["renewal_offer"][T["renewal_offer"]["renewal_policy_term_id"] == r["policy_term_id"]].iloc[0]
+            self.assertEqual(offer["outcome"], "Renewed")
+            self.assertEqual(r["cancel_date"], r["effective_date"])
+            # written, booked and first billed as offered, the car's telematics discount included
+            self.assertTrue(blank(offer["revised_offer_date"]))
+            self.assertAlmostEqual(r["written_premium"], offer["renewal_premium"], places=2)
+            bills = T["billing_invoice"][T["billing_invoice"]["policy_term_id"] == r["policy_term_id"]]
+            first = bills[bills["installment_number"] == 1].iloc[0]
+            n = 1 if first["invoice_type"] == "Paid in Full" else int(T["policy"].set_index("policy_id").loc[pid, "term_months"])
+            self.assertLessEqual(abs(first["premium_amount"] * n - r["written_premium"]), 0.01 * n + 0.005)
+            self.assertLess(first["issue_date"], notice)
+            seen[case] = (first["issue_date"], first["premium_amount"], r["written_premium"])
+            # the car's score on the offer day applies to the renewal written with it
+            sc = T["telematics_score"]
+            sc = sc[(sc["insured_vehicle_id"] == self.d_veh + 1) & (sc["period_end_date"] == offer["offer_date"])]
+            self.assertGreater(len(sc), 0)
+            self.assertTrue((sc["applied_to_policy_term_id"] == r["policy_term_id"]).all())
+            # the enrollment runs on with the renewal, and ends with it
+            en = T["telematics_enrollment"]
+            en = en[(en["policy_id"] == pid) & (en["enrollment_date"] < offer["offer_date"])]
+            self.assertEqual(en["end_date"].tolist(), [r["cancel_date"]])
+            self.assertEqual(en["end_reason"].tolist(), ["Policy Canceled"])
+        # moving the future report leaves the bill already sent as it was
+        self.assertEqual(seen["sooner"], seen["later"])
 
     def test_a_last_car_cancellation_reported_after_the_renewal_date(self):
         c, loss, notice = self.c, self.c_loss, self.date(self.c_notice)

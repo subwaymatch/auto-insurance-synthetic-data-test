@@ -370,8 +370,13 @@ def run(cfg: C.Config, ref, pop) -> Result:
             nonrenew_reason.append(ended.outcome.to_numpy())
             active[off.pol[off.outcome != "Renewed"].to_numpy()] = False
             last_cancel[off.pol[off.outcome != "Renewed"].to_numpy()] = -1     # (a policy that ends is offered once)
-        # a cancelled policy's enrolment ends on its cancellation day, once its renewal offer has been scored
-        sim.tele.end(ending[0], ending[1], "Policy Canceled", st)
+        # a cancelled policy's enrolment ends on its cancellation day, once its renewal offer has been scored. One
+        # renewed before the company knew the expiring term had been cancelled (backdated, its last car written off and
+        # reported after the renewal date) was renewed in the programme: its renewal is issued with the car's discount,
+        # and the enrolment ends with the renewal, cancelled from its first day once the claim is reported
+        late = P[last_cancel[P] >= 0] if k > 0 else np.zeros(0, dtype=int)
+        stay = np.isin(ending[0], late)
+        sim.tele.end(ending[0][~stay], ending[1][~stay], "Policy Canceled", st)
         if len(P) == 0:
             break
 
@@ -410,7 +415,11 @@ def run(cfg: C.Config, ref, pop) -> Result:
         renewing = np.zeros(n, dtype=bool)
         renewing[P] = True
         if k > 0:
-            _renewal_changes(sim, renewing, s_all, ty, change)
+            # (a renewal the company issued not knowing the policy had ended, its last car gone, has no coverage changes:
+            # it is written as offered)
+            elect = renewing.copy()
+            elect[P[voided]] = False
+            _renewal_changes(sim, elect, s_all, ty, change)
         events = _events(_pending_arrivals(sim, renewing, s_all, x_pol), _schedule_events(sim, P, s_all, x_pol))
         _refresh_usage(sim)
         rated = _rerated(sim, rate_day, s_all, term_no)
@@ -507,8 +516,9 @@ SALVAGE_ADJUSTMENT = "Physical Damage Removed (Salvage Title)"
 def _salvage_at_renewal(sim: Sim, T: Term, P: np.ndarray) -> np.ndarray:
     """A car its owner kept after a total loss is on a salvage title: it loses its physical damage cover at the
     renewal, once the company knows of the loss (the claim's first notice). Known by the day the renewal was rated (its
-    offer, or a revision after a later household change), the renewal is written without that cover; reported after,
-    but by the valuation date, the renewal is issued with it and adjusted back to its start on the report day
+    offer, or its revision on the report itself when that comes before the renewal takes effect, _rerated), the
+    renewal is written without that cover; reported after it took effect, but by the valuation date, the renewal is
+    issued with it and adjusted back to its start on the report day
     (_issued_before_known, which this returns those cars for); not reported by then, the company does not know: the
     car keeps its cover and, a wreck no one drives, has no further losses (as a car lost in a claim not yet reported)."""
     v, V_DAY = sim.st.v, sim.ref.cal.valuation_day
@@ -677,7 +687,11 @@ def _simulate_term(sim: Sim, T: Term, P: np.ndarray, events: pd.DataFrame) -> pd
         has_car = np.bincount(v["pol"][v["active"]], minlength=n) > 0
         arr = ev[ev.kind.to_numpy() == ARRIVAL]
         ap = arr.pol.to_numpy()
-        early = (arr.day.to_numpy() < T.e[ap] - C.RENEWAL_OFFER_LEAD_DAYS[1]) | (T.x_pol[ap] < T.e[ap])
+        # (in time to be on the renewal offer; or no offer is to be made in the extract: the term is ending for another
+        # reason, or its renewal could only be offered after the valuation date. A term cut at the valuation date still
+        # gets its renewal offer if that falls by then, so a replacement due after it does not keep the policy)
+        early = ((arr.day.to_numpy() < T.e[ap] - C.RENEWAL_OFFER_LEAD_DAYS[1]) | (T.cancel_day[ap] >= 0)
+                 | (T.e[ap] - C.RENEWAL_OFFER_LEAD_DAYS[0] > sim.ref.cal.valuation_day))
         has_car[ap[early]] = True
         # (unless it went the day after the valuation date, or the company does not yet know: a car written off is
         # known from the claim's first notice; the cancellation is then backdated to the day it went)
@@ -810,8 +824,11 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         kept = occ.occ.isin(feat.occ[feat.retained.to_numpy().astype(bool)])
         v["salvage_title"][V[occ.vrow[kept].to_numpy()]] = True      # owner kept a paid total loss
         v["salvage_day"][V[occ.vrow[kept].to_numpy()]] = occ.day[kept].to_numpy()
-        # (which the company learns of at the claim's first notice: _salvage_at_renewal)
+        # (which the company learns of at the claim's first notice: _salvage_at_renewal), revising a pending renewal
+        # then, as a car written off does; one known only after the renewal takes effect adjusts it instead
         v["salvage_known"][V[occ.vrow[kept].to_numpy()]] = occ.notice[kept].to_numpy()
+        kp, kn = occ.pol[kept].to_numpy(), occ.notice[kept].to_numpy()
+        np.maximum.at(sim.last_change, kp, np.where(kn <= T.e[kp], kn, -10 ** 9))
         v["ownership"][V[occ.vrow[kept].to_numpy()]] = "Owned"        # the settlement paid off any loan or lease on it
         occ["term"] = T.term_of_pol[occ.pol.to_numpy()]
         occ["row"] = row_ids[occ.pop("vrow").to_numpy()]
@@ -1098,14 +1115,22 @@ def _cancel(T: Term, pols: np.ndarray, day: np.ndarray, reason: str) -> None:
 
 def _rerated(sim: Sim, offer_day: np.ndarray, s_all: np.ndarray, term_no: np.ndarray) -> np.ndarray:
     """The day each term is finally rated. A renewal is offered on its offer day; if the household changes after
-    that and on or before the effective date (a move, a car or driver added or gone), the policy system re-rates
-    the pending renewal that day, so the renewal's premium and rating date reflect the change. New business is
+    that and on or before the effective date (a move, a car or driver added or gone, a total loss reported, whether
+    the company takes the wreck or the owner keeps it), the policy system re-rates the pending renewal that day, so
+    the renewal's premium and rating date reflect the change. New business is
     rated on its quote day: its drivers and cars join on the first day by definition."""
     st, drv = sim.st, sim.pop.drv
     last = sim.last_change.copy()
     v = st.v
     a = np.flatnonzero(v["active"])
     np.maximum.at(last, v["pol"][a], v["added_day"][a])
+    # a car's removal, or a kept wreck's loss, that the company learns of between the offer and the effective date
+    # revises the pending renewal that day, the claim's report for a car written off (even one lost a term earlier)
+    for known in (np.where(~v["active"], v["removal_known"], -1), np.where(v["salvage_title"], v["salvage_known"], -1)):
+        c = np.flatnonzero(known >= 0)
+        cp, kd = v["pol"][c], known[c]
+        ok = (kd > offer_day[cp]) & (kd <= s_all[cp])
+        np.maximum.at(last, cp[ok], kd[ok])
     d = np.flatnonzero(drv.active.to_numpy())
     np.maximum.at(last, drv.pol.to_numpy()[d], drv.added_day.to_numpy()[d])
     late = (term_no > 1) & (last > offer_day) & (last <= s_all)
@@ -1126,6 +1151,13 @@ def _premium(sim, V, day, eff, points, acc, tenure_years, term_years):
 
 
 # ----------------------------------------------------------------------------------------- telematics
+def known_on(v: dict, day) -> np.ndarray:
+    """Whether each car is on its policy on `day` (aligned with the cars) as the company knew it then: still on it, or
+    removed in a way it learned of only after that day (a car written off, removed backdated once the claim is
+    reported). Cars added later are the caller's to leave out."""
+    return v["active"] | (v["removal_known"] > day)
+
+
 def _drivers_then(sim: Sim, d: np.ndarray, day: np.ndarray) -> pd.DataFrame:
     """Drivers d as they were on `day` (their marital status then), for truth.driver_multiplier."""
     married = sim.marital.at(d, day)[0]
@@ -1172,9 +1204,11 @@ def _record_scores(sim: Sim, car, d, s, e, mt, sc, s_all, leave):
     scored = mon >= telematics.MIN_SCORED_DAYS
     earned = scored & ~left
     pct = np.round(telematics.earned_discount(sc) * 100).astype(np.int64)
-    # the discount applies from the term being rated, to a car still on the policy when it starts (no day number marks
-    # none: -1 is a real day, 31 December before the start)
-    applies = np.where(left | ~v["active"][car], -10 ** 9, s_all[pol])
+    # the discount applies from the term being rated, to a car still on the policy when it starts as the company knew it
+    # (a car written off before then but reported after is written with it: _issued_before_known). No day number marks
+    # none: -1 is a real day, 31 December before the start
+    gone = ~v["active"][car] & (v["removal_known"][car] <= s_all[pol])
+    applies = np.where(left | gone, -10 ** 9, s_all[pol])
     # what is published is the part monitored: a customer who left part-way is shown the miles and the events up to
     # then, and the score of that driving (a part with any mileage made at least one trip; one with none made none)
     pub = telematics.part_of(tl.R, mt, frac)
@@ -1207,9 +1241,12 @@ def _score_enrolled(sim: Sim, P: np.ndarray, s_all, rate_day) -> None:
     on = np.zeros(n, dtype=bool)
     on[enrolled] = True
     day = rate_day[v["pol"]]
-    V = np.flatnonzero(on[v["pol"]] & v["tele_on"] & (v["added_day"] <= day) & ((v["removed_day"] < 0) | (v["removed_day"] > day)))
+    # every car on the policy that day as the company knew it: a car written off before then whose claim is not yet
+    # reported is scored too, on its driving up to the loss (the device has nothing after it)
+    V = np.flatnonzero(on[v["pol"]] & v["tele_on"] & (v["added_day"] <= day) & known_on(v, day))
     vp = v["pol"][V]
-    car, s, e, d = _scored_parts(sim, V, np.maximum(v["tele_since"][V], tl.last_scored[vp]), rate_day[vp])
+    upto = np.where(v["removed_day"][V] >= 0, np.minimum(rate_day[vp], v["removed_day"][V]), rate_day[vp])
+    car, s, e, d = _scored_parts(sim, V, np.maximum(v["tele_since"][V], tl.last_scored[vp]), upto)
     mt, sc = _measure(sim, car, d, s, e)
     # the customer may leave during the window, more often after poor scores (the policy's average car)
     cars, ci = np.unique(car, return_inverse=True)
@@ -1231,7 +1268,7 @@ def _score_enrolled(sim: Sim, P: np.ndarray, s_all, rate_day) -> None:
     tl.last_scored[stay] = rate_day[stay]
     on[:] = False
     on[stay] = True
-    new = np.flatnonzero(on[v["pol"]] & ~v["tele_on"] & (v["active"] | (v["removed_day"] > day)))
+    new = np.flatnonzero(on[v["pol"]] & ~v["tele_on"] & known_on(v, day))
     v["tele_on"][new], v["tele_since"][new], v["tele_disc"][new] = True, s_all[v["pol"][new]], telematics.PARTICIPATION_DISCOUNT
 
 
@@ -1275,7 +1312,7 @@ def _programme_offer(sim: Sim, P: np.ndarray, k: int, s_all, rate_day, term_no):
     tl.eid[join], tl.device[join], tl.last_scored[join] = eid, dev, start
     on[:] = False
     on[join] = True
-    V = np.flatnonzero(on[v["pol"]] & (v["active"] | (v["removed_day"] > rate_day[v["pol"]])))
+    V = np.flatnonzero(on[v["pol"]] & known_on(v, rate_day[v["pol"]]))
     vp = v["pol"][V]
     since = np.zeros(n, dtype=int)
     since[join] = start
@@ -1518,8 +1555,7 @@ def _renewals(sim: Sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_t
     joined_now, offered_now = np.isin(P, joined), np.isin(P, offered)
     out = ~renew & (outcome != "Pending")
     tl = sim.tele
-    # (an opt-in on a renewal cancelled from its first day never started either)
-    never = (out | (renew & late)) & joined_now
+    never = out & joined_now
     tl.end(P[never], s_all[P[never]], "", st, void=True)
     gone = P[out & ~cancelled & ~late]          # (a cancelled policy's enrolment ends on its cancellation day: run)
     tl.end(gone, s_all[gone], "Policy Ended", st)
@@ -1714,9 +1750,17 @@ def _pending_arrivals(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, x_pol: 
     ok = renewing[pp] & (arrive < x_pol[pp])
     now = ok & (arrive == s_all[pp])
     if now.any():
+        first = len(sim.st.v["pol"])
         sim.st.add_vehicles(_draw_replacements(sim, pend[now], arrive[now]))
         np.add.at(sim.st.p["n_veh"], pp[now], 1)
         np.maximum.at(sim.last_change, pp[now], arrive[now])
+        # on a policy in the telematics programme, a car on it from the term's first day is monitored from then, on the
+        # participation discount, as every car on an enrolled policy at the start of a term is
+        v = sim.st.v
+        new = np.arange(first, len(v["pol"]))
+        new = new[sim.tele.eid[v["pol"][new]] >= 0]
+        v["tele_on"][new], v["tele_since"][new] = True, s_all[v["pol"][new]]
+        v["tele_disc"][new] = telematics.PARTICIPATION_DISCOUNT
     later = ok & ~now
     return pd.DataFrame(dict(pol=pp[later], day=arrive[later], kind=ARRIVAL, target=pend[later], extra=-1))
 

@@ -3,12 +3,91 @@
 An outside reviewer (another AI coding assistant) has reviewed the generator three times, a dataset
 realism audit followed on 20 November 2026, two further realism audits on 22 November 2026, follow-up checks
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
-v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, and an audit of v1.1.12 on 28 November 2026.
-The newest is answered first, then the earlier ones in reverse order: the audits of v1.1.11, v1.1.10, v1.1.9, v1.1.8
-and v1.1.7, the follow-up checks, the two
+v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026 and
+one of v1.1.13 on 29 November. The newest is answered first, then the earlier ones in reverse order: the audits of
+v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of v1.1.13 (29 November 2026)
+
+An audit of v1.1.13 (`main` at `a698d00`, report in [realism-audit-v1.1.13.md](realism-audit-v1.1.13.md)) rebuilt the
+default run (content hash `0c7f9c9ced41ba29`, matching the release byte for byte) and seed 101 (`dbec253450113d56`);
+both passed all 215 checks, and its own queries confirmed the previous round's five fixes. It reported five findings,
+all side effects of what the insurer knew and when. All five reproduce exactly on both books and are **confirmed and
+fixed**. "After" figures are from the default run after these changes (content hash `e93b8a9a87f74f35`) and seed 101
+(`f2c09d2eab349c39`); both pass all 220 checks.
+
+| # | Finding | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|
+| F1 | Telematics worked from backdated removals and cancellations: voided renewals billed without their discount; scores applied to a renewal written with the car left blank; enrolled cars written off but not yet reported left unscored; opt-ins without the participation discount on such a car | 3, 6, 10 and 2; 5, 16, 7 and 0 | 0, 0, 0 and 0; 0, 0, 0 and 0 (the audit's second query still returns 2 and 1 scores: cars destroyed with only a liability claim, which the customer took off the day after the loss, as the company knew) |
+| F2 | A kept wreck reported between the offer and the renewal date: rating date left stale, removal booked only at inception, physical damage cash collected after the settlement | 26, 25 and 14; 39, 39 and 14 | 0; 0. The renewal is revised on the report (28 and 35 such renewals) |
+| F3 | Fatal unnamed claimants paid in their own name; unnamed uninsured motorist passengers coded `Fatality` | 8 payments ($652,302) and 2 passengers; 9 payments ($762,500, one by EFT) and 0 | 0 and 0; 0 and 0 (6 and 6 payments, all to an estate, by check) |
+| F4 | A replacement on the policy from an enrolled term's first day not in the program | 4 rows; 1 | 0; 0 |
+| F5 | Duplicate cancellation confirmations; change confirmations and past-due notices suppressed from a backdated cancellation date | 16, 12 and 1; 9, 15 and 6 | 0, 2 and 0; 0, 1 and 0 (the three: changes keyed after an insured's death, which ends the policy that day) |
+
+**F1. Telematics as the company knew the policy.** Confirmed, all four. The program now gates every step on the car as
+known that day (`simulate.known_on`: still on the policy, or removed in a way the company learned of only later).
+A car written off but not yet reported is scored on its driving up to the loss (the device has nothing after it), so a
+renewal written with it carries the discount it earned; its score's `applied_to_policy_term_id` is that renewal unless
+the company knew by the renewal date that the car had gone; and an opt-in gives it the 5% participation discount. A
+renewal issued before the company learned the policy had ended (the voided renewals of the previous round) no longer
+has its enrollment ended, and its discount zeroed, on the backdated cancellation before it is written: the enrollment
+runs on with the renewal and ends on its cancellation date, the renewal's first day, and an opt-in made with it starts.
+Such a renewal makes no coverage elections, so it is written exactly as offered (14 and 14 of them, each equal to its
+`renewal_premium`). The paired test adds the audit's fixture: a one-car paid-in-full policy in the program whose car is
+written off after the offer, run twice with the report moved later; both runs write and bill the renewal at the offered
+premium, the bill identical, the offer-day score applied to it and the enrollment ending with it. A check covers voided
+renewals and scoring to the loss (11 and 6 enrolled cars written off before an offer but reported after it).
+
+**F2. A kept wreck reported before the renewal takes effect.** Confirmed; option (a). The previous round kept such a
+renewal on the issue-then-adjust path so that the bill sent on the offer day would not move. That left the term's
+rating date behind its re-rated rows and collected physical damage cash after the settlement. Now a kept wreck, like a car
+written off, reported between the offer and the renewal date revises the pending renewal on the report (`_rerated`
+takes any removal or kept wreck the company learns of in that window, even one lost a term earlier). The rating date,
+`revised_offer_date`, the renewal transaction and the first bill all fall on the report, without the cover. A report
+after the renewal date still adjusts it by endorsement (1 and 5 such renewals), and a report after the valuation date
+leaves the cover. This gives up the previous audit's "same bill on the offer day" for this window, as every revised
+renewal already does (`limitations.md`); the paired test now checks a report between offer and renewal as a revision
+and keeps the identical-bill test for a report after the renewal date against one never reported by the valuation date.
+A check requires the revision.
+
+**F3. Estates.** Confirmed. A claimant whose feature is a `Fatality` is paid through their estate on every payment of
+every feature they claim under (`payments.details`); the existing rule that a payment to an estate is a cheque then
+applies. Unnamed uninsured motorist claimants, the insured car's other occupants, are now capped below `Fatality` as
+the household's own people are (only listed drivers' deaths are modeled), which matches `limitations.md`; that page
+now says a bodily injury claimant outside the car can be a fatality, paid to the estate. A check covers every loss
+payment to a person on such a feature. With fewer unnamed fatalities, the costliest 1% of positive-cost vehicle-years
+now carry 15.6% of synthetic cost (17.8% in v1.1.13; the real portfolio's 23.8%).
+
+**F4. Replacements on a renewal's first day.** Confirmed: `_pending_arrivals` added them after the term's enrollment
+step. A car added on the first day of a term on an enrolled policy now joins the program then, on the participation
+discount. A check requires every first-day row on an enrolled term to be in the program (75,349 and 74,619 rows).
+
+**F5. Contacts.** Confirmed, both. Cancellation confirmations are one per policy and day, as change confirmations
+already were, and confirmations, past-due notices and notices of cancellation stop from the day the cancellation is on
+the books rather than from its backdated date; an insured's death still ends the policy's contacts that day (the
+estate gets letters). `validate.py` applies the same rule and requires one confirmation a day.
+
+**Found while checking.** The seed spread turned up a policy left with no car whose replacement would arrive after the
+renewal could be offered, in a term running past the valuation date: the rule that cancels such a policy skipped every
+term cut at the valuation date, so its renewal was offered with no car. The rule now skips only a term ending for
+another reason or one whose renewal could not be offered by the valuation date. Three checks were tightened to what the
+generator intends: kept wrecks traded in before the renewal, and cars added mid-term (monitored only from the next
+renewal), are left out of the new checks. The rating suite's divide warning stays gone.
+
+**Where the book resembles real data.** Agreed, already documented; no change.
+
+### What changed in the data
+
+Later random draws move, so every figure moves a little: loss ratios by accident year 78.9%, 76.6%, 64.8%, 61.5% and
+69.0% for 2022 to 2026 (were 80.2%, 84.7%, 71.8%, 63.1% and 69.9%), overall 69.3% (was 72.9%; 69.3% to 74.2% across
+five seeds); 23,102 claims (was 23,184); annualized retention 81.6% (was 81.5%). `validate.py` runs 220 checks (was
+215), all passing on the default run and seed 101. On seeds 7, 11, 23 and 42 every integrity check passes; one
+calibration band misses on seed 7 (its 2023 loss ratio without catastrophes is 1.21 times its expected, above 1.15), on a
+heavy year of bodily injury claims that `benchmarks.md` describes. The test suite has 106 tests (105 pass, and one
+needs `pyarrow`).
 
 ## Audit of v1.1.12 (28 November 2026)
 
