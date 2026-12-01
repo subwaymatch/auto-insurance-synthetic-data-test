@@ -53,8 +53,9 @@ from .ledger import _cents, accounting_day, unearned
 COVERAGE_GROUPS = {
     "Injury": (["BI", "UM", "MED"], ["bi_premium", "um_premium", "med_pay_premium"]),
     "Property Damage Liability": (["PD"], ["pd_premium"]),
-    "Physical Damage": (["COLL", "COMP", "RENT", "TOW"],
-                        ["collision_premium", "comprehensive_premium", "rental_premium", "towing_premium"]),
+    "Physical Damage": (["COLL", "COMP", "RENT", "TOW", "UMPD", "GAP"],
+                        ["collision_premium", "comprehensive_premium", "rental_premium", "towing_premium", "umpd_premium",
+                         "gap_premium"]),
 }
 GROUPS = list(COVERAGE_GROUPS)
 # How a premium transaction is split when none of its term's exposure rows had been rated by the day it was booked
@@ -147,7 +148,7 @@ def coverage_shares(P: Periods, T: dict, booked: np.ndarray) -> np.ndarray:
     tx, ex = T["premium_transaction"], T["exposure"]
     rows = pd.DataFrame({"policy_term_id": ex.policy_term_id.to_numpy(), "rated": P.day(ex.rating_date)})
     for g, (_, cols) in COVERAGE_GROUPS.items():
-        rows[g] = ex[cols].sum(axis=1).to_numpy()
+        rows[g] = ex[[c for c in cols if c in ex.columns]].sum(axis=1).to_numpy()      # (a coverage the book does not sell has no column)
     pairs = pd.DataFrame({"policy_term_id": tx.policy_term_id.to_numpy(), "i": np.arange(len(tx)), "booked": booked}) \
         .merge(rows, on="policy_term_id")
     pairs = pairs[pairs.rated <= pairs.booked]

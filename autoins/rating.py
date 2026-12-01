@@ -150,14 +150,17 @@ def codes(st: truth.Static, cal, V: np.ndarray, s: np.ndarray, points: np.ndarra
 def limit_factors(st: truth.Static, V: np.ndarray, cover: dict = None) -> dict:
     """Limit, deductible and option factors for vehicles V: the coverage as it stands now, or as given in `cover`
     (per row: "bi_opt", "um_opt", "med_opt", "has_coll", "coll_ded_opt", "has_comp", "comp_ded_opt",
-    "full_glass", "has_rent", "rent_opt", "has_tow")."""
+    "full_glass", "has_rent", "rent_opt", "has_tow", "has_umpd")."""
     if cover is None:
         v, p = st.v, st.p
         pol = v["pol"][V]
         cover = {k: p[k][pol] for k in ("bi_opt", "um_opt", "med_opt")}
         cover.update({k: v[k][V] for k in ("has_coll", "coll_ded_opt", "has_comp", "comp_ded_opt", "full_glass",
-                                           "has_rent", "rent_opt", "has_tow")})
+                                           "has_rent", "rent_opt", "has_tow", "has_umpd")})
     c = cover
+    # uninsured motorist property damage is a flat charge on a car without collision that carries it (config.UMPD)
+    umpd = np.asarray(c["has_umpd"], dtype=bool) & ~np.asarray(c["has_coll"], dtype=bool) if "has_umpd" in c else \
+        np.zeros(len(V), dtype=bool)
     return {
         "BI": np.array(C.BI_LIMIT_FACTOR)[c["bi_opt"]],
         "PD": np.array(C.PD_LIMIT_FACTOR)[c["bi_opt"]],
@@ -168,6 +171,7 @@ def limit_factors(st: truth.Static, V: np.ndarray, cover: dict = None) -> dict:
                 * np.where(c["full_glass"], C.FULL_GLASS_FACTOR, 1.0),
         "RENT": c["has_rent"] * np.array(C.RENTAL_FACTOR)[c["rent_opt"]],
         "TOW": c["has_tow"] * 1.0,
+        "UMPD": umpd * 1.0,
     }
 
 
@@ -232,17 +236,35 @@ def _minimum_bias(variables: dict, y: np.ndarray, sweeps: int = 40, credibility:
     return {k: np.round(a, 3) for k, a in f.items()}
 
 
-def experience(y: dict, R: np.random.Generator) -> tuple[dict, dict]:
+def experience(y: dict, R: np.random.Generator, own: dict = None, added: dict = None) -> tuple[dict, dict]:
     """The claims experience the plan is fitted to: for each coverage, each vehicle's losses over
     config.EXPERIENCE_YEARS and how many claims made them, drawn as a compound Poisson-gamma sum around its
-    true expected cost `y`. Returns (losses, claim counts) by coverage."""
+    true expected cost `y`. Two ways to keep a later addition to the model from moving the other coverages' draws:
+    `own` gives a coverage a stream of its own (config.BUREAU_RATED), and `added` (coverage -> (cost, stream)) draws
+    a part of a coverage's expected cost, with its claims, from another stream and the rest from R as before (the
+    sum of two independent compound Poisson parts is the coverage's experience). Returns (losses, claim counts) by
+    coverage."""
     loss, count = {}, {}
     for cov in C.COVERAGES:
         mean, cv = C.EXPERIENCE_SEVERITY[cov]
-        n = R.poisson(np.maximum(y[cov], 0.0) * C.EXPERIENCE_YEARS / mean)
-        loss[cov] = np.where(n > 0, R.gamma(np.maximum(n, 1) / cv ** 2, mean * cv ** 2), 0.0)
-        count[cov] = n
+        parts = [(y[cov], (own or {}).get(cov, R))]
+        if added and cov in added:
+            part, stream_ = added[cov]
+            parts = [(y[cov] - part, parts[0][1]), (part, stream_)]
+        loss[cov], count[cov] = 0.0, 0
+        for cost, r in parts:
+            n = r.poisson(np.maximum(cost, 0.0) * C.EXPERIENCE_YEARS / mean)
+            loss[cov] = loss[cov] + np.where(n > 0, r.gamma(np.maximum(n, 1) / cv ** 2, mean * cv ** 2), 0.0)
+            count[cov] = count[cov] + n
     return loss, count
+
+
+def bureau_level(own_loss: float, claims: float, expected: float, cv: float, error: float) -> float:
+    """The annual loss level a thin coverage's rate is set from (config.BUREAU_RATED): the bureau's loss cost, the
+    true expected annual loss `expected` off by the log error `error`, credibility-weighted with the book's own
+    annual loss `own_loss` by the claims behind it (credibility). With no claims at all it is the bureau's."""
+    z = float(credibility(np.array([claims], dtype=float), cv)[0])
+    return z * own_loss + (1 - z) * expected * float(np.exp(error))
 
 
 def credibility(claims: np.ndarray, cv: float) -> np.ndarray:
@@ -268,10 +290,15 @@ def fit(cfg: C.Config, ref, st: truth.Static, points0: np.ndarray, accidents0: n
     for k in C.NEW_CUSTOMER_PERILS:
         ctx["expo"][k] = ctx["expo"][k] * first_year
     y = truth.expected(ctx, cal)
-    R = refdata.stream(cfg.seed, "rating experience")
-    seen, claims = experience(y, R)
+    R_all = refdata.stream(cfg.seed, "rating experience")
+    own = {cov: refdata.stream(cfg.seed, f"rating experience {cov}") for cov in C.BUREAU_RATED}
+    # (roadside assistance came to the towing coverage later: its calls are drawn apart, so that the experience of
+    # the tows that follow a loss, and every draw after it, is what it was)
+    added = {"TOW": (truth.expected_roadside(ctx), refdata.stream(cfg.seed, "rating experience roadside"))}
+    seen, claims = experience(y, R_all, own, added)
     lim = limit_factors(st, V)
     for cov in C.COVERAGES:
+        R = own.get(cov, R_all)
         m = lim[cov] > 0
         variables = {k: a[m] for k, a in _variables(plan, cov, cd).items()}
         target = y[cov][m] / lim[cov][m]
@@ -306,7 +333,11 @@ def fit(cfg: C.Config, ref, st: truth.Static, points0: np.ndarray, accidents0: n
         plan.base[cov] = 1.0
         rel = relativity(plan, cov, cd)[m] * lim[cov][m]
         load = C.COMP_CAT_LOAD if cov == "COMP" else 1.0
-        plan.base[cov] = float(round(seen[cov][m].sum() / C.EXPERIENCE_YEARS / C.TARGET_LOSS_RATIO * load / rel.sum(), 2))
+        level = seen[cov][m].sum() / C.EXPERIENCE_YEARS
+        if cov in C.BUREAU_RATED:                     # too thin to set its own level: the bureau's, credibility-weighted
+            level = bureau_level(level, claims[cov][m].sum(), y[cov][m].sum(), C.EXPERIENCE_SEVERITY[cov][1],
+                                 C.BUREAU_ERROR * R.standard_normal())
+        plan.base[cov] = float(round(level / C.TARGET_LOSS_RATIO * load / rel.sum(), 2)) if rel.sum() > 0 else 0.0
     return plan
 
 

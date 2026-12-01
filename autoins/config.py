@@ -290,7 +290,8 @@ FULL_GLASS_FACTOR = 1.12
 
 # Optional physical damage add-ons (ASSUMED take-up and terms, typical of filed plans). Rental reimbursement
 # pays a daily amount up to a per-claim maximum while a covered car is repaired or replaced; towing and labor
-# pays for towing after a crash. Both need comprehensive (rental needs collision too).
+# pays for towing after a crash (and for roadside assistance: ROADSIDE below). Both need comprehensive (rental needs
+# collision too).
 RENTAL_OPTIONS = [(30, 900), (40, 1_200), (50, 1_500)]       # (daily limit, maximum per claim)
 RENTAL_OPTION_P = [0.45, 0.40, 0.15]
 RENTAL_FACTOR = [1.00, 1.25, 1.45]
@@ -304,6 +305,29 @@ RENTAL_DAYS = {"repair": dict(median=11.0, sigma=0.55), "total": dict(median=21.
 TOW_P = {"AF_MV": 0.40, "AF_SV": 0.60, "NAF": 0.35, "PARKED": 0.05, "ANIMAL": 0.30, "FLOOD": 0.50, "FLOOD_CAT": 0.50,
          "FIRE": 0.50, "WIND_CAT": 0.10}
 TOW_COST = dict(median=135.0, sigma=0.40)
+# Roadside assistance. Towing and labor also answers a car that will not go without having crashed: a breakdown towed
+# to a shop, a flat tire, a lockout, a jump-start, fuel delivery (cause of loss ROADSIDE: no damage to the car, no
+# other coverage, no fault, no police report). A call costs what a tow does (TOW_COST, paid up to TOWING_LIMIT) and
+# is nearly always dispatched and paid to the tow operator (payments.VENDOR_SHARE). How often: ASSUMED about 8 calls
+# a year per 100 cars carrying the cover, far above the 2.75 tows after a crash or a comprehensive loss, as towing
+# and labor is the most frequently used coverage on a real policy; `rate` is the annual rate at an age factor of 1.0,
+# TUNED so the cars with the cover average those 8 calls. Older cars break down more: the rate follows the car's age
+# (`age_factor` at `age_knots`, in years; ASSUMED shape: a car ten or more years old is stranded about twice as often
+# as one under five, the direction motor clubs report). No season is modeled. The rating plan picks the cost up by
+# itself: it is fitted to the expected losses (truth.expected), which include these calls.
+ROADSIDE = dict(rate=0.0708, age_knots=[0, 3, 6, 10, 15, 20], age_factor=[0.6, 0.7, 0.9, 1.2, 1.5, 1.7])
+# Uninsured motorist property damage (ANCHORED: 215 ILCS 5/143a(2), as site/content/illinois.md summarizes it: offered
+# with uninsured motorist cover, a deductible of $250, nothing paid unless the uninsured driver is identified, and
+# only for a car that does not carry collision; the limit, $15,000 or the car's value if less, is the statute's as
+# remembered, not checked against a source in this repository). `takeup`: the share of cars without collision that
+# buy it (ASSUMED; every policy here carries uninsured motorist cover). `p_claim`: of the not-at-fault crashes of
+# such a car whose other driver is uninsured or fled (truth.simulate), the share where that driver is identified and
+# the insured claims (ASSUMED: a driver who fled is seldom identified); most of the rest are reported and closed
+# without payment (P_FIRST_PARTY_WITHDRAWN). Nothing is recovered from a driver with no insurer. A car destroyed and
+# worth no more than the limit is paid as a total loss, as under collision (the company takes the wreck; its owner
+# never keeps it: not modeled); one worth more is paid the limit and its owner keeps the wreck. Sales tax and title
+# fees follow a total loss as under collision (TOTAL_LOSS_TAX).
+UMPD = dict(limit=15_000, deductible=250, takeup=0.35, p_claim=0.55)
 # Underinsured motorist (part of the UM coverage, as in Illinois): when an insured hurt by an insured driver
 # has damages above that driver's bodily injury limit, the policy pays the excess up to its own UM limit,
 # less what the other driver's insurer paid. Other drivers' per-person limits (ASSUMED; Illinois minimum $25,000):
@@ -370,6 +394,21 @@ BASE_RATE = {
 }
 SEGMENT_FREQ = {"economy": 1.05, "mainstream": 1.00, "luxury": 1.00, "truck": 0.97, "sports": 1.25,
                 "ev": 1.05, "minivan": 0.88}
+# Named-driver exclusions. Illinois lets an insurer and its policyholder exclude a named person from a policy (the
+# exclusion is noted on the insurance card: 625 ILCS 5/7-602; the reference is ASSUMED, from memory of the statute,
+# not checked against a source in this repository). `share` of policies list a household member who is excluded
+# (ASSUMED), more often in the non-standard company and less in the preferred one (`tier_weight`, relative odds by
+# company tier; ASSUMED): a son or daughter aged 16 to 24 (`youthful_p` of the exclusions in households whose named
+# insured is 36 to 62) or another adult with a bad driving record (at least one major violation in the three years
+# before the policy was underwritten). The policyholder excludes them to keep the premium down, so they are not
+# rated: never a car's rated driver, and their age and record enter no premium, no underwriting review and no
+# discount. They are riskier than their age alone says (`latent`: a multiplier on their at-fault propensity,
+# ASSUMED), and they still take a household car now and then: `use` is their at-fault crash rate in the household's
+# cars as a share of what it would be if they drove one as its main driver (ASSUMED). Such a crash is reported and
+# denied: every coverage claimed is opened and closed without payment or expense (claim.denial_reason). An exclusion
+# is written with the policy and lasts as long as it does; a driver who joins mid-term is always rated.
+EXCLUDED = dict(share=0.020, tier_weight=[0.5, 1.0, 2.5], youthful_p=0.70, latent=1.8, use=0.15,
+                majors=0.4, minors=1.5)      # the bad record: one major violation plus Poisson(majors), and Poisson(minors)
 PARKING = ["Street", "Driveway/Lot", "Garage"]
 PARKING_HIT_FACTOR = [1.5, 1.0, 0.6]      # hit-while-parked, vandalism
 PARKING_THEFT_FACTOR = [1.3, 1.0, 0.5]
@@ -550,7 +589,7 @@ CRASH_DEATH_DELAY_MEAN, CRASH_DEATH_DELAY_MAX = 7.0, 30
 RIDE_ALONG_P = [0.18, 0.18, 0.10, 0.12]
 PASSENGER_DEATH_FACTOR = 0.8
 P_FILE_BELOW_DEDUCTIBLE = 0.75      # claims opened then closed without payment
-CWP = {"PD": 0.05, "BI": 0.14, "UM": 0.14, "MED": 0.05, "COLL": 0.03, "COMP": 0.04, "RENT": 0.02, "TOW": 0.02}
+CWP = {"PD": 0.05, "BI": 0.14, "UM": 0.14, "MED": 0.05, "COLL": 0.03, "COMP": 0.04, "RENT": 0.02, "TOW": 0.02, "UMPD": 0.03}
 # Claims opened and closed without payment, beyond those above (ASSUMED rates). Together they bring the share
 # of closed claims without payment near the 2025 industry figures: about 45% for liability and medical
 # claims and just under 25% for collision and comprehensive (WSJ analysis of insurer filings with the NAIC).
@@ -604,9 +643,15 @@ COMP_CAT_LOAD = 1.16                # catastrophe provision in comprehensive rat
 # the whole book's experience.
 EXPERIENCE_YEARS = 3
 EXPERIENCE_SEVERITY = {"BI": (25_000, 1.5), "PD": (6_500, 1.0), "UM": (25_000, 1.5), "MED": (4_000, 1.3),
-                       "COLL": (6_300, 1.0), "COMP": (2_800, 1.5), "RENT": (800, 0.6), "TOW": (120, 0.5)}
+                       "COLL": (6_300, 1.0), "COMP": (2_800, 1.5), "RENT": (800, 0.6), "TOW": (120, 0.5),
+                       "UMPD": (2_800, 0.9)}
 FULL_CREDIBILITY_CLAIMS = 1082
 BUREAU_ERROR = 0.05
+# Coverages too thin for the company's own experience to set their rate level (ASSUMED practice: a carrier files the
+# bureau's loss cost for a minor coverage): the level is the bureau's (the true expected cost, off by BUREAU_ERROR),
+# credibility-weighted with the book's own experience by its claim count, as each rating level is. Their experience
+# and bureau draws come from a stream of their own (rating.fit), so adding one leaves the other coverages' plan alone.
+BUREAU_RATED = ["UMPD"]
 N_TERRITORIES = 12
 PLANTED_DISTORTIONS = {
     # the class factor multipliers apply to the coverages a driver's age drives (DRIVER_COVERAGES)
@@ -649,6 +694,9 @@ RENEWAL_BASE_LOGIT = {6: 2.57, 12: 1.90}
 # logit; ASSUMED, sized to a real motor portfolio in which a contract with a claim in the period was 1.45
 # times as likely to end as one without: docs/real_data_comparison.md).
 CLAIM_RETENTION = dict(any=-0.55, at_fault=-0.45, repeat=-0.30)
+# (a roadside assistance call is a service used, not a claim that sends a customer shopping: it does not count here,
+# nor on any driving record or in any underwriting review, which read only at-fault accidents)
+NOT_A_CLAIM_AT_RENEWAL = ["ROADSIDE"]
 PRICE_ELASTICITY = 6.0              # logit points per 100% premium increase above the tolerance
 PRICE_TOLERANCE = 0.03
 MIDTERM_INSURED_REQUEST_RATE = 0.030   # per year
@@ -773,11 +821,13 @@ PERIL_DESCRIPTION = {
     "FLOOD": "Flood or water damage", "FIRE": "Fire", "OTHER_COMP": "Other comprehensive loss",
     "HAIL_CAT": "Hail (catastrophe)", "WIND_CAT": "Wind or tree damage (catastrophe)",
     "FLOOD_CAT": "Flood (catastrophe)",
+    "ROADSIDE": "Roadside assistance (breakdown tow, flat tire, lockout, jump-start or fuel delivery)",
 }
 COVERAGE_NAMES = {"BI": "Bodily Injury Liability", "PD": "Property Damage Liability",
                   "UM": "Uninsured/Underinsured Motorist BI", "MED": "Medical Payments",
                   "COLL": "Collision", "COMP": "Comprehensive", "RENT": "Rental Reimbursement",
-                  "TOW": "Towing and Labor"}
+                  "TOW": "Towing and Labor", "UMPD": "Uninsured Motorist Property Damage"}
+DENIAL_REASONS = ["", "Excluded Driver"]          # claim.denial_reason
 COVERAGES = list(COVERAGE_NAMES)
 
 

@@ -86,7 +86,7 @@ agency_id = "The agency that gave the quote; for a direct quote, one of the comp
 location_id = "The garaging ZIP code quoted. The same on every version of a quote."
 term_months = "Term length quoted: `6` or `12` months."
 named_insured_age = "Age of the named insured in completed years on the proposed effective date (it goes up on the birthday; a February 29 birthday is reached on March 1 in a common year). The same on every version of a quote: a revision never moves the start date across a driver's birthday."
-number_of_drivers = "Drivers on this version. A revision that adds a driver adds a household member who is not the main driver of any car; one that removes a driver removes an adult who was not."
+number_of_drivers = "Drivers on this version. A revision that adds a driver adds a household member who is not the main driver of any car; one that removes a driver removes an adult who was not. A household member excluded from the policy (`driver.driver_status`) is not counted, here or in `youngest_driver_age`."
 youngest_driver_age = "Age of the youngest driver on this version in completed years on the proposed effective date, counted as `named_insured_age`. It changes between versions only when the number of drivers does."
 number_of_vehicles = "Vehicles on this version."
 prior_insurance = "`Y` if the prospect had continuous insurance before, otherwise `N`. The same on every version of a quote."
@@ -135,13 +135,14 @@ purpose = "What the contact was about: `New Business Welcome`, `Policy Change Co
 
 [driver]
 grain = "Driver on a policy"
-summary = """One row for every driver ever listed on a policy, including drivers who joined long before 2022 and drivers later removed; each driver belongs to one policy. Role, marital status, removal fields and `good_student` show the latest record (as of the driver's last day insured here, by the valuation date); their violations and accidents before then are in `driver_incident`. `exposure` has the characteristics each term was rated with, and `driver_incident` has the dated record."""
+summary = """One row for every driver ever listed on a policy, including drivers who joined long before 2022 and drivers later removed; each driver belongs to one policy. Role, marital status, removal fields and `good_student` show the latest record (as of the driver's last day insured here, by the valuation date); their violations and accidents before then are in `driver_incident`. `exposure` has the characteristics each term was rated with, and `driver_incident` has the dated record. About 2% of policies also list a household member excluded from the policy (`driver_status`), who is never rated."""
 
 [driver.columns]
 driver_id = "Primary key."
 policy_id = "The policy the driver is listed on."
 driver_number = "The driver's position on the policy, in the order drivers were added (1 is the first). Removed drivers keep their number."
 driver_role = "`Named Insured`, `Spouse`, `Other Adult` or `Child`, as the record stands now. When a named insured dies, the surviving spouse becomes `Named Insured`, so a policy can list two; `policy.named_insured_driver_id` gives the current one."
+driver_status = "`Rated` or `Excluded`. An excluded driver is a household member the policyholder has excluded from the policy by name to keep the premium down, as Illinois allows: a son or daughter aged 16 to 24, or another adult with a bad driving record (about 2% of policies list one, more in the non-standard company; never more than one, never the named insured or a spouse). The policy does not cover them and they are not rated: never an `exposure.driver_id` or a car's `primary_driver_id`, and their age and record enter no premium, discount, company placement or underwriting review. The exclusion is written with the policy and lasts as long as it does (`removed_date` stays blank; a policy whose named insured dies with no spouse to take it over is canceled, so an excluded driver is never the only driver left); a driver who joins a policy later is always rated. Their `driver_incident` rows are the record the company saw when it underwrote the policy, and nothing later. They still take a household car now and then: a crash with one at the wheel is reported and denied (`claim.denial_reason` = `Excluded Driver`, with `claim.involved_driver_id` naming them)."
 first_name = "First name."
 last_name = "Surname. Household members usually share the named insured's surname; other adults and some spouses have their own."
 date_of_birth = "Date of birth."

@@ -25,6 +25,11 @@ class Population:
     incidents: pd.DataFrame  # violations and prior-carrier accidents (driver, day, kind, description)
     zip_truth: pd.DataFrame  # true ZIP hazard, including the part the insurer cannot see
     agencies: pd.DataFrame
+    # household members excluded from the policy (config.EXCLUDED): one row per person, at most one a policy, with a
+    # driver's columns, and their incidents. They are kept apart from `drv` and `incidents`: nothing that rates,
+    # underwrites or assigns cars reads them. tables.py lists them in the driver table (with_excluded)
+    excl: pd.DataFrame = None
+    excl_incidents: pd.DataFrame = None
 
 
 def row_choice(p: np.ndarray, rng: np.random.Generator) -> np.ndarray:
@@ -460,6 +465,7 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     veh["comp_ded_opt"] = np.minimum(veh.comp_ded_opt.to_numpy(), veh.coll_ded_opt.to_numpy() + 1)
     veh["full_glass"] = veh.has_comp & (r.random(nv) < C.FULL_GLASS_P)
     veh["has_rent"], veh["rent_opt"], veh["has_tow"] = draw_addons(r, veh.has_coll.to_numpy(), veh.has_comp.to_numpy())
+    veh["has_umpd"] = draw_umpd(stream(cfg.seed, "umpd" + tag), veh.has_coll.to_numpy())
     veh["added_day"] = pol.first_day.to_numpy()[vp]
     veh["removed_day"] = -1
     veh["removal_reason"] = 0          # see simulate.REMOVAL_REASONS
@@ -471,8 +477,104 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     veh["lost_unknown"] = False        # lost in a claim the company has not heard of by the valuation date
     veh["active"] = True
     _opening_book_added_days(cfg, cal, pol, drv, veh, tag)
+    excl, excl_incidents = excluded_members(cfg, ref, pol, drv, zt, tag)
 
-    return Population(pol=pol, drv=drv, veh=veh, usage=usage, incidents=incidents, zip_truth=zt, agencies=agencies)
+    return Population(pol=pol, drv=drv, veh=veh, usage=usage, incidents=incidents, zip_truth=zt, agencies=agencies,
+                      excl=excl, excl_incidents=excl_incidents)
+
+
+def excluded_share(tier: np.ndarray) -> np.ndarray:
+    """The chance each policy lists an excluded household member, by its company tier: config.EXCLUDED's share over
+    the book, tilted by the tier weights (their average over these policies keeps the overall share)."""
+    w = np.array(C.EXCLUDED["tier_weight"], dtype=float)[np.asarray(tier)]
+    return np.clip(C.EXCLUDED["share"] * w / w.mean(), 0.0, 1.0) if len(w) else w
+
+
+def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.DataFrame, tag: str = "") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The household members excluded from their policies (config.EXCLUDED), and their driving records as the company
+    saw them when it underwrote the policy. They are people in addition to the rated drivers: a son or daughter of 16
+    to 24 (in a household whose named insured is 36 to 62, each parent at least 18 at the birth), or another adult
+    with a bad record. Each has a driver's columns (ids are local: 0, 1, ...; tables.with_excluded numbers them after
+    the rated drivers), joined when the policy's own drivers did, and stays for the life of the policy. Their draws
+    come from streams of their own, so the rest of the population is as it would be without them.
+    Returns (members, incidents); incidents hold only what was on the record by the day the policy was underwritten
+    (its quote day): the company orders no later record of someone it does not rate."""
+    E, cal, z = C.EXCLUDED, ref.cal, ref.zips
+    r, nr, ns = stream(cfg.seed, "excluded drivers" + tag), stream(cfg.seed, "excluded names" + tag), ref.names
+    n = len(pol)
+    idx = np.flatnonzero(r.random(n) < excluded_share(pol.tier.to_numpy()))
+    m = len(idx)
+    ni = pol.ni_drv.to_numpy()[idx]
+    ni_age = pol.ni_age.to_numpy()[idx]
+    first = pol.first_day.to_numpy()[idx]
+    zr = z.iloc[pol.zi.to_numpy()[idx]]
+    # the younger parent on the policy: a child is at least 18 years younger
+    sp = drv[drv.role.to_numpy() == 1]
+    sp_age = pd.Series(sp.age.to_numpy(), index=sp.pol.to_numpy()).reindex(idx).to_numpy()
+    younger = np.where(np.isnan(sp_age), ni_age, np.minimum(ni_age, np.nan_to_num(sp_age)))
+    kid_age = np.minimum(16 + r.random(m) * 9, younger - 18)
+    young = (ni_age >= 36) & (ni_age <= 62) & (r.random(m) < E["youthful_p"]) & (kid_age >= 16)
+    age = np.where(young, kid_age, np.clip(ni_age + r.normal(0, 10, m), 18, 85))
+    role = np.where(young, 3, 2)
+    male = r.random(m) < 0.6                                   # (ASSUMED: more often men)
+    u = r.random(m)
+    p_div = np.interp(age, [18, 30, 45, 60, 80], [0.0, 0.08, 0.25, 0.28, 0.15])
+    p_wid = np.interp(age, [18, 55, 70, 85], [0.0, 0.02, 0.15, 0.45])
+    marital = np.where(young, "S", np.where(u < p_wid, "W", np.where(u < p_wid + p_div, "D", "S")))
+    dob = np.floor(first - age * 365.25).astype(int)
+    transit = zr.pct_commute_transit.to_numpy()
+    licensed = dob + (licence_age(r.random(m), age, transit) * 365.25).astype(int)
+    latent = r.gamma(C.LATENT_GAMMA_SHAPE, 1 / C.LATENT_GAMMA_SHAPE, m) * pol.household_factor.to_numpy()[idx] * E["latent"]
+    school_end = dob + (school_end_age(r, m) * 365.25).astype(int)
+    employed, commute = draw_commute(r, age, zr, (zr.region == "City of Chicago").to_numpy())
+    # names: a child carries the household's surname (the husband's, when the named insured is his wife); another
+    # adult their own. No one shares a first name with anyone on the policy
+    group = ns.related_group(nr, drv.race_group.to_numpy()[ni], ns.zip_mix(zr), np.where(young, 1.0, names.SAME_GROUP_OTHER_ADULT))
+    born = np.floor(cal.year_frac(dob)).astype(int)
+    first_name = ns.first_name(nr, group, male, born)
+    own = ns.surname(nr, group)
+    h = drv[(drv.role.to_numpy() == 1) & drv.male.to_numpy()]
+    husband = pd.Series(h.last_name.to_numpy(), index=h.pol.to_numpy())
+    husband = husband[~husband.index.duplicated()].reindex(idx).to_numpy()
+    family = np.where(~drv.male.to_numpy()[ni] & pd.notna(husband), husband, drv.last_name.to_numpy()[ni])
+    last_name = np.where(young, family, own)
+    on = drv[np.isin(drv.pol.to_numpy(), idx)]
+    taken = set(zip(on.pol.to_numpy().tolist(), on.first_name.to_numpy().tolist()))
+    for _ in range(20):
+        clash = np.array([(q, f) in taken for q, f in zip(idx.tolist(), first_name.tolist())], dtype=bool)
+        if not clash.any():
+            break
+        first_name[clash] = ns.first_name(nr, group[clash], male[clash], born[clash])
+    # joined when the policy's own drivers did: at its inception or on being licensed (a child) or of age (an adult)
+    # for a policy already renewing when the extract opens, on its first day for one written in it
+    inception = pol.inception_day.to_numpy()[idx]
+    adult = np.where(young, licensed, dob + int(18 * 365.25) + 1)
+    joined = np.minimum(np.maximum(np.maximum(inception, licensed), adult), first)
+    added = np.where(pol.tenure_terms.to_numpy()[idx] > 0, joined, first)
+    ex = pd.DataFrame(dict(
+        pol=idx, role=role, age=age, drv=np.arange(m), ord=pol.n_drv.to_numpy()[idx], male=male, marital=marital, dob_day=dob,
+        licensed_day=licensed, latent=latent, good_grades=False, school_end_day=school_end, employed=employed,
+        commute_miles=commute, race_group=group, first_name=first_name, last_name=last_name, added_day=added,
+        removed_day=-1, removal_reason=0, active=True, assigned=False))
+    # the record the company saw when it underwrote the policy: the three years before, known by the quote day. The
+    # adult was excluded for it: at least one major violation, convicted and on the record by then
+    quote = pol.quote_day.to_numpy()[idx]
+    t0 = np.maximum(first - C.LOOKBACK_DAYS, licensed)
+    hazard = zt.true_crash_hazard.to_numpy()[pol.zi.to_numpy()[idx]]
+    inc = [violations(ex, t0, quote, r, cal), prior_accidents(r, ex.assign(assigned=True), t0, quote, first, hazard, cal)]
+    bad = np.flatnonzero(~young)
+    for kind, mean, least, labels, probs in (("major", E["majors"], 1, C.MAJOR_VIOLATIONS, C.MAJOR_VIOLATION_P),
+                                              ("minor", E["minors"], 0, C.MINOR_VIOLATIONS, C.MINOR_VIOLATION_P)):
+        d = np.repeat(bad, least + r.poisson(mean, len(bad)))
+        span = np.maximum(quote[d] - 150 - t0[d], 1)           # early enough for the conviction to have posted
+        day = (t0[d] + r.random(len(d)) * span).astype(int)
+        known = cal.spread_business(day + draw_lag(r, len(d), **C.MVR_POSTING_LAG), r.random(len(d)))
+        inc.append(pd.DataFrame(dict(drv=d, day=day, kind=kind, description=r.choice(labels, len(d), p=probs), known_day=known)))
+    inc = pd.concat(inc, ignore_index=True)
+    inc = inc[(inc.known_day.to_numpy() <= quote[inc.drv.to_numpy()]) & (inc.day.to_numpy() >= t0[inc.drv.to_numpy()])].reset_index(drop=True)
+    inc["pol"] = idx[inc.drv.to_numpy()]
+    inc["conviction_day"] = conviction_days(stream(cfg.seed, "excluded convictions" + tag), cal, inc)
+    return ex, inc.sort_values(["drv", "day"], kind="stable").reset_index(drop=True)
 
 
 def _opening_book_added_days(cfg, cal, pol: pd.DataFrame, drv: pd.DataFrame, veh: pd.DataFrame, tag: str) -> None:
@@ -604,6 +706,11 @@ def draw_addons(r: np.random.Generator, has_coll, has_comp):
     n = len(has_coll)
     return (np.asarray(has_coll) & (r.random(n) < C.P_RENTAL), r.choice(len(C.RENTAL_OPTIONS), n, p=C.RENTAL_OPTION_P),
             np.asarray(has_comp) & (r.random(n) < C.P_TOWING))
+
+
+def draw_umpd(r: np.random.Generator, has_coll) -> np.ndarray:
+    """Uninsured motorist property damage cover: some of the cars without collision buy it (config.UMPD)."""
+    return ~np.asarray(has_coll, dtype=bool) & (r.random(len(has_coll)) < C.UMPD["takeup"])
 
 
 def draw_deductibles(r: np.random.Generator, inc_rel, score_z):

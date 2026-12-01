@@ -28,6 +28,13 @@ from autoins.pipeline import generate  # noqa: E402
 from autoins.refdata import Calendar  # noqa: E402
 
 
+# The seed of the 3,000-policy book the write-off and renewal fixtures are found in (WriteOffChronologyTest,
+# PairedRenewalTest). They need rare cases (an owner who kept a wreck on a one-car, paid-in-full policy that renewed; a
+# last-car cancellation reported between the offer and the renewal date, and one in the telematics program), so a
+# change to the model that moves the draws can leave a seed without one: pick the next seed that has them all.
+FIXTURE_SEED = 25
+
+
 class GeneratorTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -463,6 +470,56 @@ class GeneratorTest(unittest.TestCase):
         self.assertTrue(((age >= 9) | kept["cause_of_loss"].isin(["WEATHER", "HAIL_CAT"])).all())
         self.assertTrue((kept["salvage_recovery"] == 0).all())
         self.assertFalse((kept["removal_reason"] == "Total Loss").any())
+
+    def test_roadside_calls_uninsured_property_damage_and_excluded_drivers(self) -> None:
+        """Roadside assistance is a towing claim and nothing else; uninsured motorist property damage is carried only
+        without collision; an excluded driver is listed and never rated, and a claim with one at the wheel pays nothing
+        (validate.integrity_new_coverages), with negative controls."""
+        names_ = ("policy", "policy_term", "exposure", "driver", "insured_vehicle", "claim", "claim_feature", "claim_payment",
+                  "driver_incident", "vendor", "renewal_offer", "telematics_score")
+        t = {n: self.read(n) for n in names_}
+
+        def failures(tables) -> int:
+            rep = validate.Report(calibrate=False)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                validate.integrity_new_coverages(rep, tables, self.a["valuation"])
+            self.out = out.getvalue()
+            return rep.failures
+
+        self.assertEqual(failures(t), 0, getattr(self, "out", ""))
+        clm, risk, drv, veh = t["claim"], t["exposure"], t["driver"], t["insured_vehicle"]
+        self.assertIn("UMPD", set(self.read("coverage")["coverage_code"]))
+        self.assertIn("ROADSIDE", set(self.read("cause_of_loss")["cause_of_loss"]))
+        road = clm[(clm["cause_of_loss"] == "ROADSIDE") & (clm["loss_date"] >= self.a["start"])]
+        per_100 = len(road) / risk.loc[risk["towing_premium"] > 0, "earned_exposure"].sum() * 100
+        self.assertTrue(5.5 < per_100 < 10.5, per_100)                  # about 8 a year per 100 cars with the cover
+        self.assertTrue((risk["umpd_premium"] > 0).any())
+        self.assertFalse(((risk["umpd_premium"] > 0) & (risk["collision_premium"] > 0)).any())
+        self.assertFalse(((veh["umpd_coverage"] == "Y") & (veh["collision_coverage"] == "Y")).any())
+        excluded = drv[drv["driver_status"] == "Excluded"]
+        self.assertTrue(0.008 < excluded["policy_id"].nunique() / len(t["policy"]) < 0.035)
+        self.assertFalse(risk["driver_id"].isin(excluded["driver_id"]).any())
+        # their records are worse than the rated drivers', and their hidden risk higher
+        truth_ = pd.read_csv(self.root / "a" / "answer_key" / "driver_truth.csv").set_index("driver_id")["latent_risk_factor"]
+        rated = drv[drv["driver_status"] == "Rated"]
+        self.assertGreater(truth_.reindex(excluded["driver_id"]).mean(), 1.3 * truth_.reindex(rated["driver_id"]).mean())
+        inc = t["driver_incident"]
+        self.assertGreater(inc["driver_id"].isin(excluded["driver_id"]).sum() / len(excluded),
+                           inc["driver_id"].isin(rated["driver_id"]).sum() / len(rated))
+        # the truth table prices the new coverage, and the towing expectation now exceeds what tows after a loss cost
+        key = pd.read_csv(self.root / "a" / "answer_key" / "exposure_truth.csv")
+        self.assertGreater(key["expected_loss_umpd"].sum(), 0)
+        self.assertEqual(set(key.loc[key["expected_loss_umpd"] > 0, "exposure_id"]) - set(risk.loc[risk["umpd_premium"] > 0, "exposure_id"]), set())
+        # negative controls: an excluded driver rated on a row; a roadside claim at fault; a payment on a denied claim
+        bad = dict(t, exposure=risk.assign(driver_id=np.where(np.arange(len(risk)) == 0, excluded["driver_id"].iloc[0], risk["driver_id"])))
+        self.assertGreater(failures(bad), 0)
+        bad = dict(t, claim=clm.assign(at_fault=np.where(clm["claim_id"] == road["claim_id"].iloc[0], "Y", clm["at_fault"])))
+        self.assertGreater(failures(bad), 0)
+        victim = clm.loc[clm["cause_of_loss"] == "AF_MV", "claim_id"].iloc[0]       # a paid claim, relabelled as denied
+        bad = dict(t, claim=clm.assign(denial_reason=np.where(clm["claim_id"] == victim, "Excluded Driver", clm["denial_reason"])))
+        self.assertGreater(failures(bad), 0)
+        bad = dict(t, exposure=risk.assign(umpd_coverage=np.where(risk["collision_premium"] > 0, "Y", risk["umpd_coverage"])))
+        self.assertGreater(failures(bad), 0)
 
     def test_premium_ledger_reconciles(self) -> None:
         ledger, term = self.read("premium_transaction"), self.read("policy_term")
@@ -993,6 +1050,147 @@ class ExperienceRatingTest(unittest.TestCase):
         self.assertTrue(0 < z[1] < z[2] and z[2] == z[3] == 1.0)       # full credibility at 1,082 x (1 + CV^2) claims
 
 
+class NewCoverageFunctionsTest(unittest.TestCase):
+    """The pure functions behind roadside assistance, uninsured motorist property damage and excluded drivers."""
+
+    def test_excluded_share_keeps_the_overall_share_and_tilts_by_tier(self) -> None:
+        tier = np.repeat([0, 1, 2], [300, 500, 200])
+        p = population.excluded_share(tier)
+        self.assertAlmostEqual(p.mean(), C.EXCLUDED["share"], places=12)
+        self.assertTrue(p[0] < p[300] < p[-1])                        # preferred, standard, non-standard
+        self.assertEqual(len(population.excluded_share(np.zeros(0, dtype=int))), 0)
+
+    def test_uninsured_property_damage_only_without_collision(self) -> None:
+        has_coll = np.repeat([True, False], 50_000)
+        u = population.draw_umpd(np.random.default_rng(3), has_coll)
+        self.assertFalse(u[has_coll].any())
+        self.assertAlmostEqual(u[~has_coll].mean(), C.UMPD["takeup"], delta=0.01)
+
+    def test_a_thin_coverage_takes_the_bureau_level_by_its_credibility(self) -> None:
+        cv = 1.0
+        full = C.FULL_CREDIBILITY_CLAIMS * (1 + cv ** 2)
+        self.assertEqual(rating.bureau_level(500.0, 0, 100.0, cv, 0.0), 100.0)                 # no claims: the bureau's
+        self.assertEqual(rating.bureau_level(500.0, full, 100.0, cv, 0.0), 500.0)              # fully credible: its own
+        self.assertAlmostEqual(rating.bureau_level(500.0, full / 4, 100.0, cv, 0.0), 300.0)    # Z = 0.5
+        self.assertAlmostEqual(rating.bureau_level(0.0, 0, 100.0, cv, np.log(1.1)), 110.0)     # the bureau is off by 10%
+
+    def test_a_part_drawn_apart_leaves_the_other_experience_as_it_was(self) -> None:
+        n = 50_000
+        y = {k: np.full(n, 40.0) for k in C.COVERAGES}
+        base_loss, base_count = rating.experience(y, np.random.default_rng(8))
+        more = dict(y, TOW=y["TOW"] + 25.0)
+        loss, count = rating.experience(more, np.random.default_rng(8), {"UMPD": np.random.default_rng(1)},
+                                        {"TOW": (np.full(n, 25.0), np.random.default_rng(2))})
+        for k in C.COVERAGES:
+            if k not in ("TOW", "UMPD"):
+                self.assertTrue(np.array_equal(loss[k], base_loss[k]) and np.array_equal(count[k], base_count[k]), k)
+        self.assertTrue((count["TOW"] >= base_count["TOW"]).all())           # the claims it had, and the added part's
+        self.assertGreater(count["TOW"].sum(), 1.4 * base_count["TOW"].sum())
+        self.assertAlmostEqual(loss["TOW"].sum() / (more["TOW"].sum() * C.EXPERIENCE_YEARS), 1.0, delta=0.05)
+        self.assertFalse(np.array_equal(count["UMPD"], base_count["UMPD"]))  # from its own stream
+
+    def test_excluded_members_are_listed_after_the_rated_drivers(self) -> None:
+        from types import SimpleNamespace
+        drv = pd.DataFrame({"drv": [0, 1, 2], "pol": [0, 0, 1], "first_name": ["A", "B", "C"]})
+        inc = pd.DataFrame({"drv": [1], "day": [5]})
+        ex = pd.DataFrame({"drv": [0], "pol": [1], "first_name": ["D"], "other": [9]})
+        xi = pd.DataFrame({"drv": [0, 0], "day": [1, 2], "other": [0, 0]})
+        both, incidents, excluded = tables.with_excluded(SimpleNamespace(drv=drv, incidents=inc, excl=ex, excl_incidents=xi))
+        self.assertEqual(both.drv.tolist(), [0, 1, 2, 3])
+        self.assertEqual(list(both.columns), list(drv.columns))
+        self.assertEqual(excluded.tolist(), [False, False, False, True])
+        self.assertEqual(incidents.drv.tolist(), [1, 3, 3])
+        same, _, none = tables.with_excluded(SimpleNamespace(drv=drv, incidents=inc, excl=None, excl_incidents=None))
+        self.assertTrue(same is drv and not none.any())
+
+
+class SideLossesTest(unittest.TestCase):
+    """Roadside calls, uninsured motorist property damage claims and excluded drivers' crashes as truth.simulate
+    makes them, on one book's cars over four years."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cfg = replace(C.Config(), n_policies=1500, seed=5)
+        cls.ref = refdata.load(cfg)
+        cls.pop = population.build(cfg, cls.ref)
+        cls.st = truth.Static.build(cls.pop, cls.ref)
+        V = np.arange(len(cls.st.v["pol"]))
+        s = np.maximum(cls.st.p["first_day"][cls.st.v["pol"]], 0)
+        cls.c = truth.context(cls.st, cls.ref.cal, V, s, s + 1460)
+
+    def losses(self, main: int, side: int, c: dict = None):
+        return truth.simulate(c or self.c, self.st, self.ref.cal, np.random.default_rng(main), 0, side=np.random.default_rng(side))
+
+    def test_they_draw_from_their_own_stream(self) -> None:
+        """Another side stream changes the roadside calls and nothing else."""
+        (occ_a, feat_a, wr_a, *_), (occ_b, feat_b, wr_b, *_) = self.losses(1, 7), self.losses(1, 8)
+        own = lambda occ: (occ.peril == "ROADSIDE") | (occ.excl >= 0)
+        a, b = occ_a[~own(occ_a)].reset_index(drop=True), occ_b[~own(occ_b)].reset_index(drop=True)
+        self.assertTrue(a.equals(b))
+        self.assertTrue(feat_a[feat_a.occ.isin(a.occ)].reset_index(drop=True).equals(feat_b[feat_b.occ.isin(b.occ)].reset_index(drop=True)))
+        self.assertTrue(wr_a.reset_index(drop=True).equals(wr_b.reset_index(drop=True)))
+        self.assertFalse(occ_a[own(occ_a)].day.tolist() == occ_b[own(occ_b)].day.tolist())
+
+    def test_a_roadside_call_is_one_tow_on_a_car_with_the_cover(self) -> None:
+        occ, feat, *_ = self.losses(1, 7)
+        c = self.c
+        road = occ[occ.peril == "ROADSIDE"]
+        f = feat[feat.occ.isin(road.occ)]
+        self.assertGreater(len(road), 100)
+        self.assertTrue((f.cvg == "TOW").all() and f.occ.is_unique and len(f) == len(road))
+        self.assertTrue(c["has_tow"][road.vrow.to_numpy()].all())
+        self.assertTrue((f.paid <= C.TOWING_LIMIT).all() and (f.subro == 0).all() and not f.total.any())
+        self.assertTrue((road.drv == -1).all() and not road.at_fault.any() and (road.excl == -1).all())
+        expected = (c["rate"]["ROADSIDE"] * c["expo"]["ROADSIDE"] * c["has_tow"]).sum()
+        self.assertAlmostEqual(len(road) / expected, 1.0, delta=0.15)
+        # an old car calls more often than a new one
+        self.assertGreater(c["rate"]["ROADSIDE"].max(), 2 * c["rate"]["ROADSIDE"].min())
+        # and the expected towing loss carries the calls
+        tow = truth.expected(c, self.ref.cal)["TOW"]
+        self.assertTrue((tow >= truth.expected_roadside(c) - 1e-12).all() and (tow[~c["has_tow"]] == 0).all())
+
+    def test_uninsured_property_damage_pays_within_its_limit_without_collision(self) -> None:
+        c, U = self.c, C.UMPD
+        self.assertTrue(c["has_umpd"].any() and not (c["has_umpd"] & c["has_coll"]).any())
+        parts = []
+        for main in range(12):                                  # several runs: the claims are few
+            occ, feat, *_ = self.losses(main, 7)
+            u = feat[feat.cvg == "UMPD"].merge(occ[["occ", "vrow", "peril", "other_uninsured"]], on="occ")
+            self.assertFalse(feat[feat.occ.isin(u.occ) & feat.cvg.isin(["COLL", "RENT"])].shape[0])
+            parts.append(u)
+        u = pd.concat(parts, ignore_index=True)
+        self.assertGreater(len(u), 10)
+        vr = u.vrow.to_numpy()
+        self.assertTrue(c["has_umpd"][vr].all() and (u.peril == "NAF").all() and u.other_uninsured.all())
+        cap = np.maximum(np.minimum(c["acv"][vr], U["limit"]) - U["deductible"], 0)
+        self.assertTrue((u.paid <= cap + 1e-9).all() and (u.subro == 0).all() and not u.retained.any())
+        self.assertTrue((u.paid[u.cwp.to_numpy().astype(bool)] == 0).all())
+        whole = u.total.to_numpy().astype(bool)
+        self.assertTrue((c["acv"][vr][whole] <= U["limit"]).all() and (u.salvage[~whole] == 0).all())
+        self.assertTrue((u.paid[whole] == c["acv"][vr][whole] - U["deductible"]).all())      # the car's value less the deductible
+        # the answer key expects a loss exactly on the cars that carry it
+        expected = truth.expected(c, self.ref.cal)["UMPD"]
+        self.assertTrue(((expected > 0) == c["has_umpd"]).all())
+
+    def test_a_crash_with_an_excluded_driver_is_claimed_and_denied(self) -> None:
+        c = dict(self.c, excl_rate={k: v * 40 for k, v in self.c["excl_rate"].items()})      # enough of them to look at
+        occ, feat, wrecks, deaths, _ = self.losses(1, 7, c)
+        x = occ[occ.excl >= 0]
+        f = feat[feat.occ.isin(x.occ)]
+        self.assertGreater(len(x), 20)
+        self.assertTrue((x.excl.to_numpy() == self.st.excl_of[x.pol.to_numpy()]).all())     # the policy's own excluded member
+        self.assertTrue(x.at_fault.all() and x.peril.isin(["AF_MV", "AF_SV"]).all() and (x.drv == -1).all())
+        self.assertTrue(f.cwp.all() and (f.paid == 0).all() and not f.total.any() and (f.salvage == 0).all())
+        self.assertTrue(f.cvg.isin(["PD", "BI", "COLL"]).all() and {"PD", "BI", "COLL"} <= set(f.cvg))
+        coll = f[f.cvg == "COLL"].merge(x[["occ", "vrow"]], on="occ")
+        self.assertTrue(c["has_coll"][coll.vrow.to_numpy()].all())
+        self.assertFalse(wrecks.occ.isin(x.occ).any() or deaths.occ.isin(x.occ).any())
+        # no excluded member, no such crash; and they cost nothing in the answer key
+        self.assertTrue((c["excl_rate"]["AF_MV"][c["excl"] < 0] == 0).all() and (self.c["excl_rate"]["AF_MV"][c["excl"] >= 0] > 0).all())
+        a, b = truth.expected(self.c, self.ref.cal), truth.expected(c, self.ref.cal)
+        self.assertTrue(all(np.array_equal(a[k], b[k]) for k in a))
+
+
 class TelematicsAssignmentTest(unittest.TestCase):
     """A score is the driving of the driver assigned to the car at the time (simulate._scored_parts)."""
     log = dict(log_veh=[5, 5, 7], log_day=[simulate.OPENING, 100, simulate.OPENING], log_drv=[10, 11, 20])
@@ -1331,7 +1529,7 @@ class RenewalChronologyTest(unittest.TestCase):
 
 
 class WriteOffChronologyTest(unittest.TestCase):
-    """A book (seed 13, 3,000 policies) with a car written off before its renewal and reported only after the renewal
+    """A book (FIXTURE_SEED, 3,000 policies) with a car written off before its renewal and reported only after the renewal
     took effect, and a policy cancelled from the day after its only car was written off, reported after its renewal
     offer was due. In the order things happened: the renewal is offered, written, booked and first billed with the lost
     car; the claim is reported; the renewal is then re-rated back to its first day without the car (an endorsement
@@ -1341,7 +1539,7 @@ class WriteOffChronologyTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory()
         out = Path(cls.tmp.name)
-        summary = generate(replace(C.Config(), n_policies=3000, seed=13, out_dir=out))
+        summary = generate(replace(C.Config(), n_policies=3000, seed=FIXTURE_SEED, out_dir=out))
         cls.t = validate.rebuild(validate.load(out), summary["start"], summary["valuation"])
         cls.valuation = summary["valuation"]
 
@@ -1444,7 +1642,7 @@ def _moved(notice=None, force=None):
 
 
 class PairedRenewalTest(unittest.TestCase):
-    """The audits' paired fixtures, on one book (seed 13, 3,000 policies) run again with one claim's first notice moved
+    """The audits' paired fixtures, on one book (FIXTURE_SEED, 3,000 policies) run again with one claim's first notice moved
     and, for the renewals, the customer's decision set. The tables are read before their keys are renumbered, so a
     policy is 1,000,001 plus its index and a vehicle or a term 1 plus its own.
 
@@ -1465,7 +1663,7 @@ class PairedRenewalTest(unittest.TestCase):
 
     @staticmethod
     def book(notice=None, force=None):
-        cfg = replace(C.Config(), n_policies=3000, seed=13)
+        cfg = replace(C.Config(), n_policies=3000, seed=FIXTURE_SEED)
         with _moved(notice, force):
             ref = refdata.load(cfg)
             pop = population.build(cfg, ref)
