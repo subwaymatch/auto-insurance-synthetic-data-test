@@ -63,6 +63,9 @@ BENCHMARK_SEV_BAND = (0.85, 1.15)
 TOWING_LIMIT = 100                      # towing and labor pays up to this per claim
 MAX_SALES_TAX_RATE, TITLE_FEES = 0.0725, 190.0   # sales tax and title fees reimbursed on a total loss (config.TOTAL_LOSS_TAX)
 STALE_CHECK_ROWS = ["Void", "Reissue", "Unclaimed Property Remittance"]   # what a stale check's follow-up adds (payments.py)
+STALE_REISSUE_MIN, STALE_DAYS_MAX = 250.0, 215     # a stale check of this much is reissued within this many days of issue
+UNCLAIMED_YEARS, UNCLAIMED_NOTICE_MIN = 3, 50.0     # 765 ILCS 1026: presumed abandoned after three years; notice from $50
+WAIVER_UNDER = 5.00                                 # an additional or return premium under this is waived (config.PREMIUM_WAIVER_UNDER)
 
 # Each full accident year's actual loss ratio against its expected one (answer key): the claims simulated are
 # consistent with their expectation, give or take claim luck. Calibration itself is held by the expected loss
@@ -1990,6 +1993,141 @@ def integrity_audit_v1113(rep, t: dict, valuation) -> None:
               f"{len(unnamed):,} such payments; {len(fp) - len(unnamed):,} on listed drivers' fatality features")
 
 
+def integrity_audit_v1114(rep, t: dict, valuation, truth=None) -> None:
+    """Checks added for the audit of v1.1.14 (docs/realism-audit-v1.1.14.md): a wrecked car is not taken off the policy
+    before the company has first notice of the crash; the sales tax and title fees on a total loss go to an insured who
+    replaced the car in time; no bill or refund for a few dollars; a feature's payments are numbered as they were made,
+    one a day to a payee; a check never cashed is reissued or remitted to the State Treasurer; drivers were first
+    licensed at the ages people are; cars are driven about as far as real ones."""
+    dt = pd.to_datetime
+    veh, clm, feat, pay = t["insured_vehicle"], t["claim"], t["claim_feature"], t["claim_payment"]
+    ledger, inv, rec, drv, contact = t["premium_transaction"], t["billing_invoice"], t["billing_receipt"], t["driver"], t["customer_contact"]
+    val = pd.Timestamp(valuation)
+
+    # ---- 1. first notice comes no later than the removal of a car destroyed in the crash, or of a driver killed in it
+    lost = veh[veh["removal_reason"] == "Destroyed or Stolen"][["insured_vehicle_id", "policy_id", "removed_date"]]
+    c = clm.assign(next_day=(dt(clm["loss_date"]) + pd.Timedelta(days=1)).dt.strftime("%Y-%m-%d"))
+    lost = lost.merge(c[["claim_id", "insured_vehicle_id", "next_day", "report_date"]], left_on=["insured_vehicle_id", "removed_date"],
+                      right_on=["insured_vehicle_id", "next_day"])
+    off = ledger[(ledger["transaction_type"] == "Cancellation")
+                 | ledger["change_reason"].fillna("").str.contains("Destroyed or Stolen", regex=False)]
+    booked = lost.merge(off[["policy_id", "effective_date", "processed_date"]], left_on=["policy_id", "removed_date"],
+                        right_on=["policy_id", "effective_date"])
+    early = booked["processed_date"] < booked["report_date"]
+    killed = feat[(feat["injury_type"] == "Fatality") & feat["injured_driver_id"].notna()].merge(
+        clm[["claim_id", "report_date"]], on="claim_id").merge(
+        drv[["driver_id", "policy_id", "removed_date"]], left_on="injured_driver_id", right_on="driver_id").drop_duplicates("driver_id")
+    gone = ledger[(ledger["transaction_type"] == "Cancellation") | ledger["change_reason"].fillna("").str.contains("Driver Removed", regex=False)]
+    kb = killed.merge(gone[["policy_id", "effective_date", "processed_date"]], left_on=["policy_id", "removed_date"],
+                      right_on=["policy_id", "effective_date"])
+    rep.check("a car destroyed in a crash with a claim on the policy, and a driver killed in one, are taken off no earlier "
+              "than the claim's first notice (the customer's call is that notice)",
+              not early.any() and not (kb["processed_date"] < kb["report_date"]).any(),
+              f"{len(lost):,} destroyed cars with a claim on the loss day, {int(early.sum()):,} removed before first notice; "
+              f"{len(killed):,} drivers killed in crashes")
+
+    # ---- 3. tax and fees on a total loss: paid after the settlement, to the insured, when a replacement came in time
+    loss = pay[pay["payment_type"] == "Loss"]
+    tax = loss[loss["transaction_type"] == "Tax and Fees"]
+    settle = loss[loss["transaction_type"] == "Final Payment"].groupby("claim_feature_id")["payment_date"].max()
+    tl = feat[(feat["total_loss"] == "Y") & (feat["owner_retained_salvage"] == "N")].merge(
+        clm[["claim_id", "insured_vehicle_id"]], on="claim_id")
+    tl = tl.assign(settled=settle.reindex(tl["claim_feature_id"]).to_numpy())
+    tl = tl[tl["settled"].notna()]
+    new = veh.dropna(subset=["replaces_insured_vehicle_id"])
+    tl = tl.merge(new[["replaces_insured_vehicle_id", "added_date"]].rename(columns={"added_date": "bought"}),
+                  left_on="insured_vehicle_id", right_on="replaces_insured_vehicle_id", how="left")
+    paid_tax = tax.groupby("claim_feature_id")["payment_date"].min()
+    tl = tl.assign(tax_date=paid_tax.reindex(tl["claim_feature_id"]).to_numpy())
+    in_time = tl["bought"].notna() & (dt(tl["bought"]) <= dt(tl["settled"]) + pd.Timedelta(days=30))
+    due = dt(pd.concat([tl["bought"].fillna(""), tl["settled"]], axis=1).max(axis=1)) + pd.Timedelta(days=25) <= val
+    got = tl["tax_date"].notna()
+    seen_late = got & tl["bought"].notna() & ~in_time
+    rep.check("the tax and fees on a total loss are reimbursed to the insured, after the settlement and the purchase, when "
+              "the replacement was bought within 30 days of the settlement (215 ILCS 5/154.9), and not for one bought later",
+              bool((got | ~(in_time & due)).all()) and not seen_late.any()
+              and bool((tl.loc[got, "tax_date"] >= tl.loc[got, "settled"]).all())
+              and bool((tax["payee_type"].isin(["Insured", "State Treasurer"])).all()),
+              f"{len(tl):,} settled total losses; {int(in_time.sum()):,} replaced on the policy within 30 days, "
+              f"{int(got.sum()):,} reimbursed tax and fees")
+
+    # ---- 4. the waiver rule: no bill and no refund for a few dollars
+    refunds = rec[rec["receipt_type"] == "Refund"]
+    waived = ledger["waived_premium"] if "waived_premium" in ledger else pd.Series(0.0, index=ledger.index)
+    rep.check("no bill and no refund is for less than the waiver amount: a few dollars of additional or return premium "
+              "are waived on the change or the cancellation (premium_transaction.waived_premium)",
+              bool((inv["premium_amount"] >= WAIVER_UNDER - 0.005).all()) and bool((refunds["amount"] <= -WAIVER_UNDER + 0.005).all())
+              and bool(ledger.loc[waived != 0, "transaction_type"].isin(["Endorsement", "Cancellation"]).all())
+              and bool((waived.abs() < 2 * WAIVER_UNDER).all()),
+              f"{int((waived != 0).sum()):,} transactions waive ${waived.abs().sum():,.0f} (net ${waived.sum():,.0f}); "
+              f"smallest bill ${inv['premium_amount'].min():,.2f}, smallest refund ${-refunds['amount'].max():,.2f}")
+
+    # ---- 5. payments in the order made: nothing partial after the final payment, one payment a day to a payee
+    made = loss[loss["transaction_type"].isin(["Partial Payment", "Final Payment", "Tax and Fees", "Supplemental Payment"])]
+    final_id = made[made["transaction_type"] == "Final Payment"].groupby("claim_feature_id")["payment_id"].max()
+    part = made[made["transaction_type"] == "Partial Payment"]
+    after = part["payment_id"].to_numpy() > final_id.reindex(part["claim_feature_id"]).fillna(np.inf).to_numpy()
+    twice = made.groupby(["claim_feature_id", "payment_date", "payee_name"]).size()
+    rep.check("replayed by payment_id, no partial payment follows its feature's final payment, and a feature pays one "
+              "payee once a day", not after.any() and bool((twice == 1).all()),
+              f"{len(part):,} partial payments, {int(after.sum()):,} after the final; {int((twice > 1).sum()):,} same-day pairs")
+
+    # ---- 6. checks never cashed: reissued once stale, or remitted to the State Treasurer as unclaimed property
+    chk = pay[(pay["payment_method"] == "Check") & pay["payee_type"].isin(["Insured", "Claimant"])]
+    out_ = chk[chk["payment_status"] == "Outstanding"]
+    age = (val - dt(out_["payment_date"])).dt.days
+    issued = dt(out_["payment_date"])
+    report_year = issued.dt.year + UNCLAIMED_YEARS + (issued.dt.month > 6)
+    report_day = pd.to_datetime(report_year.astype(str) + "-10-31") - pd.offsets.BDay(0)
+    report_day = report_day.where(pd.to_datetime(report_year.astype(str) + "-10-31").dt.dayofweek < 5,
+                                  pd.to_datetime(report_year.astype(str) + "-10-31") - pd.offsets.BDay(1))
+    remit = pay[pay["transaction_type"] == "Unclaimed Property Remittance"]
+    void = pay[pay["transaction_type"] == "Void"]
+    orig = pay[(pay["payment_status"] == "Voided") & (pay["transaction_type"] != "Void")].set_index("check_number")
+    rv = remit.merge(void[["claim_feature_id", "payment_date", "amount", "check_number"]], on=["claim_feature_id", "payment_date"],
+                     suffixes=("", "_void"))
+    rv = rv[np.isclose(rv["amount"], -rv["amount_void"])]
+    cut = orig.reindex(rv["check_number_void"])
+    old_enough = (dt(rv["payment_date"]).dt.year.to_numpy() - dt(cut["payment_date"]).dt.year.to_numpy()
+                  - (dt(cut["payment_date"]).dt.month.to_numpy() > 6) >= UNCLAIMED_YEARS)
+    rep.check("a check to a person that is never cashed does not stay outstanding: one of $250 or more is voided and "
+              "reissued once stale, and a smaller one is remitted to the State Treasurer with the report before November 1 "
+              "of the year it has been outstanding three years by June 30 (765 ILCS 1026/15-201, 15-403, 15-603)",
+              not ((out_["amount"] >= STALE_REISSUE_MIN) & (age > STALE_DAYS_MAX)).any()
+              and bool((report_day > val).all())
+              and len(rv) == len(remit) and bool(old_enough.all())
+              and bool((remit["payee_type"] == "State Treasurer").all()) and bool((remit["payment_method"] == "EFT").all()),
+              f"{len(out_):,} checks to people outstanding (oldest {int(age.max()) if len(age) else 0:,} days, largest "
+              f"${out_['amount'].max() if len(out_) else 0:,.2f}); {len(remit):,} remitted, ${remit['amount'].sum():,.2f}")
+    owner = cut.reset_index().assign(remitted=rv["payment_date"].to_numpy(), claim_id=rv["claim_id"].to_numpy())
+    owner = owner[(owner["payee_type"] == "Insured") & (owner["amount"] >= UNCLAIMED_NOTICE_MIN)]
+    owner = owner.merge(clm[["claim_id", "policy_id"]], on="claim_id")
+    notes = contact[contact["purpose"] == "Unclaimed Property Notice"][["policy_id", "contact_date"]]
+    m = owner.merge(notes, on="policy_id", how="left")
+    lead = (dt(m["remitted"]) - dt(m["contact_date"])).dt.days
+    ok = m.assign(ok=(lead >= 60) & (lead <= 365)).groupby(["claim_id", "check_number"])["ok"].any()
+    rep.check("an insured is sent a notice 60 days to a year before their uncashed check of $50 or more is reported as "
+              "unclaimed property (765 ILCS 1026/15-501)", bool(ok.all()),
+              f"{len(ok):,} such checks, {len(notes):,} notices")
+
+    # ---- 7 and 2. licensing ages and mileage (calibration)
+    born, licensed = dt(drv["date_of_birth"]), dt(drv["date_first_licensed"])
+    at = (licensed - born).dt.days / 365.25
+    grown = ((val - born).dt.days / 365.25) >= 25
+    rep.check("no driver was licensed before 16", bool((completed_age(licensed.to_numpy().astype("M8[D]"), born.to_numpy().astype("M8[D]")) >= 16).all()))
+    rep.band("drivers 25 and over first licensed before 17 (FHWA DL-20: about a third of people by 17)",
+             float((at[grown] < 17).mean()), (0.22, 0.45), "{:.1%}", key="licensed before 17")
+    rep.band("drivers 25 and over first licensed at 21 or later (adults who learned late or arrived from abroad)",
+             float((at[grown] >= 21).mean()), (0.08, 0.30), "{:.1%}", key="licensed at 21 or later")
+    if truth is not None and "true_annual_mileage" in truth:
+        risk = t["exposure"]
+        w = risk["earned_exposure"].to_numpy()
+        miles = truth.set_index("exposure_id")["true_annual_mileage"].reindex(risk["exposure_id"]).to_numpy()
+        rep.band("average miles a car is driven a year, by car-year (FHWA VM-1: 11,026 in 2023 for the nation's light-duty "
+                 "vehicles; a metropolitan book runs below)", float((miles * w).sum() / w.sum()), (9_000, 11_500), "{:,.0f}",
+                 key="mean true annual mileage")
+
+
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
     """A collision with an animal happens while someone drives the car: its claim names one of the car's drivers, drawn
     as for other crashes, not the named insured by default."""
@@ -2277,6 +2415,7 @@ def main() -> None:
     integrity_audit_v1111(rep, t, valuation)
     integrity_audit_v1112(rep, t, valuation)
     integrity_audit_v1113(rep, t, valuation)
+    integrity_audit_v1114(rep, t, valuation, truth)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",
