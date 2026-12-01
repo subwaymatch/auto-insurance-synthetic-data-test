@@ -1,6 +1,7 @@
 """The general ledger: what the subledgers add up to, month by month.
 
-Three small tables, built from the published tables alone, so every figure can be rebuilt by a reader:
+Three small tables, built from the published tables alone (the bulk reserve and reinsurance tables of
+reserving.py and reinsurance.py among them), so every figure can be rebuilt by a reader:
 
 * gl_account: the chart of accounts.
 * gl_journal: one balanced journal entry for each month, underwriting company and kind of activity, summarising
@@ -18,6 +19,16 @@ Three small tables, built from the published tables alone, so every figure can b
   Claim payments                claim_payment                  Dr losses paid and adjustment expenses paid, Cr cash
   Claim recoveries              claim_payment                  Dr cash, Cr salvage and subrogation recoveries
   Case reserve changes          claim_reserve_transaction      Dr change in case reserves, Cr case reserves
+  Bulk reserve changes          ibnr_estimate                  Dr change in bulk loss reserves, Cr bulk loss reserves
+  Reinsurance premiums ceded    reinsurance_cession            Dr premiums ceded, Cr ceding commission, Cr reinsurance payable
+  Reinsurance recoveries        reinsurance_recovery           Dr recoverable on paid losses, Cr recoveries on paid losses
+  Ceded reserve changes         reinsurance_cession            Dr recoverable on unpaid losses, Cr change in that recoverable
+  Reinsurance settlements       reinsurance_cession            Dr reinsurance payable, Cr recoverable on paid losses, Cr cash
+  General expenses              (a ratio to earned premium)    Dr general expenses, Cr general expenses payable
+  General expenses paid         (the month before's accrual)   Dr general expenses payable, Cr cash
+  Premium taxes                 (a rate on premiums written)   Dr premium taxes, Cr premium taxes payable
+  Premium taxes paid            (the year before's accrual)    Dr premium taxes payable, Cr cash
+  Investment income             (a yield on the cash balance)  Dr cash, Cr investment income
   ============================  =============================  ======================================================
 
 * agency_statement: the commission each agency earned in a month and the day it was paid: the subledger behind
@@ -35,10 +46,30 @@ and commissions payable that the policies in force bring with them, the case res
 (claim payments and reserve changes before the start belong to earlier years), cash, and the surplus that
 balances them.
 Cash and surplus on that day are ASSUMED (config.OPENING_SURPLUS_SHARE); everything else follows from the
-tables. The ledger holds only what the tables support: there are no investments, general expenses, taxes,
-reinsurance or reserves for claims not yet reported, and acquisition costs are expensed as written. Fees are
-income when collected. Premiums receivable is one account: premium written and not yet collected, whether
-billed or not, less premium paid ahead and refunds on their way.
+tables. Acquisition costs are expensed as written. Fees are income when collected. Premiums receivable is one
+account: premium written and not yet collected, whether billed or not, less premium paid ahead and refunds on
+their way.
+
+Beyond the subledgers the ledger carries what turns them into an income statement, each from a stated rule
+(the constants below) or from a small table of its own:
+
+* General expenses (everything but commission: salaries, rent, systems, advertising) are GENERAL_EXPENSE_RATIO
+  of each month's earned premium, accrued in the month and paid in the middle of the next.
+* Premium taxes are Illinois' privilege tax, PREMIUM_TAX_RATE of each month's premiums written, accrued in the
+  month and paid with the annual return on 15 March of the next year.
+* Investment income is each month's opening balance of cash and short-term investments at the year's
+  INVESTMENT_YIELD, received in cash at the month end (a balance below zero earns nothing).
+* The bulk loss reserve (claims incurred but not reported, and development on known claims) is ibnr_estimate's
+  figure at each month end; the month's change is the entry.
+* Reinsurance follows reinsurance_cession and reinsurance_recovery: premium ceded as it is earned, less ceding
+  commission, is owed to the reinsurers; their share of paid losses is recoverable when the loss is paid and
+  their share of the case and bulk reserves is a recoverable on unpaid losses; each month's balance is settled
+  in cash on the cession's settlement date.
+
+The books open without accrued expenses, taxes, a bulk reserve or reinsurance balances: the extract holds
+nothing to work them out from, and they are taken as settled (ASSUMED). There are still no bonds or stocks
+(all money is in one account), no federal income tax, no dividends and no reserve for unpaid adjustment
+expenses beyond the case reserves.
 """
 from __future__ import annotations
 
@@ -51,14 +82,22 @@ from . import config as C
 ACCOUNTS = [
     (1000, "Cash and short-term investments", "Asset", "Debit", "Balance sheet"),
     (1200, "Premiums receivable", "Asset", "Debit", "Balance sheet"),
+    (1300, "Reinsurance recoverable on paid losses", "Asset", "Debit", "Balance sheet"),
+    (1310, "Reinsurance recoverable on unpaid losses", "Asset", "Debit", "Balance sheet"),
     (2100, "Unearned premium reserve", "Liability", "Credit", "Balance sheet"),
     (2200, "Commissions payable", "Liability", "Credit", "Balance sheet"),
+    (2300, "General expenses payable", "Liability", "Credit", "Balance sheet"),
+    (2400, "Premium taxes payable", "Liability", "Credit", "Balance sheet"),
     (2500, "Case loss reserves", "Liability", "Credit", "Balance sheet"),
     (2510, "Case loss adjustment expense reserves", "Liability", "Credit", "Balance sheet"),
+    (2520, "Bulk loss reserves (incurred but not reported)", "Liability", "Credit", "Balance sheet"),
+    (2600, "Reinsurance balances payable", "Liability", "Credit", "Balance sheet"),
     (3000, "Policyholders' surplus", "Equity", "Credit", "Balance sheet"),
     (4000, "Premiums written", "Revenue", "Credit", "Income statement"),
     (4010, "Change in unearned premium", "Revenue", "Debit", "Income statement"),
+    (4020, "Premiums ceded to reinsurers", "Revenue", "Debit", "Income statement"),
     (4200, "Installment, late and returned-payment fees", "Revenue", "Credit", "Income statement"),
+    (4300, "Investment income", "Revenue", "Credit", "Income statement"),
     (5000, "Losses paid", "Expense", "Debit", "Income statement"),
     (5010, "Salvage recoveries", "Expense", "Credit", "Income statement"),
     (5020, "Subrogation recoveries", "Expense", "Credit", "Income statement"),
@@ -66,7 +105,13 @@ ACCOUNTS = [
     (5110, "Adjusting and other expenses paid", "Expense", "Debit", "Income statement"),
     (5200, "Change in case loss reserves", "Expense", "Debit", "Income statement"),
     (5210, "Change in case loss adjustment expense reserves", "Expense", "Debit", "Income statement"),
+    (5220, "Change in bulk loss reserves", "Expense", "Debit", "Income statement"),
+    (5300, "Reinsurance recoveries on paid losses", "Expense", "Credit", "Income statement"),
+    (5310, "Change in reinsurance recoverable on unpaid losses", "Expense", "Credit", "Income statement"),
     (6100, "Commission expense", "Expense", "Debit", "Income statement"),
+    (6110, "Ceding commission", "Expense", "Credit", "Income statement"),
+    (6200, "General expenses", "Expense", "Debit", "Income statement"),
+    (6210, "Premium taxes, licenses and fees", "Expense", "Debit", "Income statement"),
     (6300, "Premiums written off", "Expense", "Debit", "Income statement"),
 ]
 NORMAL = {a[0]: a[3] for a in ACCOUNTS}
@@ -82,9 +127,35 @@ JOURNALS = {
     "Claim payments": ("LP", "claim_payment"),
     "Claim recoveries": ("LR", "claim_payment"),
     "Case reserve changes": ("RS", "claim_reserve_transaction"),
+    "Bulk reserve changes": ("IB", "ibnr_estimate"),
+    "Reinsurance premiums ceded": ("RP", "reinsurance_cession"),
+    "Reinsurance recoveries": ("RR", "reinsurance_recovery"),
+    "Ceded reserve changes": ("RC", "reinsurance_cession"),
+    "Reinsurance settlements": ("RX", "reinsurance_cession"),
+    "General expenses": ("GE", "gl_journal"),
+    "General expenses paid": ("GP", "gl_journal"),
+    "Premium taxes": ("PT", "gl_journal"),
+    "Premium taxes paid": ("TP", "gl_journal"),
+    "Investment income": ("II", "gl_journal"),
     "Year-end closing": ("CL", "gl_journal"),
 }
 COMMISSION_PAY_DAY = 15            # a month's commission is paid on this day of the next month (or the next business day)
+# General expenses: every underwriting expense but commission, as a share of earned premium (ASSUMED). With
+# commission near 7% of premium and the premium tax it puts the expense ratio near 21%, about where private passenger
+# auto insurers ran in these years (roughly a fifth to a quarter of premium, less for direct writers).
+GENERAL_EXPENSE_RATIO = 0.13
+EXPENSE_PAY_DAY = 15               # a month's general expenses are paid on this day of the next month, or the next
+                                   # business day (ASSUMED, as commissions are)
+# Illinois' privilege tax on insurers: 0.5% of net taxable premium written, direct premiums less return premiums
+# (ANCHORED: 215 ILCS 5/409, the rate since 1998 for business other than health). The annual return is due on
+# 15 March of the following year (ANCHORED: the Illinois Department of Insurance's privilege tax return). Paying
+# the whole year then is an ASSUMED simplification: the quarterly installments of estimated tax asked of larger
+# taxpayers are left out, as are the fire marshal tax and other licenses and fees.
+PREMIUM_TAX_RATE = 0.005
+PREMIUM_TAX_DUE = (3, 15)          # month and day of the year after (or the next business day)
+# Annual yield on cash and short-term investments by calendar year (ASSUMED: about what short-term Treasury
+# securities and money funds paid: little at the start of 2022, 4% to 5% in 2023 and 2024, easing afterwards).
+INVESTMENT_YIELD = {2022: 0.020, 2023: 0.040, 2024: 0.045, 2025: 0.040, 2026: 0.035}
 
 
 def _cents(x) -> np.ndarray:
@@ -227,6 +298,70 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
             post("Claim recoveries", c, k, [(1000, back), (5010, -salvage[c, k]), (5020, -subro[c, k])])
             post("Case reserve changes", c, k, [(5200, res_loss[c, k]), (2500, -res_loss[c, k]),
                                                 (5210, res_exp[c, k]), (2510, -res_exp[c, k])])
+
+    # ---- beyond the subledgers (see the module docstring): the bulk reserve and reinsurance from their tables,
+    # general expenses and premium taxes from the premium booked, investment income from the cash balance
+    month_index = pd.Series(np.arange(n_months), index=period(np.arange(n_months)))
+    in_month = lambda t: month_index.reindex(t.accounting_period).to_numpy().astype(np.int64)
+    in_grid = lambda t: np.searchsorted(companies, t.company_id.to_numpy())
+    est, ces, rcv = T["ibnr_estimate"], T["reinsurance_cession"], T["reinsurance_recovery"]
+    bulk = by_month(in_month(est), in_grid(est), _cents(est.ibnr_estimate))
+    cm, cc = in_month(ces), in_grid(ces)
+    due = _cents(ces.ceded_premium) - _cents(ces.ceding_commission)
+    ceded, ceding = by_month(cm, cc, _cents(ces.ceded_premium)), by_month(cm, cc, _cents(ces.ceding_commission))
+    ceded_reserves = by_month(cm, cc, _cents(ces.ceded_case_reserve) + _cents(ces.ceded_ibnr))
+    rv_m, got = month_of(day(rcv.recovery_date)), _cents(rcv.recovery_amount)
+    recovered = by_month(rv_m, in_grid(rcv), got)
+    # a month's reinsurance account is settled on its cession's settlement date: what is owed to the reinsurers less
+    # the recoveries on the losses paid in that month
+    of_account = pd.Series(got).groupby([period(rv_m), rcv.company_id.to_numpy(), rcv.treaty_id.to_numpy()]).sum()
+    of_account = of_account.reindex(pd.MultiIndex.from_arrays([ces.accounting_period, ces.company_id, ces.treaty_id])) \
+        .fillna(0).to_numpy().astype(np.int64)
+    done = ces.settlement_date.notna().to_numpy()
+    sm = month_of(day(ces.settlement_date[done]))
+    settled_due, settled_got = by_month(sm, cc[done], due[done]), by_month(sm, cc[done], of_account[done])
+    earned = written[:, 1:] - np.diff(upr, axis=1)                          # [company, month]
+    expense = np.c_[np.zeros(nc, dtype=np.int64), np.round(GENERAL_EXPENSE_RATIO * earned).astype(np.int64)]
+    tax = np.round(PREMIUM_TAX_RATE * written).astype(np.int64)
+    tax[:, 0] = 0
+    expense_paid, tax_paid = np.zeros_like(expense), np.zeros_like(tax)
+    for m in range(n_months - 1):                                            # a month's expenses, paid in the next
+        pay_m = cal.next_business(first_of(m + 1) + EXPENSE_PAY_DAY - 1)
+        if pay_m <= V:
+            expense_paid[:, int(month_of(pay_m)) + 1] += expense[:, m + 1]
+    years = (month0 + np.arange(n_months)).astype("M8[Y]").astype(int) + 1970                # each month's calendar year
+    for y in np.unique(years):                                               # a year's premium tax, paid the next March
+        pay_y = cal.next_business(int((np.datetime64(f"{y + 1}-{PREMIUM_TAX_DUE[0]:02d}-{PREMIUM_TAX_DUE[1]:02d}") - start).astype(int)))
+        if pay_y <= V:
+            tax_paid[:, int(month_of(pay_y)) + 1] += tax[:, 1:][:, years == y].sum(axis=1)
+    for c in range(nc):
+        for k in range(1, n_months + 1):
+            d_bulk, d_ceded = bulk[c, k] - bulk[c, k - 1], ceded_reserves[c, k] - ceded_reserves[c, k - 1]
+            owed = ceded[c, k] - ceding[c, k]
+            post("Bulk reserve changes", c, k, [(5220, d_bulk), (2520, -d_bulk)])
+            post("Reinsurance premiums ceded", c, k, [(4020, ceded[c, k]), (6110, -ceding[c, k]), (2600, -owed)])
+            post("Reinsurance recoveries", c, k, [(1300, recovered[c, k]), (5300, -recovered[c, k])])
+            post("Ceded reserve changes", c, k, [(1310, d_ceded), (5310, -d_ceded)])
+            post("Reinsurance settlements", c, k, [(2600, settled_due[c, k]), (1300, -settled_got[c, k]),
+                                                   (1000, settled_got[c, k] - settled_due[c, k])])
+            post("General expenses", c, k, [(6200, expense[c, k]), (2300, -expense[c, k])])
+            post("General expenses paid", c, k, [(2300, expense_paid[c, k]), (1000, -expense_paid[c, k])])
+            post("Premium taxes", c, k, [(6210, tax[c, k]), (2400, -tax[c, k])])
+            post("Premium taxes paid", c, k, [(2400, tax_paid[c, k]), (1000, -tax_paid[c, k])])
+    # investment income, last: a month's opening balance of cash (everything posted to account 1000 before the month)
+    # at the year's yield, for the days of the month
+    cash = np.zeros((nc, n_months + 1), dtype=np.int64)
+    for _, c, k, a, dr, cr in lines:
+        cash[c, k] += (dr - cr) * (a == 1000)
+    yields = C.year_series(INVESTMENT_YIELD, years)
+    days = month_end - np.maximum([first_of(m) for m in range(n_months)], 0) + 1
+    for c in range(nc):
+        balance = int(cash[c, 0])
+        for k in range(1, n_months + 1):
+            income = int(round(max(balance, 0) * yields[k - 1] * days[k - 1] / 365))
+            post("Investment income", c, k, [(1000, income), (4300, -income)])
+            balance += int(cash[c, k]) + income
+
     # each 31 December the year's income statement accounts are closed to surplus (a year not ended by the valuation
     # date is left open, even when the valuation falls in December: its last period runs only to the valuation date):
     # after closing they stand at zero, and surplus has moved by the year's net income

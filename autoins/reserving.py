@@ -1,0 +1,258 @@
+"""The bulk loss reserve: what each company's actuary would have booked, month end by month end, for claims
+incurred but not yet reported and for development on the claims already known (IBNR).
+
+One table, built from the published tables alone and, for each month end, only from their rows dated on or
+before it (no hindsight: an estimate does not know a claim reported, a payment made, a reserve changed or a
+premium booked after its date):
+
+* ibnr_estimate: one row for each month end, underwriting company, coverage group and accident year, with the
+  earned premium, the losses reported, the a priori loss ratio, the share of ultimate losses expected to be
+  reported by then, and the estimate. The general ledger posts each month's change in the estimates.
+
+The method is Bornhuetter-Ferguson on reported incurred losses, with the a priori loss ratio taken from the
+company's own emerged experience (the Cape Cod method):
+
+    IBNR = earned premium x a priori loss ratio x (1 - percent reported)
+
+* Earned premium is the company's, as its books stood at the month end (ledger.accounting_day, ledger.unearned):
+  the premium transactions booked by then, earned evenly over their terms. Each transaction's premium is split
+  between the coverage groups in the proportions of its term's exposure rows rated by the day it was booked, so
+  the groups add up to the ledger's earned premium exactly.
+* Reported incurred is the loss payments and the case loss reserves dated by the month end on the group's
+  claim features, before salvage and subrogation (recoveries are income when they arrive, as in the ledger) and
+  without adjustment expenses.
+* Percent reported comes from PERCENT_REPORTED, by the accident month's age: the development pattern the company
+  is taken to have had from its years before the extract. An accident year's figure is the premium-weighted
+  average of its months'.
+* The a priori loss ratio is one figure for a company, coverage group and month end: the reported losses of
+  the latest EXPERIENCE_YEARS accident years divided by the premium of those years that has been "used up"
+  (earned premium x percent reported), credibility-weighted with the plan loss ratio by CREDIBILITY_PREMIUM:
+
+      (sum of reported incurred + K x plan) / (sum of earned premium x percent reported + K)
+
+  A reader can recompute it, and each estimate, from the rows of the month end.
+
+The reserve is for accidents from the day the extract begins. The books open without one (ASSUMED): for the
+months before it the data holds only the claims then still open or reported later, too little to estimate from,
+and those claims stay at their case reserves. In the default book that costs little: what was paid on them
+later, late reports included, is within 4% of the case reserves held on the opening day.
+
+What is left out (a simple method, on purpose): no separate provision for a storm's late reports (catastrophe
+claims are in the experience like any others), none for unpaid adjustment expenses, no anticipated salvage or
+subrogation, no discounting.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from . import config as C
+from .ledger import _cents, accounting_day, unearned
+
+# coverage group -> (the coverage codes of its claim features, the exposure premium columns it is rated in)
+COVERAGE_GROUPS = {
+    "Injury": (["BI", "UM", "MED"], ["bi_premium", "um_premium", "med_pay_premium"]),
+    "Property Damage Liability": (["PD"], ["pd_premium"]),
+    "Physical Damage": (["COLL", "COMP", "RENT", "TOW"],
+                        ["collision_premium", "comprehensive_premium", "rental_premium", "towing_premium"]),
+}
+GROUPS = list(COVERAGE_GROUPS)
+# How a premium transaction is split when none of its term's exposure rows had been rated by the day it was booked
+# (a renewal canceled from its first day; its premium nets to zero). ASSUMED: about the book's own mix.
+DEFAULT_SHARE = {"Injury": 0.32, "Property Damage Liability": 0.23, "Physical Damage": 0.45}
+
+# Share of an accident month's ultimate loss that is reported (paid or in a case reserve) a number of months after
+# the month began: 1 is the end of the accident month itself. Linear in between, nothing at 0, all of it after the
+# last point. TUNED to the incurred development of the simulated book itself (the default seed's accident months of
+# 2022 to 2024, catastrophe claims left out, against the answer key's ultimate losses), standing in for the
+# triangles of earlier years that a real company would have: injury claims are presented late and their first
+# reserves are short until the review at about three months; property damage and physical damage are nearly all
+# in within two months.
+PERCENT_REPORTED = {
+    "Injury": {1: 0.550, 2: 0.625, 3: 0.675, 4: 0.885, 5: 0.925, 8: 0.950, 13: 0.957, 15: 0.967, 25: 0.980,
+               29: 0.990, 48: 0.995, 60: 1.000},
+    "Property Damage Liability": {1: 0.770, 2: 0.965, 3: 0.981, 4: 0.987, 5: 0.994, 12: 0.998, 22: 1.000},
+    "Physical Damage": {1: 0.855, 2: 0.983, 3: 0.991, 4: 0.995, 5: 0.997, 7: 0.999, 9: 1.000},
+}
+# The loss ratio the company plans on, before salvage and subrogation (ASSUMED: a 68% to 70% loss ratio after
+# recoveries, which take about a sixth off physical damage payments). It is nearly the whole a priori in the first
+# months and the complement of credibility afterwards.
+PLAN_LOSS_RATIO = {"Injury": 0.70, "Property Damage Liability": 0.70, "Physical Damage": 0.80}
+# Used-up premium, in dollars, at which the company's own experience gets half the weight (ASSUMED; more for
+# injury, whose few large claims make a loss ratio slow to settle).
+CREDIBILITY_PREMIUM = {"Injury": 5_000_000, "Property Damage Liability": 2_000_000, "Physical Damage": 2_000_000}
+EXPERIENCE_YEARS = 3                # accident years behind the a priori loss ratio: the current one and two before (ASSUMED)
+
+
+class Periods:
+    """The extract's accounting months, as the ledger counts them. Month 0 is the month the extract begins in and
+    months before it are negative; the ledger's period k is month k - 1 (period 0: the day before the extract
+    begins). Days are day numbers from the start date."""
+
+    def __init__(self, cal) -> None:
+        self.start = cal.start.astype("M8[D]")
+        self.V = int(cal.valuation_day)
+        self.month0 = self.start.astype("M8[M]")
+        self.n_months = int(self.month_of(self.V)) + 1
+        self.month_end = np.array([self.last_day(m) for m in range(self.n_months)])
+
+    def day(self, dates) -> np.ndarray:
+        return (pd.to_datetime(dates).to_numpy().astype("M8[D]") - self.start).astype(np.int64)
+
+    def first_of(self, m) -> int:
+        return int(((self.month0 + np.timedelta64(int(m), "M")).astype("M8[D]") - self.start).astype(int))
+
+    def last_day(self, m) -> int:
+        """The last day of month m known to the extract: its last calendar day, or the valuation day."""
+        return min(self.first_of(m + 1) - 1, self.V)
+
+    def month_of(self, d) -> np.ndarray:
+        return ((self.start + np.asarray(d).astype("timedelta64[D]")).astype("M8[M]") - self.month0).astype(np.int64)
+
+    def year_of(self, m) -> np.ndarray:
+        """Calendar year of month m."""
+        return (self.month0 + np.asarray(m).astype("timedelta64[M]")).astype("M8[Y]").astype(np.int64) + 1970
+
+    def label(self, m) -> np.ndarray:
+        return np.array([str(self.month0 + np.timedelta64(int(k), "M")) for k in np.atleast_1d(m)])
+
+    def date(self, d) -> np.ndarray:
+        return pd.Series(self.start + np.atleast_1d(d).astype("timedelta64[D]")).dt.strftime("%Y-%m-%d").to_numpy()
+
+    def elapsed(self, m: int) -> float:
+        """The share of month m that has passed by its last known day: 1, or less in the valuation month."""
+        return (self.last_day(m) - self.first_of(m) + 1) / (self.first_of(m + 1) - self.first_of(m))
+
+
+def percent_reported(group: str, months) -> np.ndarray:
+    """PERCENT_REPORTED for accident months that began `months` months ago (a fraction in the valuation month)."""
+    knots = PERCENT_REPORTED[group]
+    return np.interp(np.asarray(months, dtype=float), [0.0, *knots], [0.0, *knots.values()])
+
+
+def companies(T: dict) -> np.ndarray:
+    return np.sort(T["underwriting_company"].company_id.to_numpy())
+
+
+def company_index(T: dict, policy_id) -> np.ndarray:
+    """Each policy's underwriting company, as an index into companies(T)."""
+    pol = T["policy"]
+    of = pd.Series(pol.company_id.to_numpy(), index=pol.policy_id.to_numpy())
+    return np.searchsorted(companies(T), of.reindex(np.asarray(policy_id)).to_numpy())
+
+
+def coverage_shares(P: Periods, T: dict, booked: np.ndarray) -> np.ndarray:
+    """[transaction, group]: how each premium transaction's premium is split between the coverage groups: in the
+    proportions of the coverage premiums on its term's exposure rows rated by the day it was booked."""
+    tx, ex = T["premium_transaction"], T["exposure"]
+    rows = pd.DataFrame({"policy_term_id": ex.policy_term_id.to_numpy(), "rated": P.day(ex.rating_date)})
+    for g, (_, cols) in COVERAGE_GROUPS.items():
+        rows[g] = ex[cols].sum(axis=1).to_numpy()
+    pairs = pd.DataFrame({"policy_term_id": tx.policy_term_id.to_numpy(), "i": np.arange(len(tx)), "booked": booked}) \
+        .merge(rows, on="policy_term_id")
+    pairs = pairs[pairs.rated <= pairs.booked]
+    known = pairs.groupby("i")[GROUPS].sum().reindex(np.arange(len(tx))).fillna(0.0).to_numpy()
+    total = known.sum(axis=1, keepdims=True)
+    return np.where(total > 0, known / np.where(total > 0, total, 1.0), np.array([DEFAULT_SHARE[g] for g in GROUPS]))
+
+
+def earned_premium(P: Periods, T: dict) -> np.ndarray:
+    """earned[company, group, m]: the premium, in cents, that the company earned on the coverage group in month m of
+    the extract as its books stood: the transactions booked in the month less the change in what was left to earn
+    of everything booked by its end. Summed over the groups it is the general ledger's earned premium."""
+    tx = T["premium_transaction"]
+    eff = P.day(tx.effective_date)
+    booked = accounting_day(eff, P.day(tx.processed_date))
+    exp = P.day(T["policy_term"].set_index("policy_term_id").expiration_date.reindex(tx.policy_term_id))
+    tc, tm = company_index(T, tx.policy_id), P.month_of(booked)
+    wp = _cents(tx.written_premium)
+    share = coverage_shares(P, T, booked)
+    part = [np.round(wp * share[:, g]).astype(np.int64) for g in range(len(GROUPS) - 1)]
+    part.append(wp - sum(part))                                       # the last group takes the rest, to the cent
+    nc = len(companies(T))
+
+    def unearned_at(d: int) -> np.ndarray:
+        """[company, group]: what is left to earn at the end of day d of everything booked by then."""
+        split = [unearned(a, eff, exp, booked, d) for a in part[:-1]]
+        split.append(unearned(wp, eff, exp, booked, d) - sum(split))  # so that the groups add up to the ledger's figure
+        return np.stack([np.bincount(tc, s, nc).astype(np.int64) for s in split], axis=1)
+
+    earned = np.zeros((nc, len(GROUPS), P.n_months), dtype=np.int64)
+    before = unearned_at(-1)
+    for m in range(P.n_months):
+        left, here = unearned_at(int(P.month_end[m])), tm == m
+        written = np.stack([np.bincount(tc[here], a[here], nc).astype(np.int64) for a in part], axis=1)
+        earned[:, :, m] = written - (left - before)
+        before = left
+    return earned
+
+
+def reported_incurred(P: Periods, T: dict) -> np.ndarray:
+    """known[company, group, accident month, month]: the loss paid and the case loss reserve held, in cents, by the
+    end of each month on the group's features, for accidents of each month of the extract."""
+    clm, feat = T["claim"], T["claim_feature"]
+    n = P.n_months
+    group_of = {code: g for g, name in enumerate(GROUPS) for code in COVERAGE_GROUPS[name][0]}
+    f = pd.DataFrame({"g": feat.coverage_code.map(group_of).to_numpy(), "claim_id": feat.claim_id.to_numpy()},
+                     index=feat.claim_feature_id.to_numpy())
+    c = pd.DataFrame({"c": company_index(T, clm.policy_id), "loss": P.day(clm.loss_date)}, index=clm.claim_id.to_numpy())
+    flow = np.zeros((len(companies(T)), len(GROUPS), n, n), dtype=np.int64)
+    pay, res = T["claim_payment"], T["claim_reserve_transaction"]
+    for rows, dates, cents in ((pay[pay.payment_type == "Loss"], "payment_date", "amount"),
+                               (res[res.reserve_type == "Loss"], "transaction_date", "change_amount")):
+        g = f.g.reindex(rows.claim_feature_id).to_numpy()
+        on = c.reindex(f.claim_id.reindex(rows.claim_feature_id).to_numpy())
+        keep = on.loss.to_numpy() >= 0                                  # accidents before the extract are left out
+        am, when = P.month_of(on.loss.to_numpy()[keep]), P.month_of(P.day(rows[dates]))[keep]
+        np.add.at(flow, (on.c.to_numpy()[keep], g[keep], am, np.clip(when, am, n - 1)), _cents(rows[cents])[keep])
+    return np.cumsum(flow, axis=3)
+
+
+def estimate(P: Periods, earned: np.ndarray, known: np.ndarray, m: int) -> list[tuple]:
+    """The estimates at the end of month m, from earned premium and reported losses as they stood then: rows of
+    (company index, group, accident year, earned premium in cents, reported incurred in cents, a priori loss ratio,
+    percent reported, IBNR in cents)."""
+    months = np.arange(m + 1)
+    age = (m - months) + P.elapsed(m)                                   # months since each accident month began
+    years = P.year_of(months)
+    experience = range(int(years[-1]) - EXPERIENCE_YEARS + 1, int(years[-1]) + 1)
+    out = []
+    for g, name in enumerate(GROUPS):
+        reported = percent_reported(name, age)
+        for c in range(earned.shape[0]):
+            ep, seen = earned[c, g, months], known[c, g, months, m]
+            rows = []
+            for y in np.unique(years):
+                of = years == y
+                premium = int(ep[of].sum())
+                pct = round(float(np.clip((ep[of] * reported[of]).sum() / premium, 0.0, 1.0)), 4) if premium > 0 else 1.0
+                rows.append((int(y), premium, int(seen[of].sum()), pct))
+            out += [(c, name, y, premium, incurred, prior, pct, int(round(premium * prior * (1 - pct))))
+                    for prior in [a_priori(name, [r for r in rows if r[0] in experience])]
+                    for y, premium, incurred, pct in rows]
+    return out
+
+
+def a_priori(group: str, rows: list[tuple]) -> float:
+    """The a priori loss ratio from the experience rows (accident year, earned premium in cents, reported incurred in
+    cents, percent reported) of one company and coverage group at one month end."""
+    losses = sum(r[2] for r in rows) / 100
+    used = sum(r[1] / 100 * r[3] for r in rows)
+    K = CREDIBILITY_PREMIUM[group]
+    return round((losses + K * PLAN_LOSS_RATIO[group]) / (used + K), 4) if used + K > 0 else PLAN_LOSS_RATIO[group]
+
+
+def build(cfg: C.Config, cal, T: dict) -> dict:
+    """Returns {"ibnr_estimate"} from the published tables T."""
+    P = Periods(cal)
+    earned, known, ids = earned_premium(P, T), reported_incurred(P, T), companies(T)
+    rows = []
+    for m in range(P.n_months):
+        rows += [(P.label(m)[0], P.date(P.month_end[m])[0], ids[c], group, year, premium / 100, incurred / 100, prior, pct, ibnr / 100)
+                 for c, group, year, premium, incurred, prior, pct, ibnr in
+                 sorted(estimate(P, earned, known, m), key=lambda r: (r[0], GROUPS.index(r[1]), r[2]))]
+    out = pd.DataFrame(rows, columns=["accounting_period", "evaluation_date", "company_id", "coverage_group", "accident_year",
+                                      "earned_premium", "reported_incurred", "a_priori_loss_ratio", "percent_reported",
+                                      "ibnr_estimate"])
+    out.insert(0, "ibnr_estimate_id", np.arange(1, len(out) + 1))
+    return {"ibnr_estimate": out}
