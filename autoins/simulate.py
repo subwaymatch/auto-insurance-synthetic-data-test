@@ -2037,7 +2037,10 @@ def _marry(sim: Sim, pol, day) -> None:
     ni_age = (day - drv.dob_day.to_numpy()[ni]) / 365.25
     age = np.clip(ni_age + R.normal(0, 3.5, len(pol)), 18, 90)
     male = ~drv.male.to_numpy()[ni] ^ (R.random(len(pol)) < 0.03)
-    licensed = (day - (age - 16 - np.minimum(R.exponential(0.8, len(pol)), age - 16)) * 365.25).astype(int)
+    # (first licensed at an age drawn as the opening population's is: population.licence_age)
+    u_lic = -np.expm1(-R.exponential(0.8, len(pol)) / 0.8)
+    transit = sim.ref.zips.pct_commute_transit.to_numpy()[sim.st.p["zi"][pol]]
+    licensed = (day - (age - population.licence_age(u_lic, age, transit)) * 365.25).astype(int)
     marital = drv.marital.to_numpy().copy()
     marital[ni] = "M"
     drv["marital"] = marital
@@ -2132,7 +2135,7 @@ def _redraw_mileage(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
     v["true_miles"][cars], v["reported_miles"][cars], v["use"][cars] = population.draw_mileage(
         sim.R, drv.commute_miles.to_numpy()[primary], (day - drv.dob_day.to_numpy()[primary]) / 365.25,
         drv.employed.to_numpy()[primary], v["extra_vehicle"][cars], in_city)
-    v["mile_rel"][cars] = v["true_miles"][cars] / 10_000
+    v["mile_rel"][cars] = v["true_miles"][cars] / C.MILEAGE_REFERENCE
     v["use_factor"][cars] = np.where(v["use"][cars] == "Business", C.BUSINESS_USE_FACTOR, 1.0)
     sim.mile_changes.append(pd.DataFrame(dict(car=cars.astype(np.int64), day=np.broadcast_to(day, len(cars)).astype(np.int64),
                                               old=old, new=v["true_miles"][cars].astype(float))))

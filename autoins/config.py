@@ -168,6 +168,15 @@ MORTALITY_RATE = [0.012, 0.0177, 0.0426, 0.138, 0.22]
 # Age at which a newly licensed teenager joins: 26% of 16-year-olds, 44% of 17s and 60% of 18s hold a
 # licence (FHWA Highway Statistics 2024, table DL-20), so many teenagers license after 16.
 TEEN_LICENCE_AGE_P = {16: 0.35, 17: 0.24, 18: 0.21, 19: 0.11, 20: 0.09}
+# The age at which the drivers already in a household were first licensed (population.licence_age): the share of
+# people holding a licence by age (ANCHORED to the same table for 16 to 18, read at mid-year ages; the later ages
+# follow its shape: about seven in ten at 19, eight in ten in the early twenties, nine in ten by the thirties:
+# ASSUMED values), conditional on being licensed by now, as every listed driver is. So most were licensed in their
+# teens, some in their twenties, and a few as adults (people who learned late or arrived from abroad). Licensing is
+# later where more people commute by transit: the curve is raised to the power 1 + LICENCE_TRANSIT * that share (ASSUMED).
+LICENSED_BY_AGE = {16.0: 0.0, 16.5: 0.26, 17.5: 0.44, 18.5: 0.60, 19.5: 0.69, 20.5: 0.75, 22.5: 0.80, 27.5: 0.87,
+                   32.5: 0.90, 40.0: 0.92, 50.0: 0.935, 65.0: 0.94, 92.0: 0.9401}
+LICENCE_TRANSIT = 3.0
 # Coverage changes at renewal
 LOAN_YEARS = 5.75                                    # average auto loan ~69 months (Experian, Q2 2026)
 # Owned vehicles dropping collision as they age, per year (shape ASSUMED). Overall about 2% of vehicles a
@@ -281,7 +290,16 @@ MARRIED_FACTOR = 0.93
 GOOD_STUDENT_FACTOR = 0.80
 INEXPERIENCE_KNOTS = [0, 1, 3, 5]
 INEXPERIENCE_FACTOR = [1.35, 1.25, 1.10, 1.0]
-MILEAGE_ELASTICITY = 0.45             # frequency ~ (miles / 10,000) ** elasticity
+MILEAGE_ELASTICITY = 0.45             # frequency ~ (miles / MILEAGE_REFERENCE) ** elasticity
+# Annual mileage (population.draw_mileage). A car is driven NON_COMMUTE_MILES a year on errands and trips (ASSUMED),
+# plus its main driver's commute, less in the city, by the old and the young and for a household's spare car. TUNED
+# so the cars in the book average about 10,000 miles a year: light-duty vehicles averaged 11,026 miles in 2023 and
+# 10,812 in 2024 nationally (ANCHORED: FHWA Highway Statistics, table VM-1), and a dense metropolitan area with
+# transit runs somewhat below that (no Chicago-area figure is published on these terms; validate.py holds the mean to
+# 9,000 to 11,500). MILEAGE_REFERENCE is the mileage at which the base rates below apply (TUNED with them: it keeps
+# the book's average mileage factor where the frequency targets were tuned).
+NON_COMMUTE_MILES = 9_000
+MILEAGE_REFERENCE = 15_000
 BUSINESS_USE_FACTOR = 1.10
 ADAS_FREQ_FACTOR = {"AF_MV": 0.86, "AF_SV": 0.95}   # automatic emergency braking (ASSUMED, direction per IIHS)
 # Share of each model year built with automatic emergency braking (ASSUMED, after IIHS's reports on the automakers'

@@ -277,8 +277,9 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     drv["marital"] = np.where((drv.role <= 1) & married[p_], "M", np.where(drv.role == 3, "S", single_status))
     drv["dob_day"] = np.floor(pol.first_day.to_numpy()[p_] - age * 365.25).astype(int)
     transit = zr.pct_commute_transit.to_numpy()[p_]
-    delay = r.exponential(np.where(drv.role == 3, 0.6, 0.8 + 5.0 * transit))
-    drv["licensed_day"] = drv.dob_day + ((16 + np.minimum(delay, (age - 16).clip(0))) * 365.25).astype(int)
+    scale = np.where(drv.role == 3, 0.6, 0.8 + 5.0 * transit)
+    u_lic = -np.expm1(-r.exponential(scale) / scale)       # uniform (an exponential draw, as the stream always made here)
+    drv["licensed_day"] = drv.dob_day + (licence_age(u_lic, age, transit) * 365.25).astype(int)
     # the named insured took the policy out: an adult, and licensed, by its inception. A tenure that would start
     # before they turned 18 is shortened (the policy was first written later), and one written after a late
     # licence means they were licensed by then
@@ -508,6 +509,18 @@ def policy_calendar(cal, is_init, first_month, tenure_terms, term_months, dom_u,
     return first_month, tenure_terms, dom
 
 
+def licence_age(u, age, transit) -> np.ndarray:
+    """The age each driver was first licensed, for uniform draws u: from the share of people licensed by each age
+    (config.LICENSED_BY_AGE, later where more commute by transit), given that the driver is licensed by their age
+    now. Never before 16 or after `age`."""
+    ages, share = np.array(list(C.LICENSED_BY_AGE)), np.array(list(C.LICENSED_BY_AGE.values()))
+    age = np.asarray(age, dtype=float)
+    power = 1 + C.LICENCE_TRANSIT * np.asarray(transit, dtype=float)
+    by_now = np.interp(age, ages, share) ** power
+    q = (np.asarray(u) * by_now) ** (1 / power)
+    return np.clip(np.interp(q, share, ages), 16.0, np.maximum(age, 16.0))
+
+
 def draw_commute(r: np.random.Generator, age, zrows: pd.DataFrame, in_city):
     """Employment and one-way commute miles by car, from each driver's age and home ZIP profile."""
     nd = len(age)
@@ -522,7 +535,7 @@ def draw_mileage(r: np.random.Generator, commute, driver_age, employed, extra, i
     """True and reported annual mileage and use for vehicles with the given primary drivers."""
     nv = len(commute)
     commute = commute * ~extra
-    true_miles = (5200 + commute * 2 * 230) * np.exp(r.normal(-0.06, 0.35, nv)) * np.where(in_city, 0.85, 1.0) \
+    true_miles = (C.NON_COMMUTE_MILES + commute * 2 * 230) * np.exp(r.normal(-0.06, 0.35, nv)) * np.where(in_city, 0.85, 1.0) \
         * np.interp(driver_age, [16, 25, 60, 70, 85], [0.8, 1.0, 1.0, 0.8, 0.5]) * np.where(extra, 0.45, 1.0)
     true_miles = np.clip(true_miles, 800, 38_000)
     reported = np.clip(np.round(true_miles * np.exp(r.normal(-0.10, 0.22, nv)) / 500) * 500, 1000, 30_000)

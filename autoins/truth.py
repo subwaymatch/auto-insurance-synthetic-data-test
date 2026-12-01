@@ -301,7 +301,7 @@ class Static:
         v["seg_freq"] = np.array([C.SEGMENT_FREQ[s] for s in seg])
         v["pd_factor"] = np.array([C.SEGMENT_PD_SEV.get(s, 1.0) for s in seg]) * np.where(v["body_type"] == "SUV", C.SUV_PD_SEV, 1.0)
         v["bi_factor"] = np.array([C.SEGMENT_BI_SEV.get(s, 1.0) for s in seg])
-        v["mile_rel"] = v["true_miles"] / 10_000
+        v["mile_rel"] = v["true_miles"] / C.MILEAGE_REFERENCE
         v["seg_code"] = np.array([SEGMENTS.index(x) for x in seg], dtype=int)
         v["use_factor"] = np.where(v["use"] == "Business", C.BUSINESS_USE_FACTOR, 1.0)
         v["zi"] = self.p["zi"][v["pol"]]
