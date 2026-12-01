@@ -1469,11 +1469,14 @@ autoins/telematics.py    the Lakefront DriveCheck usage-based program
 autoins/simulate.py      term-by-term simulation: rating, telematics, retention (price, claims, the market),
                          underwriting review, household changes, claims
 autoins/claims.py        claim lifecycle: payments, reserves, claim detail, valuation cut-off
-autoins/quotes.py        the new-business quote funnel
+autoins/quotes.py        the new-business quote funnel: quotes, their versions and underwriting declines
 autoins/market.py        the market: seasonal shopping, the company's rates against the market's, conversion
 autoins/ledger.py        the general ledger and agency commission statements, from the published tables
+autoins/reserving.py     the bulk (incurred but not reported) reserve estimates behind the ledger
+autoins/reinsurance.py   the quota share and catastrophe treaties: ceded premium, reserves and recoveries
 autoins/billing.py       bills and cash: installments, late and returned payments, refunds, write-offs
 autoins/payments.py      claims staff, vendors, and each claim payment's payee, check and approver
+autoins/claim_files.py   claim handling and status history, special investigations files, claimants, diagnoses
 autoins/identifiers.py   business keys (policy, claim and quote numbers, VINs) and integer keys from the company's
                          system counters, in creation order
 autoins/refdata.py       reference data and the calendar: seasonality, real crash days, business days
