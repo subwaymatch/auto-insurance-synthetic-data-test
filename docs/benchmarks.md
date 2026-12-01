@@ -151,8 +151,8 @@ What they show:
 - **Physical damage claims close without payment less often than the industry's** (about 15% of collision
   and comprehensive, against just under 25%; about 23% of collision alone). Comprehensive claims here are mostly glass,
   theft and hail, which are rarely denied. Liability and medical claims match (42% against about 45%).
-- **The tail is thinner than a real book's.** The costliest 1% of risk rows with a claim carry about 17% of
-  claim cost, and the coefficient of variation of cost per row is about 2.2. The Spanish portfolio in
+- **The tail is thinner than a real book's.** The costliest 1% of risk rows with a claim carry about 19% of
+  claim cost, and the coefficient of variation of cost per row is about 2.5. The Spanish portfolio in
   docs/real_data_comparison.md gives 24% and 4.4, but its limits and products differ, so it is not a target.
   One in five paid injury claimants is paid the full per-person limit, which reflects the many 25/50 policies
   in a Chicago book; there is no published US rate to compare with.
