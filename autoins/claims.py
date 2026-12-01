@@ -573,9 +573,10 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     gap_reopen, u_reopen = np.floor(R.exponential(75, n)).astype(int), R.random(n)
     gap_supp, u_supp = np.floor(R.exponential(20, n)).astype(int), R.random(n)
     close_same_day, gap_close, u_close = R.random(n) < 0.5, np.floor(R.exponential(7, n)), R.random(n)
-    supp = np.where(reopen, np.maximum(np.round(P * R.uniform(0.05, 0.25, n)), 100), 0).astype(np.int64)
+    least = int(round(C.MIN_CLAIM_PAYMENT * 100))                    # no payment is smaller (config.MIN_CLAIM_PAYMENT)
+    supp = np.where(reopen, np.maximum(np.round(P * R.uniform(0.05, 0.25, n)), least), 0).astype(np.int64)
     supp = np.where(injury, np.maximum(supp // 10_000, 1) * 10_000, supp)       # injury supplements are round amounts
-    reopen &= supp < P
+    reopen &= supp <= P - least
     supp = np.where(reopen, supp, 0)
     main = P - supp                                                  # paid before the first close
 
@@ -646,13 +647,18 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     _, first_leg, same_day = np.unique(i.astype(np.int64) * 10 ** 8 + interim_day + 10 ** 7, return_index=True, return_inverse=True)
     together = np.zeros(len(i), dtype=np.int64)
     together[first_leg] = np.bincount(same_day, int_cents, len(first_leg)).astype(np.int64)
-    int_cents = together
+    # nor a payment of a few dollars: an interim payment under the minimum is left to the settlement, and when the
+    # interim payments would leave the settlement less than the minimum it is all paid at once
+    int_cents = np.where(together < least, 0, together)
+    crumb = main - np.bincount(i, int_cents, n).astype(np.int64) < least
+    int_cents = np.where(crumb[i], 0, int_cents)
     fin_cents = main - np.bincount(i, int_cents, n).astype(np.int64)
     # the lender's payoff and the owner's balance go out on the settlement day. The payoff is the loan balance,
     # never more than the settlement; a lessor owns the car and takes all of it. When the lender takes the whole
     # settlement its payment is the final one
     owed = np.where(loan == "Leased", 1.0, np.minimum(R.uniform(*LOAN_PAYOFF_SHARE, n), 1.0))
     lien = np.where(split, np.minimum(np.ceil(fin_cents * owed), fin_cents), 0).astype(np.int64)    # at least a cent
+    lien = np.where(split & (fin_cents - lien < least), fin_cents, lien)        # and no balance of a few dollars to the owner
     lien_txn = np.where(split & (lien == fin_cents), "Final Payment", "Partial Payment")
 
     legs = [

@@ -432,6 +432,9 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     veh["has_coll"] = financed | (r.random(nv) < p_full)
     veh["has_comp"] = veh.has_coll | (r.random(nv) < C.P_COMP_ONLY)
     veh["coll_ded_opt"], veh["comp_ded_opt"] = draw_deductibles(r, inc_rel[vp], zscore[vp])
+    veh["coll_ded_opt"] = affordable_deductible(veh.coll_ded_opt.to_numpy(), truth.actual_cash_value(
+        veh.msrp.to_numpy(), veh.model_year.to_numpy(), pol.first_day.to_numpy()[vp], cal))
+    veh["comp_ded_opt"] = np.minimum(veh.comp_ded_opt.to_numpy(), veh.coll_ded_opt.to_numpy() + 1)
     veh["full_glass"] = veh.has_comp & (r.random(nv) < C.FULL_GLASS_P)
     veh["has_rent"], veh["rent_opt"], veh["has_tow"] = draw_addons(r, veh.has_coll.to_numpy(), veh.has_comp.to_numpy())
     veh["added_day"] = pol.first_day.to_numpy()[vp]
@@ -563,6 +566,13 @@ def draw_deductibles(r: np.random.Generator, inc_rel, score_z):
     tilt = np.clip(0.25 * np.log(inc_rel) + 0.15 * score_z, -0.6, 0.6)[:, None] * np.array([-1.5, -0.5, 0.6, 1.4])[None, :]
     coll = row_choice(np.array(C.COLL_DED_P)[None, :] * np.exp(tilt), r)
     return coll, np.minimum(row_choice(np.array(C.COMP_DED_P)[None, :] * np.exp(tilt), r), coll + 1)
+
+
+def affordable_deductible(opt, value) -> np.ndarray:
+    """Collision deductible options no more than config.MAX_DEDUCTIBLE_SHARE of each car's value: the option held,
+    or the highest that qualifies (the lowest of all for the cheapest cars)."""
+    most = np.searchsorted(C.COLL_DEDUCTIBLES, C.MAX_DEDUCTIBLE_SHARE * np.asarray(value, dtype=float), side="right") - 1
+    return np.minimum(np.asarray(opt), np.maximum(most, 0))
 
 
 def school_end_age(r: np.random.Generator, m: int) -> np.ndarray:

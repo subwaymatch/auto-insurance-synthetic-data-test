@@ -65,6 +65,7 @@ MAX_SALES_TAX_RATE, TITLE_FEES = 0.0725, 190.0   # sales tax and title fees reim
 STALE_CHECK_ROWS = ["Void", "Reissue", "Unclaimed Property Remittance"]   # what a stale check's follow-up adds (payments.py)
 STALE_REISSUE_MIN, STALE_DAYS_MAX = 250.0, 215     # a stale check of this much is reissued within this many days of issue
 UNCLAIMED_YEARS, UNCLAIMED_NOTICE_MIN = 3, 50.0     # 765 ILCS 1026: presumed abandoned after three years; notice from $50
+MIN_CLAIM_PAYMENT = 25.00                           # no loss payment is smaller (config.MIN_CLAIM_PAYMENT)
 WAIVER_UNDER = 5.00                                 # an additional or return premium under this is waived (config.PREMIUM_WAIVER_UNDER)
 
 # Each full accident year's actual loss ratio against its expected one (answer key): the claims simulated are
@@ -419,11 +420,13 @@ def integrity_payments(rep, pay, clm, feat, emp, vend, ledger, agency, pol, term
               adj["job_title"].notna().all() and ((adj["claim_office_id"].to_numpy() == clm["claim_office_id"].to_numpy())
                                                   | (adj["job_title"].to_numpy() == "Claims Manager")).all())
     kind = vend.set_index("vendor_id")["vendor_type"].reindex(pay["vendor_id"]).to_numpy()
-    org = pay["payee_type"].isin(["Vendor", "Lienholder", "Other Insurer", "Claimant and Attorney", "Insured and Attorney"]).to_numpy()
+    org = pay["payee_type"].isin(["Vendor", "Lienholder", "Other Insurer", "Claimant and Attorney", "Insured and Attorney",
+                                  "State Treasurer"]).to_numpy()
     rep.check("a payment to an organization names a vendor of the right kind; a payment to a person names none",
               (pay["vendor_id"].notna().to_numpy() == org).all() and pay["payee_name"].notna().all()
               and (kind[(pay["payee_type"] == "Lienholder").to_numpy()] == "Lienholder").all()
               and (kind[(pay["payee_type"] == "Other Insurer").to_numpy()] == "Other Insurer").all()
+              and (kind[(pay["payee_type"] == "State Treasurer").to_numpy()] == "Government Agency").all()
               and (kind[pay["payee_type"].isin(["Claimant and Attorney", "Insured and Attorney"]).to_numpy()] == "Plaintiff Law Firm").all(),
               f"{pay['payee_type'].value_counts().to_dict()}")
     cleared = pay["payment_status"] == "Cleared"
@@ -2099,7 +2102,7 @@ def integrity_audit_v1114(rep, t: dict, valuation, truth=None) -> None:
               and bool((remit["payee_type"] == "State Treasurer").all()) and bool((remit["payment_method"] == "EFT").all()),
               f"{len(out_):,} checks to people outstanding (oldest {int(age.max()) if len(age) else 0:,} days, largest "
               f"${out_['amount'].max() if len(out_) else 0:,.2f}); {len(remit):,} remitted, ${remit['amount'].sum():,.2f}")
-    owner = cut.reset_index().assign(remitted=rv["payment_date"].to_numpy(), claim_id=rv["claim_id"].to_numpy())
+    owner = cut.rename_axis("check_number").reset_index().assign(remitted=rv["payment_date"].to_numpy(), claim_id=rv["claim_id"].to_numpy())
     owner = owner[(owner["payee_type"] == "Insured") & (owner["amount"] >= UNCLAIMED_NOTICE_MIN)]
     owner = owner.merge(clm[["claim_id", "policy_id"]], on="claim_id")
     notes = contact[contact["purpose"] == "Unclaimed Property Notice"][["policy_id", "contact_date"]]
@@ -2109,6 +2112,16 @@ def integrity_audit_v1114(rep, t: dict, valuation, truth=None) -> None:
     rep.check("an insured is sent a notice 60 days to a year before their uncashed check of $50 or more is reported as "
               "unclaimed property (765 ILCS 1026/15-501)", bool(ok.all()),
               f"{len(ok):,} such checks, {len(notes):,} notices")
+
+    # ---- small items: no payment of a few dollars, and no collision deductible that swallows the car's value
+    made = pay[(pay["payment_type"] == "Loss") & ~pay["transaction_type"].isin(STALE_CHECK_ROWS)]
+    risk = t["exposure"]
+    cover = risk[risk["collision_deductible"] > 0]
+    share = cover["collision_deductible"] / cover["vehicle_value"]
+    rep.check("no loss payment is under the minimum a claim pays, and a collision deductible is at most half the car's "
+              "value when rated (never more than 0.6 of its value later in the term)",
+              bool((made["amount"] >= MIN_CLAIM_PAYMENT - 0.005).all()) and bool((share <= 0.60).all()),
+              f"smallest loss payment ${made['amount'].min():,.2f}; highest deductible share of value {share.max():.2f}")
 
     # ---- 7 and 2. licensing ages and mileage (calibration)
     born, licensed = dt(drv["date_of_birth"]), dt(drv["date_first_licensed"])

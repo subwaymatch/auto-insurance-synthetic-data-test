@@ -2082,6 +2082,7 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
     new["full_glass"] = new.has_comp & (R.random(len(pol)) < C.FULL_GLASS_P)
     new["has_rent"], new["rent_opt"], new["has_tow"] = population.draw_addons(R, new.has_coll.to_numpy(), new.has_comp.to_numpy())
     new["coll_ded_opt"], new["comp_ded_opt"] = population.draw_deductibles(R, p["inc_rel"][pol], p["score_z"][pol])
+    _affordable(new, day, cal)
     # ranks are never reused: a car written off keeps its rank for the replacement on its way
     last_rank = np.full(len(p["zi"]), -1)
     np.maximum.at(last_rank, v["pol"], v["rank"])
@@ -2184,6 +2185,11 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     up = idx[v["has_coll"][idx] & (v["coll_ded_opt"][idx] < len(C.COLL_DEDUCTIBLES) - 1) & (R.random(len(idx)) < p_up)]
     v["coll_ded_opt"][up] += 1
     v["comp_ded_opt"][up] = np.minimum(v["comp_ded_opt"][up] + 1, len(C.COMP_DEDUCTIBLES) - 1)
+    # a car that has lost value steps its deductible down to one worth insuring over (config.MAX_DEDUCTIBLE_SHARE)
+    worth = truth.actual_cash_value(v["msrp"][idx], v["model_year"][idx], s_all[pol], cal)
+    low = population.affordable_deductible(v["coll_ded_opt"][idx], worth)
+    v["comp_ded_opt"][idx] = np.where(low < v["coll_ded_opt"][idx], np.minimum(v["comp_ded_opt"][idx], low + 1), v["comp_ded_opt"][idx])
+    v["coll_ded_opt"][idx] = low
     # liability limits: some customers buy higher limits; after a large increase a few buy lower ones
     p = st.p
     pols = np.flatnonzero(renewing)
@@ -2195,6 +2201,14 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     follows = p["um_opt"][pols] == p["bi_opt"][pols]          # uninsured motorist limits usually match liability
     p["bi_opt"][pols] += step
     p["um_opt"][pols] = np.where(follows, p["bi_opt"][pols], np.minimum(p["um_opt"][pols], p["bi_opt"][pols]))
+
+
+def _affordable(new: pd.DataFrame, day, cal) -> None:
+    """Steps a new car's deductibles down to ones worth insuring over (population.affordable_deductible), in place."""
+    worth = truth.actual_cash_value(new.msrp.to_numpy(), new.model_year.to_numpy(), day, cal)
+    coll = population.affordable_deductible(new.coll_ded_opt.to_numpy(), worth)
+    new["comp_ded_opt"] = np.where(coll < new.coll_ded_opt.to_numpy(), np.minimum(new.comp_ded_opt.to_numpy(), coll + 1), new.comp_ded_opt.to_numpy())
+    new["coll_ded_opt"] = coll
 
 
 def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFrame:
@@ -2233,6 +2247,7 @@ def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFra
     new["has_comp"] = new.has_coll | (R.random(len(old)) < C.P_COMP_ONLY)
     new["full_glass"] = new.has_comp & (R.random(len(old)) < C.FULL_GLASS_P)
     new["has_rent"], new["rent_opt"], new["has_tow"] = population.draw_addons(R, new.has_coll.to_numpy(), new.has_comp.to_numpy())
+    _affordable(new, day, cal)
     new["veh"] = len(v["pol"]) + np.arange(len(old))
     new["added_day"], new["removed_day"], new["active"] = day, -1, True
     new["removal_reason"], new["replaces"], new["salvage_title"] = 0, old, False

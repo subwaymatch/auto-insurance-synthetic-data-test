@@ -111,12 +111,19 @@ def med_paid(z, limit, trend):
     return np.minimum(C.MED_SEV["median"] * trend * np.exp(C.MED_SEV["sigma"] * z), limit)
 
 
+def net_of_deductible(gross, deductible) -> np.ndarray:
+    """What a physical damage loss pays: the loss less the deductible, and nothing when that comes to less than
+    config.MIN_CLAIM_PAYMENT (a loss barely over its deductible is not pursued)."""
+    net = np.asarray(gross) - deductible
+    return np.where(net < C.MIN_CLAIM_PAYMENT, 0.0, net)
+
+
 def collision(z, peril_factor, repair_factor, trend, acv, deductible):
     """Returns (gross loss, amount paid, total-loss flag)."""
     damage = C.COLL_SEV["median"] * peril_factor * repair_factor * trend * np.exp(C.COLL_SEV["sigma"] * z)
     total = damage >= C.TOTAL_LOSS_THRESHOLD * acv
     gross = np.where(total, acv, damage)
-    return gross, np.maximum(gross - deductible, 0.0), total
+    return gross, net_of_deductible(gross, deductible), total
 
 
 def comp_gross(peril: str, z, u, repair_factor, adas, trend, acv):
@@ -509,7 +516,7 @@ def expected(c: dict, cal: Calendar) -> dict:
     comp = np.zeros(c["n"])
     for k in COMP_PERILS:
         gross, total = comp_gross(k, ZG, UG, rep, col(c["adas"]).astype(bool), t["COMP"], acv)
-        paid = np.maximum(gross - col(c["glass_ded"] if k == "GLASS" else c["comp_ded"]), 0)
+        paid = net_of_deductible(gross, col(c["glass_ded"] if k == "GLASS" else c["comp_ded"]))
         salvage = np.minimum(salvageable(k, total, UG) * acv * MEAN_SALVAGE, paid)
         tax = expected_tax(total & (paid > 0), acv, col(c["tax_rate"]))
         comp += n[k] * (paid + tax - salvage).mean(1) * (1 - C.CWP["COMP"])
@@ -880,7 +887,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         gross, total = comp_gross(peril, rng.standard_normal(len(vi)), u, c["repair"][vi], c["adas"][vi],
                                   _trend(cal, "COMP", day), c["acv"][vi])
         covered = c["has_comp"][vi]
-        paid = np.maximum(gross - (c["glass_ded"] if peril == "GLASS" else c["comp_ded"])[vi], 0.0)
+        paid = net_of_deductible(gross, (c["glass_ded"] if peril == "GLASS" else c["comp_ded"])[vi])
         below = paid <= 0
         keep = covered & (~below | (rng.random(len(vi)) < C.P_FILE_BELOW_DEDUCTIBLE))
         cwp = below | (rng.random(len(vi)) < C.CWP["COMP"])

@@ -130,7 +130,7 @@ TOTAL_LOSS_REPLACEMENT_DELAY = dict(min_days=7, shape=2.0, scale=15.0)
 # share of paid total losses that earn it in the simulation (TUNED to the simulated share: the replacement rates and
 # delays above against the settlement dates), used only for the expected losses.
 TOTAL_LOSS_TAX = dict(window_days=30, rates={"City of Chicago": 0.0725, "Suburban Cook": 0.0725}, rate_default=0.07,
-                      fees=190.0, p_costs_less=0.30, costs_less=(0.60, 1.00), takeup=0.58)
+                      fees=190.0, p_costs_less=0.30, costs_less=(0.60, 1.00), takeup=0.55)
 
 # A few owners keep a car the company paid as a total loss (the salvage value comes off the settlement);
 # it stays on the policy, without physical damage cover from the next renewal. Illinois allows this only
@@ -601,6 +601,14 @@ CANCEL_KEYING_MAX_DAYS = 10                # an insured-request cancellation is 
 # The manual's waiver rule (ASSUMED; filed manuals commonly waive a few dollars): an additional or return premium
 # under this amount on a mid-term change or a cancellation is waived, not billed or refunded, and a balance under it
 # left on a cancelled account, either way, is waived on the cancellation (tables._transactions).
+# The least a claim pays (ASSUMED). A physical damage loss that exceeds its deductible by less is not pursued (it is
+# filed and closed without payment as often as one under the deductible), and no single payment of a settlement is
+# smaller: an interim payment that would be is paid with the settlement.
+MIN_CLAIM_PAYMENT = 25.00
+# Nobody insures a car against a loss its deductible would swallow: a collision deductible is no more than this share
+# of the car's value (ASSUMED), stepped down to the highest option that qualifies when the car is insured and at each
+# renewal as it loses value.
+MAX_DEDUCTIBLE_SHARE = 0.50
 PREMIUM_WAIVER_UNDER = 5.00
 
 # --------------------------------------------------------------------------

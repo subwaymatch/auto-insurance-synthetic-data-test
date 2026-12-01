@@ -1240,6 +1240,45 @@ class VoidOrderTest(unittest.TestCase):
         self.assertEqual(got.cents.tolist(), [50_000, 109_009, -109_009, 109_009])
         self.assertTrue((got.cents.cumsum() >= 0).all())        # paid to date never negative, replayed in order
 
+    def test_same_day_payments_end_with_the_final(self):
+        # an advance, the lienholder's share and the settlement on one day; the tax and a supplement after them
+        legs = pd.DataFrame(dict(fid=1, day=10, kind="Loss",
+                                 txn=["Supplemental Payment", "Tax and Fees", "Final Payment", "Final Payment", "Partial Payment"],
+                                 role=["", "", "", "lien", ""], cents=[10_000, 90_000, 500_000, 900_000, 700_000]))
+        got = claims.in_order(legs)
+        self.assertEqual(got.txn.tolist(), ["Partial Payment", "Final Payment", "Final Payment", "Tax and Fees", "Supplemental Payment"])
+        self.assertEqual(got.cents.tolist(), [700_000, 500_000, 900_000, 90_000, 10_000])    # the two shares of the settlement by amount
+
+
+class LicenceAgeTest(unittest.TestCase):
+    """The age a driver was first licensed (population.licence_age) follows the share of people licensed by each age:
+    never before 16 or after the driver's age, later for a later draw and where more people commute by transit."""
+
+    def test_bounds_and_shares(self):
+        u = np.linspace(0.0005, 0.9995, 2000)
+        for age in (16.0, 17.3, 24.0, 45.0, 88.0):
+            got = population.licence_age(u, np.full(len(u), age), np.zeros(len(u)))
+            self.assertGreaterEqual(got.min(), 16.0)
+            self.assertLessEqual(got.max(), max(age, 16.0))
+            self.assertTrue((np.diff(got) >= 0).all())
+        adult = population.licence_age(u, np.full(len(u), 45.0), np.zeros(len(u)))
+        by = lambda a: float(np.interp(a, list(C.LICENSED_BY_AGE), list(C.LICENSED_BY_AGE.values())))
+        for a in (17.0, 18.0, 21.0):                      # of those licensed by 45, the share licensed by each age
+            self.assertAlmostEqual(float((adult < a).mean()), by(a) / by(45.0), delta=0.01)
+        city = population.licence_age(u, np.full(len(u), 45.0), np.full(len(u), 0.30))
+        self.assertGreater(city.mean(), adult.mean() + 0.5)
+
+
+class UnclaimedPropertyTest(unittest.TestCase):
+    """A check never cashed is reported and remitted on the last business day of October of the year it has been
+    outstanding three years by June 30 (payments.unclaimed_report_day; 765 ILCS 1026/15-201 and 15-403)."""
+
+    def test_report_day(self):
+        cal = refdata.Calendar(start=np.datetime64("2022-01-01"), valuation_day=1825, horizon=1826)
+        day = lambda text: int((np.datetime64(text) - cal.start.astype("M8[D]")).astype(int))
+        got = payments.unclaimed_report_day(cal, np.array([day("2022-01-10"), day("2022-06-30"), day("2022-07-01"), day("2023-12-31")]))
+        self.assertEqual([str(cal.date(int(d)))[:10] for d in got], ["2025-10-31", "2025-10-31", "2026-10-30", "2027-10-29"])
+
 
 class RenewalChronologyTest(unittest.TestCase):
     """What the company knew when it acted on a renewal (audit of v1.1.11): a change revises a pending renewal the day
