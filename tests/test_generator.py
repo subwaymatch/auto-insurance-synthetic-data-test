@@ -1241,13 +1241,13 @@ class VoidOrderTest(unittest.TestCase):
         self.assertTrue((got.cents.cumsum() >= 0).all())        # paid to date never negative, replayed in order
 
     def test_same_day_payments_end_with_the_final(self):
-        # an advance, the lienholder's share and the settlement on one day; the tax and a supplement after them
+        # an advance, the lienholder's payoff and the owner's balance on one day; the tax and a supplement after them
         legs = pd.DataFrame(dict(fid=1, day=10, kind="Loss",
-                                 txn=["Supplemental Payment", "Tax and Fees", "Final Payment", "Final Payment", "Partial Payment"],
-                                 role=["", "", "", "lien", ""], cents=[10_000, 90_000, 500_000, 900_000, 700_000]))
+                                 txn=["Supplemental Payment", "Tax and Fees", "Final Payment", "Partial Payment", "Partial Payment"],
+                                 role=["", "", "", "lien", ""], cents=[10_000, 90_000, 500_000, 600_000, 700_000]))
         got = claims.in_order(legs)
-        self.assertEqual(got.txn.tolist(), ["Partial Payment", "Final Payment", "Final Payment", "Tax and Fees", "Supplemental Payment"])
-        self.assertEqual(got.cents.tolist(), [700_000, 500_000, 900_000, 90_000, 10_000])    # the two shares of the settlement by amount
+        self.assertEqual(got.txn.tolist(), ["Partial Payment", "Partial Payment", "Final Payment", "Tax and Fees", "Supplemental Payment"])
+        self.assertEqual(got.role.tolist(), ["", "lien", "", "", ""])       # the payoff after the advance, though smaller
 
 
 class LicenceAgeTest(unittest.TestCase):
