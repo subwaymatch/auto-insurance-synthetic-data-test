@@ -4,11 +4,140 @@ An outside reviewer (another AI coding assistant) has reviewed the generator thr
 realism audit followed on 20 November 2026, two further realism audits on 22 November 2026, follow-up checks
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
 v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026,
-one of v1.1.13 on 29 November and one of v1.1.14 on 30 November. The newest is answered first, then the earlier ones in
-reverse order: the audits of v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
+one of v1.1.13 on 29 November, one of v1.1.14 on 30 November and one of v1.1.15 on 1 December. The newest is answered
+first, then the earlier ones in reverse order: the audits of v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of v1.1.15 (1 December 2026)
+
+An audit of the unreleased state after PR #23 (`main` at `4b59d7f`, called v1.1.15; report in
+[realism-audit-v1.1.15.md](realism-audit-v1.1.15.md)) rebuilt the default run (content hash `1fbc42682560c17c`,
+matching byte for byte) and seed 101 (`fe8947e323fbe4d8`); both passed all 322 checks. It reported one high and seven
+medium findings, four lower ones and a list of small items and documentation drift. Every finding reproduces exactly on
+both books. All twelve are **confirmed and fixed**, two of them with a correction to how the audit measured them (F3,
+F4); of the small items five are fixed, one is **agreed, now documented** and the IBNR re-check is reported below.
+"After" figures are from the default run after these changes (content hash `7f6e97ef3d50d064`) and seed 101
+(`f6c43c713f57780c`); both pass all 338 checks, as do seeds 7, 11, 23 and 42.
+
+| # | Finding | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|
+| F1 | Ledger, bulk reserve, reinsurance and policy numbers used the policy's latest company: Prairie Path's surplus at the valuation date; quota share recoveries on terms another company wrote; policy numbers whose code is not the first term's company | -$3.55 million, $2.01 million (2,253 rows), 3,812; -$2.45 million, $1.87 million (2,354 rows), 3,801 | +$3.61 million, 0, 0; +$3.01 million, 0, 0 |
+| F2 | Renewal plan switches applied after the term's non-payment draws: non-payment cancellations after a switch off paid in full; `Insured Request` cancellations after a switch from monthly bill to paid in full (paid in full throughout: 1.74%; 1.80%) | 0 of 1,062 and 6.68%; 0 of 1,018 and 6.81% | 12 of 1,021 and 2.79%; 10 of 1,047 and 2.98% |
+| F3 | Reinstatement: later installments paid late without a fee; payments before the reinstatement on a loss while the policy stood canceled; reinstated terms left out of the catastrophe treaty's subject premium | 480 of 480, 5 payments, 94 to 119 terms a year; 525 of 525, 0, 97 to 118 | 0 of 481, 0, 0; 0 of 548, 0, 0 |
+| F4 | December total-loss settlements not replaced by December 31: holding a reserve at the year end, among those who replace in January and those who never do | 25 of 25 against 0 of 90; 23 of 23 against 0 of 100 | 0 of 43 against 0 of 88; 0 of 20 against 0 of 119 |
+| F5 | Renewal company moves decided on the drivers at the end of the term: upgrades with a driver on the offer date carrying points; downgrades on a driver added after it | 8 and 4; 16 and 4 | 0 and 0; 0 and 0 |
+| F6 | `policy.insurance_score` differing from the last term's | 5,405; 5,344 | 0; 0 |
+| F7 | Crashes with an excluded driver: without `insured_fault_pct`; longest open bodily injury feature; excluded adults with no major violation; opening-book exclusions added after the term was rated; referred to SIU | 28 of 28, 915 days, 7, 13, 0; 31 of 31, 176 days, 7, 27, 1 | 0 of 33, 29 days, 0, 0, 0; 0 of 32, 28 days, 0, 0, 0 |
+| F8 | Offered conversion of no-prior, low-score quotes against the rest; revisions keeping the competitor's premium in Lakefront's own proportion (telematics toggles; limit changes) | 43.3% against 19.9%, 485 and 5,634; 40.4% against 19.9%, 451 and 5,556 | 18.1% against 19.7%, 0 and 633; 17.2% against 19.6%, 0 and 678 |
+| F9 | Single-vehicle property damage paid to body shops | 81 payments, $425,556; 64, $356,938 | 0; 0 |
+| F10 | People whose medical payments and uninsured motorist features carry two injury types | 8 of 12; 8 of 14 | 0 of 11; 0 of 8 |
+| F11 | Quota share recoveries on stale-check voids, reissues and remittances | 20 rows; 12 rows | 0; 0 |
+| F12 | Values above 125% of the price new (highest); financed loans above 150% of it (highest); leases above it | 735 (1.57x), 146 (2.05x), 48.9%; 711 (1.72x), 151 (2.00x), 50.4% | 0 (1.15x), 0 (1.50x), 23.9%; 0 (1.15x), 0 (1.50x), 23.1% |
+
+**F1. The companies' books by term.** Confirmed. The ledger, the bulk reserve, the quota share and the catastrophe
+treaty now take each premium transaction, bill, receipt, claim, payment and reserve change to the company of the policy
+term it belongs to (`policy_term.company_id`; a claim to the term the loss happened in), through one helper
+(`ledger.company_index`). The policy number carries the code of the company that first wrote the policy (its first
+term in the extract) and keeps it when the policy moves. All three companies end solvent on both seeds (default: cash
+$13.2, $30.5 and $5.3 million, surplus $2.7, $15.4 and $3.6 million). Lakefront Preferred's surplus is thin because its
+policies' own loss ratio is the highest of the three (the audit's "true" column shows it too): that is the rating plan's
+pricing of the preferred tier, left as it is. `validate.py` ties each company's written premium, paid losses and case
+reserves to its terms to the cent, and checks the policy number's code.
+
+**F2. The plan a renewal is billed on.** Confirmed. The customer's changes to the account (payment plan, other
+policies) now take effect before the term's non-payment and missed-installment draws, so they are drawn on the plan
+chosen. The rates now follow the new plan; what remains of the difference is who switches: people leaving a monthly
+plan are less settled than those who stay on paid in full (and more of them are on twelve-month terms), so their
+`Insured Request` rate sits between the two plans', and those leaving paid in full miss fewer installments than the
+monthly plans' average.
+
+**F3. Reinstatement.** Confirmed in part. The late fee and the suspension of returned drafts now apply only to the bills
+the reinstatement paid; later installments are billed as anyone's. The catastrophe treaty's subject premium counts a
+term reinstated by the day it is measured. A loss while the policy stood canceled is not paid until the reinstatement
+restores the cover (it can be reported and reserved). Two parts of the finding are corrected: all nine endorsements
+effective in the lapse were processed on or after the reinstatement, backdated as a change is when cover is restored
+without a lapse (the dictionary says so: "A change that falls while a policy stands canceled for non-payment is
+processed the day it is reinstated"); and most of the 19 payments in the lapse were on losses before the cancellation,
+which are owed whatever happens to the policy later. The `Reinstatement` rows written at $0 (1; 5) are kept, **agreed,
+now documented**: each is a policy with no car on it on the lapse date (its replacement on the way), so the
+cancellation itself returned nothing, and the reinstatement still restores the policy the replacement joins.
+
+**F4. Tax and fees without foresight.** Confirmed, with the audit's option (a). The payment for the car settles the
+feature and takes its reserve to nothing, and reserve reviews before then estimate the settlement without tax and fees.
+The day the insured shows the purchase the adjuster reserves the tax and fees (a reserve review if the file is still
+open; a reopening if it has closed) and pays them a business day or more later. A feature reopened for tax and fees is
+not also reopened for a supplement. The audit's query counts a file open on December 31 from its final `close_date`,
+which for a file closed in December and reopened in January is the January close; read from `claim_status_history`, 6
+of 43 files that go on to reimburse in January are open at the year end against 11 of 88 that do not (5 of 20 and 9 of
+119 on seed 101), and none holds a reserve. `validate.py` checks that no reserve after a settlement comes before the
+replacement joined the policy and that every reimbursement follows such a reserve. (A household may insure the new
+car elsewhere or leave at its renewal: the law asks for proof of purchase, not insurance with the company, so those
+are reimbursed too, and the purchase is not in the data.)
+
+**F5. The renewal review's drivers.** Confirmed. The review counts the drivers on the policy on the offer date
+(added by then, not removed by then), as the non-renewal review already did. `validate.py` recomputes each move's
+points from `driver_incident` and checks both directions. (The audit's query still finds one downgrade on the default
+seed and one upgrade on seed 101: the downgrade rests on the points of drivers already on the policy, and the upgrade's
+incident falls before the three years ending on the renewal date, which is the window the review uses.)
+
+**F6. The policy's score.** Confirmed. `policy.insurance_score` is the last term's, as `company_id` and `payment_plan`
+already were, and the validator compares all three.
+
+**F7. Crashes with an excluded driver.** Confirmed. They draw the insured's share of fault as any crash does; their
+features close within about five weeks (two on average) with a nominal reserve at most, and are never referred to special
+investigations. An excluded adult is 19 or older, licensed two years or more by the quote, and has the major violation
+they were excluded for on the record by then; on the opening book an exclusion is on the policy before its first term
+in the extract was rated.
+
+**F8. Declines and competitors.** Confirmed, with the audit's option of a separate stream. Underwriting reviews a
+prospect before a policy can be bound, so the declined prospects are now households of their own (`quotes._declined`),
+drawn and rated as the other prospects are and added to the quotes offered, not taken from those not taken: the offered
+quotes convert as the funnel made them in every segment. Each rule declines half of those it refers (the score rule was
+70% of those who did not buy), so about 4.3% of quotes are declined (was 2.5%). On a revision, the best competing
+premium stays put when only Lakefront's own telematics discount, term or filed rate changes, and moves with a limit, a
+car or a driver the same way as Lakefront's, by a change of its own size (a lognormal factor on the log change, spread
+0.25, assumed).
+
+**F9. Single-vehicle property damage.** Confirmed. Its owner (or the owner's property insurer) is paid, never a body
+shop, and the owner of a fence or wall is not followed across claims as a repeat claimant.
+
+**F10. One person, one injury.** Confirmed. A person's medical payments and uninsured motorist features take the more
+severe of the two injury types, which is the one their diagnosis was already drawn from.
+
+**F11. A stale check's housekeeping.** Confirmed. Voids, reissues and remittances as unclaimed property are left out of
+both treaties' cessions (they net to nothing; the loss was ceded when the check was first issued), and the validator's
+quota share check says so.
+
+**F12. Values and loans.** Confirmed. The car's own condition and mileage factor now sits inside the 115% cap, a loan
+is at most 130% of the car's value (was 140%), and a lease is written from the price new (capitalized cost 94% to 102%
+of it, residual a share of it). Physical damage premiums and losses barely move.
+
+**Small items.** *Kept wrecks and deaths in revised renewals*: fixed (a renewal offered or revised after a kept wreck is
+known is priced without its physical damage cover, as it is written, and a revised offer uses the named insured of the
+revision day). *UMPD repairs*: a paid uninsured motorist property damage repair now keeps the car in the shop. *Producer
+hires*: capped at the agency's termination. *SIU denials*: **agreed, now documented** in `siu_referral.outcome`
+(`claim.denial_reason` stays blank). *IBNR shortfall*: re-checked after F1. Against the answer key's IBNR and IBNER at
+the valuation date the bulk reserve now holds 96% (seed 101: 79%) of injury, was 63% (66%); property damage liability
+126% (73%), was 103% (106%), on small amounts; and physical damage 67% (66%), was 64% (72%): its pattern was tuned before tax and fees and deductible
+reimbursements were paid after settlement, outside the case reserves (about $150,000), and is left as is.
+*Documentation drift*: all ten items corrected.
+
+**Found while fixing.** A tow cost had no floor, so about one in 75,000 came out under the $25 a claim payment is at
+least (one tow of $20.97 in one build): tows now cost at least an assumed $50 hook-up charge. The validator's check
+that physical damage payments stay within the car's value lacked the cent of tolerance its neighbors have, and failed on
+a payment exactly at the bound after subtracting tax and fees.
+
+### What changed in the data
+
+Most figures move a little, as the random draws do. The default run has 30,234 claims (was 30,310) and an overall loss
+ratio of 73.9% (was 74.3%); accident years 2022 to 2026 run 93.1%, 78.4%, 68.9%, 69.1% and 67.3% (were 87.8%, 81.6%,
+67.8%, 69.2% and 70.8%), against expected loss ratios of 82.1%, 75.5%, 66.5%, 64.5% and 65.7% that barely move: the
+default seed draws a heavy 2022 (1.13 times its expected, inside the 0.85 to 1.15 band), and seed 101 runs 71.4% overall.
+The quote table has 124,181 quotes in 166,055 versions (5,375 declined, were 2,960). `validate.py` runs 338 checks (were
+322); run on the build the audit examined, the new checks fail on every finding (20 checks; the producer hiring
+check passes there, the bug being latent). The test suite adds `tests/test_audit_v1115.py`.
 
 ## Audit of v1.1.14 (30 November 2026)
 

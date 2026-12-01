@@ -102,6 +102,13 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
     and 23 documented limitations built: reinstatement, coverage changes, an account that moves over the years,
     roadside assistance, two more coverages, excluded drivers, loans and lienholders, comparative fault, claim
     files, quote versions, producer and agency departures, an income statement and reinsurance. Nine new tables.
+22. **Unreleased, An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/24)).** Each
+   company's books hold the terms written in it (a policy moved at a renewal had taken its past claims and cessions
+   with it, leaving Prairie Path Casualty insolvent), a renewal is billed and paid on the plan chosen for it, a
+   reinstated term is billed as any other and pays no lapse loss before it is reinstated, tax and fees on a total loss
+   are reserved only once a replacement is shown, the renewal review counts the drivers of the offer date, crashes
+   with an excluded driver are denied at the desk, declined prospects come on top of the quotes offered, and eight
+   smaller fixes.
 
 ### Releases
 
@@ -126,10 +133,85 @@ published files; it is given where the changelog recorded it.
 | [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
 | [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
 | [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
-| Unreleased | | | #23 | 43,368 policies to 2026-12-31 | `1fbc42682560c17c` |
+| Unreleased | | | #23, #24 | 43,368 policies to 2026-12-31 | `7f6e97ef3d50d064` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
+
+## Unreleased: An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/24))
+
+An audit of the state after PR #23 (default run and seed 101; [docs/realism-audit-v1.1.15.md](docs/realism-audit-v1.1.15.md))
+found one high, seven medium and four lower issues and some documentation drift; both books had passed every check.
+All are fixed. Figures are for the default run after these changes (content hash `7f6e97ef3d50d064`): 30,234 claims,
+an overall loss ratio of 73.9%, 338 checks. `docs/review_response.md` ("Audit of v1.1.15") answers each finding with
+before and after counts for both seeds.
+
+- **Each company's books are its own terms'.** The general ledger, the bulk reserve (`ibnr_estimate`) and both
+  reinsurance treaties took a policy's business to its latest company, so a policy moved at a renewal took its earlier
+  terms' premium, claims and reserves with it: $22 million of written premium and $27 million of claim payments moved
+  between the companies, Lakefront Preferred's loss ratios were scrubbed down and Prairie Path Casualty ended
+  insolvent (surplus -$3.55 million), and the quota share recovered $2.0 million on claims Prairie Path never wrote.
+  Everything is now booked to the company of the term it belongs to (`policy_term.company_id`; a claim's to the term
+  the loss happened in), and the three companies end solvent. The policy number carries the code of the company that
+  first wrote the policy and keeps it.
+- **A renewal is billed on the plan chosen for it.** A customer's change of payment plan at a renewal took effect
+  after the term's non-payment draws, so no one leaving paid in full ever missed an installment, and those moving to
+  paid in full had their non-payment cancellation relabeled a request (6.7% of them). The change now comes first.
+- **Reinstatement.** A reinstated term's later installments went without late fees or returned drafts for the rest of
+  the term (480 late payments, no fee); now only the bills the reinstatement paid carry its fees. A loss while the
+  policy stood canceled is paid only once it is reinstated. The catastrophe treaty's subject premium counts a reinstated
+  term again.
+- **Tax and fees without foresight.** A total loss whose owner would buy a replacement within 30 days held a reserve
+  and stayed open after its settlement, from the day of the settlement: every December settlement that went on to be
+  reimbursed in January held one at the year end, and none of the others did. The settlement now takes the reserve to
+  nothing; the day the insured shows the purchase the tax and fees are reserved, reopening the file if it has closed.
+- **The renewal review's drivers.** The company review that moves a renewal between the three companies counted the
+  drivers on the policy at the end of the term, so a driver who died or left after the offer could not stop an upgrade,
+  and one who joined after it could cause a downgrade. It now counts the drivers of the offer date.
+- **The policy's score.** `policy.insurance_score` showed a score ordered for a renewal that was not taken or not yet in
+  effect (5,405 policies); it is the last term's.
+- **Crashes with an excluded driver.** They had no share of fault and their injury features ran open for months with a
+  full reserve (915 days at the longest), though denied on the coverage question from the report. They now have a share
+  of fault, close within about five weeks with a nominal reserve and are never referred to special investigations. An
+  excluded adult has the major violation they were excluded for on the record by the quote (7 had none), and on the
+  opening book an exclusion is on the policy before its first term was rated.
+- **Quote declines and competitors.** Declines were taken from the quotes not taken, which left the referred segment
+  (no prior insurance, a score under 550) converting at 43% of the quotes offered against 20% for the rest. Declined
+  prospects are now households of their own, on top of the quotes offered (5,375 declines, 4.3% of quotes; each rule
+  declines half of those it refers). On a revision the best competing premium had moved in exact proportion to
+  Lakefront's own, even for its telematics discount; it now stays put for what only Lakefront prices and moves by its
+  own amount for a limit, a car or a driver.
+- **Lower findings.** A single-vehicle crash's property damage pays the property's owner or the owner's insurer, never a
+  body shop; one person's medical payments and uninsured motorist features share one injury type; a stale check's void,
+  reissue or remittance is not ceded to the quota share; no car is valued above 115% of its price new (its own
+  condition and mileage inside the cap: values had reached 1.72 times and loans 2.05 times the price), a loan is at most
+  130% of the car's value and a lease is written from the price new.
+- **Smaller items.** A renewal offered or revised after a kept wreck is known is priced without its physical damage
+  cover, and a revised offer uses the named insured of the revision day; an uninsured motorist property damage repair
+  keeps the car in the shop; producers are hired only while the agency is appointed; a tow costs at least an assumed
+  $50 (one cost $20.97, under the least a claim pays). Ten documentation mismatches are corrected.
+- **Checks and tests.** `validate.py` adds sixteen checks (each company's ledger tied to its terms; late fees and lapse
+  losses after a reinstatement; the treaty's subject premium; no non-payment on the paid-in-full plan, and a band on
+  switchers' non-payment rate; reserves for tax and fees only after a purchase; renewal moves on the offer date's
+  drivers; denied claims closed at the desk; excluded adults' records and dates; a band on the referred segment's
+  conversion; competitors' premiums on revisions; single-vehicle payees; one injury per person; the value cap and
+  lease cost; producer hires) and changes seven (the policy number's code is the first term's company; the policy's
+  score is its last term's; the quota share attributes by term and leaves out a check's housekeeping; the decline
+  share's band is 2.5% to 6%; a final payment settles a total loss too; a car repaired under uninsured motorist
+  property damage is off the road; a payment exactly at the car's value is within it): 338 in all. Run on the build
+  the audit examined, they fail 20 checks. `tests/test_audit_v1115.py` adds 13 tests; the paired renewal fixtures
+  move to a book of their own (seed 9, which still has all three rare cases) and pick a telematics car scored on its
+  offer day.
+
+### Compatibility
+
+- No table or column is added or removed. `policy.insurance_score` is now the last term's; `policy.policy_number`'s
+  company code is the first term's company and can differ from `company_id`. `gl_journal`, `ibnr_estimate`,
+  `reinsurance_cession` and `reinsurance_recovery` attribute by `policy_term.company_id`.
+- `quote` has more `Declined` rows, and they no longer come out of `Not Taken`: conversion over all quotes falls to
+  18.8% while conversion of the quotes offered stays at 19.6%.
+- `claim_feature.reopen_date` can now mark a total loss reopened for tax and fees, with no supplemental payment.
+- Every surrogate key and most figures change, as the random draws do.
 
 ## Unreleased: An audit of v1.1.14, and the limitations that could be built ([PR #23](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/23))
 

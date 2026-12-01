@@ -73,6 +73,9 @@ VENDOR_SHARE = {"COLL": 0.55, "COMP": 0.50, "GLASS": 0.85, "MED": 0.60, "RENT": 
                 # damage is paid like a collision repair
                 "ROADSIDE": 0.90, "UMPD": 0.55}
 PD_PAYEE = {"Claimant": 0.45, "Vendor": 0.20, "Other Insurer": 0.35}  # the other party, their body shop, their insurer
+# A single-vehicle crash damages property, not another car (a fence, a guardrail, a pole, a building): its owner is
+# paid, or the owner's property insurer, which has paid them, recovers from the company; no body shop (ASSUMED shares)
+PD_PAYEE_SINGLE_VEHICLE = {"Claimant": 0.65, "Other Insurer": 0.35}
 EFT_SHARE = {"Vendor": 0.80, "Lienholder": 0.70, "Other Insurer": 0.60, "Insured": (0.35, 0.60), "Claimant": 0.12,
              "Claimant and Attorney": 0.05}                         # insureds: rising from the first to the last year
 CLEARING_DAYS = {"EFT": (1, 2), "Vendor": (3, 8), "Lienholder": (3, 9), "Other Insurer": (4, 12), "Insured": (4, 20),
@@ -312,8 +315,10 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     total = f.total.to_numpy().astype(bool)
     kind = np.where((u < share) & ~total, "Vendor", "Insured").astype(object)
     pd_ = cvg == "PD"
-    cuts = np.cumsum(list(PD_PAYEE.values()))
-    kind[pd_] = np.array(list(PD_PAYEE))[np.searchsorted(cuts, u[pd_], side="right").clip(0, len(cuts) - 1)]
+    single = pd_ & (peril == "AF_SV")
+    for table, m in ((PD_PAYEE, pd_ & ~single), (PD_PAYEE_SINGLE_VEHICLE, single)):
+        cuts = np.cumsum(list(table.values()))
+        kind[m] = np.array(list(table))[np.searchsorted(cuts, u[m], side="right").clip(0, len(cuts) - 1)]
     inj = np.isin(cvg, ["BI", "UM"])
     represented = f.attorney.to_numpy().astype(bool)
     # the policy's own injured people: its listed drivers claiming uninsured motorist cover or medical payments.

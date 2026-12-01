@@ -156,7 +156,8 @@ class RepeatClaimantTest(unittest.TestCase):
     def setUp(self) -> None:
         r = np.random.default_rng(1)
         n = 400
-        self.claims = pd.DataFrame(dict(claim_id=np.arange(1, n + 1), pol=r.integers(0, 150, n), day=np.sort(r.integers(0, 1500, n))))
+        self.claims = pd.DataFrame(dict(claim_id=np.arange(1, n + 1), pol=r.integers(0, 150, n), day=np.sort(r.integers(0, 1500, n)),
+                                        peril=np.where(np.arange(n) % 9 == 4, "AF_SV", "AF_MV")))
         rows = []
         for c in range(1, n + 1):
             rows += [(c, "COLL", 1, -1, ""), (c, "PD", 1, -1, "")]
@@ -192,6 +193,9 @@ class RepeatClaimantTest(unittest.TestCase):
         np.logical_or.at(died, who, f.injury_type.to_numpy() == "Fatality")
         earlier = same[again]
         self.assertTrue(third[again].all() and third[earlier].all())            # only people outside the policy
+        # ... in the traffic: never the owner of property a car alone ran into
+        prop = who[(f.cvg == "PD").to_numpy() & (claims.peril.to_numpy()[f.claim_id.to_numpy() - 1] == "AF_SV")]
+        self.assertTrue(len(prop) and not (set(prop) & (set(again) | set(earlier))))
         gap = claims.day.to_numpy()[claim[again]] - claims.day.to_numpy()[claim[earlier]]
         self.assertGreaterEqual(gap.min(), claim_files.REPEAT_MIN_GAP_DAYS)     # an earlier accident, months before
         self.assertTrue((claims.pol.to_numpy()[claim[earlier]] != claims.pol.to_numpy()[claim[again]]).all())

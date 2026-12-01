@@ -195,12 +195,13 @@ LEASE_NEW_WITHIN_YEARS = 1.26      # a lease starts on a new car: within this lo
 # standard deviations, config's `score_z`, as a stand-in for credit), with lognormal noise, kept within `low` and `high`.
 LOAN_APR = dict(new=0.065, used=0.105, score=-0.30, sigma=0.15, low=0.019, high=0.24)
 # The amount borrowed as a share of the car's value on the day it was bought (ASSUMED): a median of 95%, higher for a
-# weaker score, lognormal, between 40% and 140%. Above 100% the loan carries the sales tax, fees and a previous
-# loan's unpaid balance, so the car is worth less than is owed on it from the first day.
-LOAN_TO_VALUE = dict(median=0.95, score=-0.06, sigma=0.18, low=0.40, high=1.40)
-# A lease (ASSUMED): the capitalized cost as a share of the car's value at the start, and the residual value the
-# lessor set for the end of the term, as a share of that value, by term. The lease balance runs down from the one to
-# the other like a loan with a final payment (truth.amortized_balance's `balloon`), at a rate drawn as a new car's.
+# weaker score, lognormal, between 40% and 130% (about the most lenders advance). Above 100% the loan carries the
+# sales tax, fees and a previous loan's unpaid balance, so the car is worth less than is owed on it from the first day.
+LOAN_TO_VALUE = dict(median=0.95, score=-0.06, sigma=0.18, low=0.40, high=1.30)
+# A lease (ASSUMED): the capitalized cost as a share of the car's price new (its MSRP: a lease is written on a new car,
+# at about the sticker price), and the residual value the lessor set for the end of the term, as a share of that price
+# (lease residuals are quoted so), by term. The lease balance runs down from the one to the other like a loan with a
+# final payment (truth.amortized_balance's `balloon`), at a rate drawn as a new car's.
 LEASE_COST = (0.94, 1.02)
 LEASE_RESIDUAL = {24: 0.62, 36: 0.55, 39: 0.53, 48: 0.47}
 # A loan is recorded as paid off at the first renewal on or after its last instalment; a few borrowers pay early, at
@@ -342,7 +343,7 @@ RENTAL_DAYS = {"repair": dict(median=11.0, sigma=0.55), "total": dict(median=21.
 # losses needing a tow: crashes, and cars flooded, burnt or with a tree on them (ASSUMED)
 TOW_P = {"AF_MV": 0.40, "AF_SV": 0.60, "NAF": 0.35, "PARKED": 0.05, "ANIMAL": 0.30, "FLOOD": 0.50, "FLOOD_CAT": 0.50,
          "FIRE": 0.50, "WIND_CAT": 0.10}
-TOW_COST = dict(median=135.0, sigma=0.40)
+TOW_COST = dict(median=135.0, sigma=0.40, least=50.0)     # (least: the hook-up charge alone, ASSUMED; never under MIN_CLAIM_PAYMENT)
 # Roadside assistance. Towing and labor also answers a car that will not go without having crashed: a breakdown towed
 # to a shop, a flat tire, a lockout, a jump-start, fuel delivery (cause of loss ROADSIDE: no damage to the car, no
 # other coverage, no fault, no police report). A call costs what a tow does (TOW_COST, paid up to TOWING_LIMIT) and

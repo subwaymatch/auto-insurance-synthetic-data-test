@@ -162,6 +162,17 @@ def _cents(x) -> np.ndarray:
     return np.round(np.asarray(x, dtype=float) * 100).astype(np.int64)
 
 
+def company_index(T: dict, policy_term_id) -> np.ndarray:
+    """The underwriting company of each policy term, as an index into the companies in id order. A policy can move
+    between the companies at a renewal (policy_term.company_id; policy.company_id is only its latest term's), so
+    everything is booked to the company of the term it belongs to: a premium transaction, a bill or a receipt its
+    term's; a claim, its payments and its reserves the term the loss happened in."""
+    companies = np.sort(T["underwriting_company"].company_id.to_numpy())
+    term = T["policy_term"]
+    of = pd.Series(term.company_id.to_numpy(), index=term.policy_term_id.to_numpy())
+    return np.searchsorted(companies, of.reindex(np.asarray(policy_term_id)).to_numpy())
+
+
 def accounting_day(effective, processed) -> np.ndarray:
     """The day a premium transaction is booked: the later of its effective and processed days."""
     return np.maximum(effective, processed)
@@ -186,9 +197,9 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
     month_end = np.array([min(first_of(m + 1) - 1, V) for m in range(n_months)])
 
     pol = T["policy"]
-    company_of = pd.Series(pol.company_id.to_numpy(), index=pol.policy_id.to_numpy())
     companies = np.sort(T["underwriting_company"].company_id.to_numpy())
-    ci = lambda policy_id: np.searchsorted(companies, company_of.reindex(policy_id).to_numpy())
+    # everything is booked to the company of the policy term it belongs to (a policy can move company at a renewal)
+    ci = lambda policy_term_id: company_index(T, policy_term_id)
     nc = len(companies)
 
     def by_month(m, c, cents) -> np.ndarray:
@@ -202,7 +213,7 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
     tx = T["premium_transaction"]
     eff, booked = day(tx.effective_date), accounting_day(day(tx.effective_date), day(tx.processed_date))
     exp = day(T["policy_term"].set_index("policy_term_id").expiration_date.reindex(tx.policy_term_id))
-    tc, tm = ci(tx.policy_id), month_of(booked)
+    tc, tm = ci(tx.policy_term_id), month_of(booked)
     wp, com = _cents(tx.written_premium), _cents(tx.commission_amount)
     written, commission = by_month(tm, tc, wp), by_month(tm, tc, com)
     upr = np.zeros((nc, n_months + 1), dtype=np.int64)          # column 0: the day before the extract begins
@@ -217,10 +228,10 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
     billed = pd.to_numeric(rec.invoice_id, errors="coerce").fillna(-1).astype(np.int64).to_numpy()     # blank on refunds
     on_bill = bill_premium.reindex(billed).fillna(0).to_numpy().astype(np.int64)
     prem_part = np.where(kind == "Refund", amount, np.where(kind == "Returned Payment", -on_bill, on_bill))
-    rc, rm = ci(rec.policy_id), month_of(day(rec.receipt_date))
+    rc, rm = ci(rec.policy_term_id), month_of(day(rec.receipt_date))
     cash_in, collected = by_month(rm, rc, amount), by_month(rm, rc, prem_part)
     wo = inv[inv.write_off_date.notna() & ~inv.write_off_date.astype(str).isin(["", "nan", "None", "<NA>"])]
-    written_off = by_month(month_of(day(wo.write_off_date)), ci(wo.policy_id), _cents(wo.amount_due))
+    written_off = by_month(month_of(day(wo.write_off_date)), ci(wo.policy_term_id), _cents(wo.amount_due))
 
     # ---- commission statements: each agency's month, paid in the middle of the next month
     agency_of = pd.Series(pol.agency_id.to_numpy(), index=pol.policy_id.to_numpy()).reindex(tx.policy_id).to_numpy()
@@ -247,16 +258,16 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
             com_paid[:, int(month_of(pay_m)) + 1] += _agents_commission(tc, tm, com, agency_of, agent, m, nc)
 
     # ---- claims: payments, recoveries, case reserves
-    clm_pol = pd.Series(T["claim"].policy_id.to_numpy(), index=T["claim"].claim_id.to_numpy())
+    clm_term = pd.Series(T["claim"].policy_term_id.to_numpy(), index=T["claim"].claim_id.to_numpy())
     cp = T["claim_payment"]
-    pc_, pm = ci(clm_pol.reindex(cp.claim_id).to_numpy()), month_of(day(cp.payment_date))
+    pc_, pm = ci(clm_term.reindex(cp.claim_id).to_numpy()), month_of(day(cp.payment_date))
     amt, ptype, ttype = _cents(cp.amount), cp.payment_type.to_numpy(), cp.transaction_type.to_numpy()
     pick = lambda mask: by_month(pm[mask], pc_[mask], amt[mask])
     loss, dcc = pick(ptype == "Loss"), pick((ptype == "Expense") & (ttype == "DCC Expense"))
     ao = pick((ptype == "Expense") & (ttype != "DCC Expense"))
     salvage, subro = -pick(ptype == "Salvage Recovery"), -pick(ptype == "Subrogation Recovery")
     rs = T["claim_reserve_transaction"]
-    rc_, rsm = ci(clm_pol.reindex(rs.claim_id).to_numpy()), month_of(day(rs.transaction_date))
+    rc_, rsm = ci(clm_term.reindex(rs.claim_id).to_numpy()), month_of(day(rs.transaction_date))
     chg, rtype = _cents(rs.change_amount), rs.reserve_type.to_numpy()
     res_loss, res_exp = by_month(rsm[rtype == "Loss"], rc_[rtype == "Loss"], chg[rtype == "Loss"]), \
         by_month(rsm[rtype != "Loss"], rc_[rtype != "Loss"], chg[rtype != "Loss"])

@@ -47,7 +47,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from .ledger import _cents, accounting_day, unearned
+from .ledger import _cents, accounting_day, company_index, unearned   # noqa: F401 (company_index: reinsurance uses it from here)
 
 # coverage group -> (the coverage codes of its claim features, the exposure premium columns it is rated in)
 COVERAGE_GROUPS = {
@@ -135,13 +135,6 @@ def companies(T: dict) -> np.ndarray:
     return np.sort(T["underwriting_company"].company_id.to_numpy())
 
 
-def company_index(T: dict, policy_id) -> np.ndarray:
-    """Each policy's underwriting company, as an index into companies(T)."""
-    pol = T["policy"]
-    of = pd.Series(pol.company_id.to_numpy(), index=pol.policy_id.to_numpy())
-    return np.searchsorted(companies(T), of.reindex(np.asarray(policy_id)).to_numpy())
-
-
 def coverage_shares(P: Periods, T: dict, booked: np.ndarray) -> np.ndarray:
     """[transaction, group]: how each premium transaction's premium is split between the coverage groups: in the
     proportions of the coverage premiums on its term's exposure rows rated by the day it was booked."""
@@ -165,7 +158,7 @@ def earned_premium(P: Periods, T: dict) -> np.ndarray:
     eff = P.day(tx.effective_date)
     booked = accounting_day(eff, P.day(tx.processed_date))
     exp = P.day(T["policy_term"].set_index("policy_term_id").expiration_date.reindex(tx.policy_term_id))
-    tc, tm = company_index(T, tx.policy_id), P.month_of(booked)
+    tc, tm = company_index(T, tx.policy_term_id), P.month_of(booked)
     wp = _cents(tx.written_premium)
     share = coverage_shares(P, T, booked)
     part = [np.round(wp * share[:, g]).astype(np.int64) for g in range(len(GROUPS) - 1)]
@@ -196,7 +189,7 @@ def reported_incurred(P: Periods, T: dict) -> np.ndarray:
     group_of = {code: g for g, name in enumerate(GROUPS) for code in COVERAGE_GROUPS[name][0]}
     f = pd.DataFrame({"g": feat.coverage_code.map(group_of).to_numpy(), "claim_id": feat.claim_id.to_numpy()},
                      index=feat.claim_feature_id.to_numpy())
-    c = pd.DataFrame({"c": company_index(T, clm.policy_id), "loss": P.day(clm.loss_date)}, index=clm.claim_id.to_numpy())
+    c = pd.DataFrame({"c": company_index(T, clm.policy_term_id), "loss": P.day(clm.loss_date)}, index=clm.claim_id.to_numpy())
     flow = np.zeros((len(companies(T)), len(GROUPS), n, n), dtype=np.int64)
     pay, res = T["claim_payment"], T["claim_reserve_transaction"]
     for rows, dates, cents in ((pay[pay.payment_type == "Loss"], "payment_date", "amount"),

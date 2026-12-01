@@ -23,8 +23,10 @@ agent changes (REVISION_WAYS), is dated on or before it, and is priced from the 
 and coverage with the rating plan's own factors (_price), so the versions of a quote are consistent with one
 another. Its competitive position is the last version's: conversion, and its response to price and to rate
 changes, are properties of the prospect and are measured on the last version. Underwriting declines some
-prospects who did not buy (_declines), each for a reason the quote shows or a stated assumption; a declined quote
-has one version. Both use their own random streams, so the funnel's draws are untouched.
+prospects before they could buy (_declined): they are households of their own, drawn as the other prospects are and
+added to the funnel, not taken from it, so conversion among the quotes offered is what the funnel made it, in every
+segment. Each is declined for a reason the quote shows or a stated assumption, and has one version. Both use their
+own random streams, so the funnel's draws are untouched.
 """
 from __future__ import annotations
 
@@ -59,19 +61,30 @@ MAX_START_SHIFT = 7              # a start-date revision moves the proposed effe
 EXTRA_CAR_PREMIUM = (0.6, 1.3)   # a car since removed cost this much relative to one of the cars that stayed (ASSUMED)
 SAME_DAY_REVISION_P = 0.50       # share of revisions made on the day of the version they replace (ASSUMED); the others
                                  # followed one or more days later, on a day the channel quotes
+# A competitor quoting the same household again prices a change of limit, cars or drivers with its own rating plan:
+# its premium moves in the direction ours does, by a change of its own size: ours (in logs) times a lognormal factor
+# of this spread (ASSUMED: rating plans agree on the direction of these changes and differ by about a quarter on their
+# size). A change only our own program prices (our telematics discount, our term, our filed rate on another start date)
+# leaves its premium where it was.
+COMPETITOR_REVISION_SIGMA = 0.25
+OWN_ITEMS = ("telematics", "term", "start date")
 
 # --------------------------------------------------------------------------
-# Underwriting declines (ASSUMED: carriers do not publish decline rates). They are drawn among the prospects who
-# did not buy, so conversion is what the funnel made it; together they decline 2% to 3% of prospects.
+# Underwriting declines (ASSUMED: carriers do not publish decline rates). Underwriting reviews a prospect before a
+# policy can be bound, so a declined prospect never had the chance to buy: the declines are households of their own,
+# added to the quotes the funnel offers (_declined), and the quotes offered (bound and not taken) are the funnel's.
+# Together they decline about 4% of prospects.
 # --------------------------------------------------------------------------
 # A prospect without prior insurance whose insurance score is in the rating plan's lowest band (under 550, the
-# first of rating.SCORE_EDGES) is referred to underwriting, which declines most (ASSUMED share).
+# first of rating.SCORE_EDGES) is referred to underwriting, which declines half (ASSUMED share); the other half are
+# offered a policy and buy it as often as anyone at their price.
 DECLINE_SCORE_UNDER = rating.SCORE_EDGES[0]
-DECLINE_SCORE_P = 0.70
+DECLINE_SCORE_P = 0.50
 # New business is put to the test the renewal review applies (simulate.underwriting_grounds): a driver with two at-fault
 # accidents, two major violations, or one of each in the three years before the proposed effective date, known on
 # the quote date. Half of those flagged are declined (ASSUMED, as at renewal: simulate.UW_NONRENEW_P).
 DECLINE_RECORD_P = 0.50
+assert max(DECLINE_SCORE_P, DECLINE_RECORD_P) <= 0.5      # (_declined draws decline_odds of them, which must be a chance)
 # A car the company does not write (used for ride-hailing or delivery, or registered to a business): the chance per
 # car quoted (ASSUMED). The quote does not describe the cars, so nothing else in the data shows it.
 INELIGIBLE_VEHICLE_P = 0.005
@@ -141,19 +154,23 @@ def build(cfg: C.Config, ref, pop, res) -> pd.DataFrame:
     conv = (market.conversion(cal, months) * shop).sum(axis=1) / shop.sum()
     need = np.bincount(bound.channel.to_numpy(), minlength=len(C.CHANNELS)) / conv
     lost, lost_cars, lost_people = _prospects(cfg, ref, res.plan, int(need.sum()), 1 / conv, R, level, len(nb))
-    q = pd.concat([bound, lost], ignore_index=True)
+    # the prospects underwriting declined before they could buy: households of their own, on top of the funnel's
+    first_declined = len(nb) + int(need.sum())
+    declined, declined_cars, declined_people = _declined(cfg, ref, res.plan, int(need.sum()), 1 / conv, level, first_declined)
+    q = pd.concat([bound.assign(reason=""), lost.assign(reason=""), declined], ignore_index=True)
     q = q[(q.quote_day >= 0) & (q.quote_day <= cal.valuation_day) & (q.premium > 0)]
     # within a day, quotes are numbered in the order they were asked for: bound and lost ones mixed
     q = q.assign(order=R.random(len(q))).sort_values(["quote_day", "order"], kind="stable").reset_index(drop=True)
 
     # ---- versions and declines (their own streams: nothing above depends on them). `quote` is the row of q that
     # each car and driver belongs to: q holds the last version of each quote
-    cars, people = pd.concat([cars, lost_cars], ignore_index=True), pd.concat([people, lost_people], ignore_index=True)
-    place = np.full(len(nb) + int(need.sum()) + 1, -1)
+    cars = pd.concat([cars, lost_cars, declined_cars], ignore_index=True)
+    people = pd.concat([people, lost_people, declined_people], ignore_index=True)
+    place = np.full(first_declined + int(need.sum()) + 1, -1)
     place[q.hh.to_numpy()] = np.arange(len(q))
     cars, people = (x.assign(quote=place[x.hh.to_numpy()]).query("quote >= 0").reset_index(drop=True) for x in (cars, people))
-    reason = _declines(cfg, q)
-    earlier, versions = _revisions(cfg, cal, res.plan, q.assign(reason=reason), cars, people)
+    reason = q.reason.to_numpy().astype(object)
+    earlier, versions = _revisions(cfg, cal, res.plan, q, cars, people)
     q = q.assign(quote=np.arange(len(q)), version=versions, reason=reason,
                  status=np.where(q.bound.to_numpy().astype(bool), "Bound", np.where(reason != "", "Declined", "Not Taken")))
     q = pd.concat([q, earlier], ignore_index=True)
@@ -202,8 +219,16 @@ def _prospects(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generat
     competitive position moved by our pricing error as the bound quotes' is (`level`: its average there). Returns
     their quotes, and their cars and drivers (as build makes them for the bound quotes; households are numbered from
     `first_hh`)."""
+    out, cars, people, lost = _pool(cfg, ref, plan, n, channel_w, R, level, first_hh, "/prospects")
+    vp, dp = cars.hh.to_numpy() - first_hh, people.hh.to_numpy() - first_hh
+    return out[lost], cars[lost[vp]], people[lost[dp]]
+
+
+def _pool(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generator, level: float, first_hh: int, tag: str):
+    """n households shopping for a quote (_prospects), all of them: their quotes, cars and drivers, and whether each
+    would not buy at its price (`lost`). `tag` keeps the population's draws apart from another pool's."""
     cal = ref.cal
-    pp = population.build(replace(cfg, n_policies=max(n, 1), initial_book_share=0.0), ref, tag="/prospects",
+    pp = population.build(replace(cfg, n_policies=max(n, 1), initial_book_share=0.0), ref, tag=tag,
                           channel_w=channel_w, shoppers=True)
     st = truth.Static.build(pp, ref)
     p, v = st.p, st.v
@@ -255,26 +280,38 @@ def _prospects(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generat
                          "keep": np.where(opt_in[vp], 1 - telematics.PARTICIPATION_DISCOUNT, 1.0), **prem})
     people = pd.DataFrame({"hh": hh[d_pol], "dob": pp.drv.dob_day.to_numpy(), "named": np.arange(len(d_pol)) == p["ni_drv"][d_pol],
                            "free": ~pp.drv.assigned.to_numpy()})
-    return out[lost], cars[lost[vp]], people[lost[d_pol]]
+    return out, cars, people, lost
 
 
 # ------------------------------------------------------------------------------------------- declines
-def _declines(cfg: C.Config, q: pd.DataFrame) -> np.ndarray:
-    """Why underwriting declined each quote ("" where it did not). Only prospects who did not buy are declined, so
-    conversion is what the funnel made it. A reason is one the quote itself shows (no prior insurance with a score
-    under DECLINE_SCORE_UNDER), the driving record the household was rated on (`rule`, an index into
-    simulate.REVIEW_RULES; the quote does not carry the record), or an ineligible car (an assumption: the quote does
-    not describe its cars). Where more than one applies, the one the data supports most firmly, in that order, is
-    recorded."""
+def decline_odds(p: float) -> float:
+    """Declined prospects per prospect offered a quote among those a rule refers: p / (1 - p) when underwriting
+    declines a share p of them."""
+    return p / (1 - p)
+
+
+def _declined(cfg: C.Config, ref, plan, n: int, channel_w, level: float, first_hh: int):
+    """The prospects underwriting declined: households of their own, drawn and rated as the funnel's prospects are
+    (_pool, from the "quote declines" stream), from a pool as large as the funnel's, so that each rule's declines are
+    in proportion to the quotes offered that it refers: decline_odds(share declined) times as many as it refers among
+    those offered, whether they would have bought or not. A rule declines for a reason the quote itself shows (no prior
+    insurance with a score under DECLINE_SCORE_UNDER), the driving record the household was rated on (`rule`, an index
+    into simulate.REVIEW_RULES; the quote does not carry the record), or an ineligible car (an assumption: the quote
+    does not describe its cars). Where more than one applies, the one the data supports most firmly, in that order, is
+    recorded. Returns their quotes (with `reason`), cars and drivers, as _prospects does."""
     R = stream(cfg.seed, "quote declines")
-    n = len(q)
-    lost = ~q.bound.to_numpy().astype(bool)
-    rule = q.rule.to_numpy()
-    score = lost & ~q.prior.to_numpy().astype(bool) & (q.score.to_numpy() < DECLINE_SCORE_UNDER) & (R.random(n) < DECLINE_SCORE_P)
-    record = lost & (rule >= 0) & (R.random(n) < DECLINE_RECORD_P)
-    vehicle = lost & (R.random(n) < 1 - (1 - INELIGIBLE_VEHICLE_P) ** q.n_veh.to_numpy())
-    return np.select([score, record, vehicle], [SCORE_REASON, np.array(REVIEW_RULES, dtype=object)[np.maximum(rule, 0)],
-                                               VEHICLE_REASON], "").astype(object)
+    out, cars, people, _ = _pool(cfg, ref, plan, n, channel_w, R, level, first_hh, "/declined prospects")
+    m = len(out)
+    rule = out.rule.to_numpy()
+    low = ~out.prior.to_numpy().astype(bool) & (np.nan_to_num(out.score.to_numpy(dtype=float), nan=np.inf) < DECLINE_SCORE_UNDER)
+    score = low & (R.random(m) < decline_odds(DECLINE_SCORE_P))
+    record = (rule >= 0) & (R.random(m) < decline_odds(DECLINE_RECORD_P))
+    vehicle = R.random(m) < 1 - (1 - INELIGIBLE_VEHICLE_P) ** out.n_veh.to_numpy()
+    reason = np.select([score, record, vehicle], [SCORE_REASON, np.array(REVIEW_RULES, dtype=object)[np.maximum(rule, 0)],
+                                                  VEHICLE_REASON], "").astype(object)
+    keep = reason != ""
+    vp, dp = cars.hh.to_numpy() - first_hh, people.hh.to_numpy() - first_hh
+    return out[keep].assign(reason=reason[keep], bound=False), cars[keep[vp]], people[keep[dp]]
 
 
 # ------------------------------------------------------------------------------------------- revisions
@@ -399,6 +436,8 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
     most_cars, most_drivers = n_veh.max(initial=0), n_drv.max(initial=0)     # no version has a larger household than any last one
     without, extra, no_occasional = np.full(n, -1), np.full(n, -1), np.zeros(n, dtype=bool)
     day, order = q.quote_day.to_numpy().copy(), q.order.to_numpy().copy()
+    # each quote's premium and best competing premium as the version being built stands (from the last version's)
+    ours, theirs = q.premium.to_numpy().copy(), q.premium.to_numpy() / np.exp(q.log_ratio.to_numpy())
     items = list(dict.fromkeys(item for item, _, _ in REVISION_WAYS))
     item_of = np.array([items.index(item) for item, _, _ in REVISION_WAYS])
     way = {(item, how): col for col, (item, how, _) in enumerate(REVISION_WAYS)}
@@ -435,6 +474,7 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
         pick = _choose(R.random(m), w)
         used[i, item_of[pick]] = True
         u_start, u_same, u_day, u_order = (R.random(m) for _ in range(4))
+        z_comp = R.standard_normal(m)
         did = lambda item, how: pick == way[(item, how)]
         bi[i[did("limit", "lowered")]] += 1                 # lowered since: this version had the higher limit
         bi[i[did("limit", "raised")]] -= 1
@@ -465,9 +505,14 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
         order[i] = u_order * np.where(day[i] == later, order[i], 1.0)
         level = cal.rate_level_at(eff) / cal.rate_level_at(last_eff)
         premium = _price(plan, cars, q, bi, tele, term, level, without, extra, extra_factor, no_occasional)
+        # the best competing premium: a competitor prices a change of limit, cars or drivers its own way, in the same
+        # direction as ours; one only our program prices (our telematics discount, term or filed rate) leaves it be
+        own = np.isin(np.array(items, dtype=object)[item_of[pick]], OWN_ITEMS)
+        theirs[i] = theirs[i] * np.where(own, 1.0, np.exp(np.log(premium[i] / ours[i]) * np.exp(COMPETITOR_REVISION_SIGMA * z_comp)))
+        ours[i] = premium[i]
         out.append(q.iloc[i].assign(
             quote_day=day[i], eff=eff[i], pol=-1, n_drv=n_drv[i], n_veh=n_veh[i], young=young[i], bi_opt=bi[i],
             telematics=tele[i], term_months=term[i], premium=premium[i], bound=False,
-            log_ratio=q.log_ratio.to_numpy()[i] + np.log(level[i]),     # competitors' rates do not move with ours
+            log_ratio=np.log(premium[i] / theirs[i]),
             order=order[i], quote=i, version=k[i] + 1 - step, status="Superseded", reason=""))
     return pd.concat(out, ignore_index=True), k + 1

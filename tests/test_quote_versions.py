@@ -114,23 +114,35 @@ class DrawTest(unittest.TestCase):
         self.assertEqual(seen, {1, 2})
         self.assertEqual(quotes._pick(np.random.default_rng(0), np.array([], dtype=int), np.array([], dtype=bool), 2).tolist(), [-1, -1])
 
-    def test_only_prospects_who_did_not_buy_are_declined_and_for_a_reason_they_show(self) -> None:
-        # bought; a flagged record; no prior insurance and a low score; both; a low score with prior insurance; no score
-        q = pd.DataFrame({"bound": [True, False, False, False, False, False],
-                          "rule": [1, 1, -1, 0, -1, -1],
-                          "prior": [False, True, False, False, True, False],
-                          "score": [400.0, 700.0, 549.0, 400.0, 400.0, np.nan],
-                          "n_veh": [1, 1, 2, 1, 1, 1]})
+    def test_declines_are_prospects_of_their_own_declined_for_a_reason_they_show(self) -> None:
+        # a pool of prospects (quotes._pool, stood in for here): a flagged record; no prior insurance and a low score;
+        # both; a low score with prior insurance; no score; a clean one. Whether they would have bought does not matter
+        pool = pd.DataFrame({"hh": [10, 11, 12, 13, 14, 15], "rule": [1, -1, 0, -1, -1, -1],
+                             "prior": [True, False, False, True, False, True], "score": [700.0, 549.0, 400.0, 400.0, np.nan, 800.0],
+                             "n_veh": [1, 2, 1, 1, 1, 1], "bound": False})
+        cars, people = pd.DataFrame({"hh": [10, 11, 11, 12, 13, 14, 15]}), pd.DataFrame({"hh": [10, 11, 12, 13, 14, 15]})
+        lost = np.array([True, False, True, False, True, False])
         cfg = C.Config()
-        with mock.patch.multiple(quotes, DECLINE_RECORD_P=1.0, DECLINE_SCORE_P=1.0, INELIGIBLE_VEHICLE_P=0.0):
-            self.assertEqual(quotes._declines(cfg, q).tolist(),
-                             ["", "Two major violations in three years", quotes.SCORE_REASON, quotes.SCORE_REASON, "", ""])
-        with mock.patch.multiple(quotes, DECLINE_RECORD_P=1.0, DECLINE_SCORE_P=0.0, INELIGIBLE_VEHICLE_P=1.0):
-            self.assertEqual(quotes._declines(cfg, q).tolist(),
-                             ["", "Two major violations in three years", quotes.VEHICLE_REASON,
-                              "Two at-fault accidents in three years", quotes.VEHICLE_REASON, quotes.VEHICLE_REASON])
-        with mock.patch.multiple(quotes, DECLINE_RECORD_P=0.0, DECLINE_SCORE_P=0.0, INELIGIBLE_VEHICLE_P=0.0):
-            self.assertEqual(set(quotes._declines(cfg, q)), {""})
+
+        def declined(**p):
+            with mock.patch.object(quotes, "_pool", return_value=(pool, cars, people, lost)), mock.patch.multiple(quotes, **p):
+                return quotes._declined(cfg, None, None, len(pool), None, 0.0, 10)
+
+        got, got_cars, got_people = declined(DECLINE_RECORD_P=0.5, DECLINE_SCORE_P=0.5, INELIGIBLE_VEHICLE_P=0.0)
+        self.assertEqual(got.hh.tolist(), [10, 11, 12])
+        self.assertEqual(got.reason.tolist(), ["Two major violations in three years", quotes.SCORE_REASON, quotes.SCORE_REASON])
+        self.assertEqual(got_cars.hh.tolist(), [10, 11, 11, 12])
+        self.assertEqual(got_people.hh.tolist(), [10, 11, 12])
+        self.assertFalse(got.bound.any())
+        got, _, _ = declined(DECLINE_RECORD_P=0.5, DECLINE_SCORE_P=0.0, INELIGIBLE_VEHICLE_P=1.0)
+        self.assertEqual(got.reason.tolist(), ["Two major violations in three years", quotes.VEHICLE_REASON,
+                                               "Two at-fault accidents in three years", quotes.VEHICLE_REASON,
+                                               quotes.VEHICLE_REASON, quotes.VEHICLE_REASON])
+        got, _, _ = declined(DECLINE_RECORD_P=0.0, DECLINE_SCORE_P=0.0, INELIGIBLE_VEHICLE_P=0.0)
+        self.assertEqual(len(got), 0)
+        # declining a share p of those a rule refers means p / (1 - p) declined per prospect offered a quote
+        self.assertEqual(quotes.decline_odds(0.5), 1.0)
+        self.assertAlmostEqual(quotes.decline_odds(0.2), 0.25)
         self.assertEqual(quotes.DECLINE_REASONS, validate.QUOTE_DECLINE_REASONS)
         self.assertEqual(quotes.DECLINE_SCORE_UNDER, validate.QUOTE_DECLINE_SCORE)
 
@@ -246,7 +258,8 @@ class QuoteVersionsTest(unittest.TestCase):
 
     def test_the_last_version_of_every_quote_is_the_quote_the_funnel_gave(self) -> None:
         """With no revisions and no declines the table is one row per quote; with them, those rows are still there,
-        unchanged, as the last versions (an underwriting decline apart, which only relabels a quote not taken)."""
+        unchanged, as the last versions of the quotes offered, and the declines are quotes of their own: no quote the
+        funnel offered becomes a decline."""
         with mock.patch.multiple(quotes, REVISION_P={1: 0.0, 2: 0.0}, DECLINE_RECORD_P=0.0, DECLINE_SCORE_P=0.0, INELIGIBLE_VEHICLE_P=0.0):
             plain = quotes.build(*self.args)
         self.assertEqual(set(plain["quote_status"]), {"Bound", "Not Taken"})
@@ -254,10 +267,11 @@ class QuoteVersionsTest(unittest.TestCase):
         self.assertTrue((plain["decline_reason"] == "").all())
         full = self.built
         self.assertGreater(len(full), len(plain))
-        last = full[full["quote_status"] != "Superseded"].reset_index(drop=True)
+        last = full[~full["quote_status"].isin(["Superseded", "Declined"])].reset_index(drop=True)
         cols = [c for c in plain.columns if c not in ("quote_id", "original_quote_id", "quote_version", "quote_status", "decline_reason")]
         pd.testing.assert_frame_equal(last[cols], plain[cols])
-        self.assertTrue((last["quote_status"].replace("Declined", "Not Taken") == plain["quote_status"]).all())
+        self.assertTrue((last["quote_status"] == plain["quote_status"]).all())
+        self.assertGreater((full["quote_status"] == "Declined").sum(), 0)
         # what was published is that table, with its keys issued by the quoting system's counter
         q = self.read("quote")
         self.assertEqual(len(q), len(full))
@@ -273,15 +287,22 @@ class QuoteVersionsTest(unittest.TestCase):
         by = (last["bound"] == "Y").groupby(last["distribution_channel"]).mean()
         self.assertTrue(by["Exclusive Agent"] > by["Independent Agent"] > by["Direct"])
         self.assertLess((q["bound"] == "Y").mean(), (last["bound"] == "Y").mean())
-        # the competitive position is the prospect's: a version keeps its premium's relation to the best competing
-        # one unless its start date moved (competitors' rates do not move with the company's)
+        # the best competing premium moves only with what a competitor prices too: not with the company's own
+        # telematics discount, term or filed rate on another start date; with a limit, a car or a driver, the same
+        # way as the company's, by a change of its own size
         ia = q[q["competitor_annual_premium"].notna()].sort_values(["original_quote_id", "quote_version"])
         self.assertTrue((q["competitor_annual_premium"].notna() == (q["distribution_channel"] == "Independent Agent")).all())
-        ratio = np.log(ia["quoted_annual_premium"] / ia["competitor_annual_premium"])
-        g = ia.groupby("original_quote_id")
-        same_start = g["proposed_effective_date"].transform("nunique") == 1
-        spread = ratio.groupby(ia["original_quote_id"]).transform(lambda x: x.max() - x.min())
-        self.assertLess(spread[same_start].max(), 1e-3)
+        nxt = ia.groupby("original_quote_id").shift(-1)
+        pair = nxt["quote_version"].notna()
+        ours, theirs = nxt["quoted_annual_premium"] / ia["quoted_annual_premium"], nxt["competitor_annual_premium"] / ia["competitor_annual_premium"]
+        own = pair & ((nxt["telematics_opt_in"] != ia["telematics_opt_in"]) | (nxt["term_months"] != ia["term_months"])
+                      | (nxt["proposed_effective_date"] != ia["proposed_effective_date"]))
+        self.assertGreater(own.sum(), 0)
+        self.assertLess((theirs[own] - 1).abs().max(), 5e-4)
+        limit = pair & (nxt["bi_limit"] != ia["bi_limit"])
+        self.assertGreater(limit.sum(), 0)
+        self.assertTrue((np.sign(theirs[limit] - 1) == np.sign(ours[limit] - 1)).all())
+        self.assertLess(((theirs[limit] - ours[limit]).abs() < 0.002).mean(), 0.5)
         cheap = last["quoted_annual_premium"] < last["competitor_annual_premium"]
         agent = last["competitor_annual_premium"].notna()
         self.assertGreater((last.loc[agent & cheap, "bound"] == "Y").mean(), (last.loc[agent & ~cheap, "bound"] == "Y").mean())
@@ -299,7 +320,7 @@ class QuoteVersionsTest(unittest.TestCase):
         bound = last["bound"] == "Y"
         self.assertAlmostEqual((size[bound] > 1).mean(), (size[offered & ~bound] > 1).mean(), delta=0.05)
         declined = last["quote_status"] == "Declined"
-        self.assertTrue(0.01 < declined.mean() < 0.04, declined.mean())
+        self.assertTrue(0.025 < declined.mean() < 0.06, declined.mean())
         self.assertTrue((last.loc[declined, "bound"] == "N").all() and last.loc[declined, "policy_id"].isna().all())
         self.assertTrue((size[declined] == 1).all())
         self.assertTrue(set(last.loc[declined, "decline_reason"]) <= set(quotes.DECLINE_REASONS))

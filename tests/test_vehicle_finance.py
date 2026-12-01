@@ -234,6 +234,12 @@ class EquipCarsTest(unittest.TestCase):
         ltv = (v.loan_amount / value)[fin & ~lease]
         self.assertTrue(ltv.between(C.LOAN_TO_VALUE["low"] - 0.01, C.LOAN_TO_VALUE["high"] + 0.01).all())
         self.assertGreater((ltv > 1.0).mean(), 0.2)                              # negative equity from the first day, for some
+        # a lease is written at about the car's price new, and its residual is a share of that price
+        lease_ = np.asarray(lease, dtype=bool)
+        price = v.msrp.to_numpy()[lease_]
+        cost = v.loan_amount.to_numpy()[lease_] / price
+        self.assertTrue(((cost >= C.LEASE_COST[0] - 0.001) & (cost <= C.LEASE_COST[1] + 0.001)).all())
+        self.assertTrue(np.isin(np.round(v.loan_balloon.to_numpy()[lease_] / price, 2), list(C.LEASE_RESIDUAL.values())).all())
         # gap cover: only with a loan or lease and collision; likelier on a lease, and when more was borrowed
         self.assertFalse(v.has_gap[~fin | ~v.has_coll.to_numpy()].any())
         self.assertGreater(v.has_gap[lease].mean(), v.has_gap[fin & ~lease].mean())

@@ -1,101 +1,101 @@
 payment_id,claim_feature_id,claim_id,payment_date,payment_type,transaction_type,amount,payee_type,payee_name,vendor_id,payment_method,check_number,payment_status,cleared_date,approved_by_employee_id
-371822,248612,156335,2021-03-15,Loss,Final Payment,6128.71,Other Insurer,Guardian Indemnity Insurance,1921,Check,3418207,Cleared,2021-03-26,66
-371890,248683,156335,2021-03-15,Loss,Final Payment,97.66,Insured,Michael Ueda,,Check,3418208,Cleared,2021-03-19,66
-372132,248653,156335,2021-03-17,Expense,A&O Expense,149.04,Vendor,Blackhawk Appraisal Service,379,EFT,,Cleared,2021-03-18,66
-379994,252805,158954,2021-05-12,Expense,A&O Expense,378.33,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-05-13,46
-380125,254333,159814,2021-05-13,Expense,A&O Expense,218.93,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-05-14,36
-381100,254333,159814,2021-05-20,Loss,Final Payment,2626.27,Vendor,Montalvo's Auto Body,976,EFT,,Cleared,2021-05-24,36
-384019,252805,158954,2021-06-09,Loss,Final Payment,13066.98,Vendor,Aurora Collision Center,1699,EFT,,Cleared,2021-06-10,30
-384165,254294,159814,2021-06-10,Loss,Final Payment,6554.92,Other Insurer,Compass Mutual Insurance Company,2533,EFT,,Cleared,2021-06-11,36
-386882,257506,161814,2021-06-30,Loss,Final Payment,1118.62,Claimant,Christie Rogers,,Check,3418209,Cleared,2021-07-20,38
-387705,258959,162705,2021-07-06,Loss,Final Payment,94.48,Vendor,Summit Towing Service,346,EFT,,Cleared,2021-07-07,66
-388532,259763,163219,2021-07-12,Expense,A&O Expense,680.08,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-07-13,46
-388808,259763,163219,2021-07-14,Loss,Final Payment,103.79,Insured,Susan Worthen,,EFT,,Cleared,2021-07-15,46
-389609,258885,162705,2021-07-20,Expense,A&O Expense,250.5,Vendor,Fox Valley Claims Services,1917,EFT,,Cleared,2021-07-21,66
-389696,260456,163618,2021-07-20,Expense,A&O Expense,318.42,Vendor,Blackhawk Appraisal Service,379,EFT,,Cleared,2021-07-21,36
-389819,260505,163618,2021-07-21,Loss,Final Payment,100.0,Vendor,Wire Towing,226,EFT,,Cleared,2021-07-22,36
-390697,260456,163618,2021-07-27,Loss,Final Payment,2989.42,Vendor,Allied Auto Rebuilders,444,EFT,,Cleared,2021-07-28,36
-392705,261922,164522,2021-08-10,Loss,Final Payment,100.0,Insured,Mike Rutherford,,EFT,,Cleared,2021-08-11,32
-392967,262399,164522,2021-08-12,Expense,A&O Expense,244.86,Vendor,Husted Adjusting Company,1375,EFT,,Cleared,2021-08-13,32
-393036,262526,164887,2021-08-12,Expense,A&O Expense,331.24,Vendor,Central Appraisal Service,2404,EFT,,Cleared,2021-08-16,114
-393600,262526,164887,2021-08-16,Loss,Final Payment,4066.15,Vendor,Blackhawk Collision Repair,1883,EFT,,Cleared,2021-08-17,114
-393710,261895,164522,2021-08-17,Expense,A&O Expense,156.34,Vendor,Husted Adjusting Company,1375,Check,3418210,Cleared,2021-08-25,32
-393786,263590,165588,2021-08-17,Loss,Final Payment,100.0,Vendor,King Towing,2292,EFT,,Cleared,2021-08-18,38
-394035,263542,165561,2021-08-19,Expense,A&O Expense,224.33,Vendor,Navarro Adjusting Company,1423,EFT,,Cleared,2021-08-20,139
-394594,262511,164887,2021-08-23,Expense,A&O Expense,366.72,Vendor,Central Appraisal Service,2404,Check,3418211,Cleared,2021-08-26,114
-395018,262511,164887,2021-08-26,Loss,Final Payment,3324.64,Vendor,Frontier Auto Rebuilders,1387,Check,3418212,Cleared,2021-09-01,114
-395135,263558,165561,2021-08-27,Loss,Partial Payment,4327.22,Insured,Anthony Moore,,EFT,,Cleared,2021-08-30,139
-395559,263558,165561,2021-08-30,Expense,A&O Expense,174.38,Vendor,Navarro Adjusting Company,1423,EFT,,Cleared,2021-08-31,139
-395854,264444,166111,2021-09-01,Loss,Final Payment,966.33,Insured,Wesley Huynh,,EFT,,Cleared,2021-09-02,34
-395943,264416,166111,2021-09-02,Loss,Partial Payment,457.69,Claimant,Maria Barajas,,EFT,,Cleared,2021-09-07,34
-396000,264516,166166,2021-09-02,Expense,A&O Expense,311.38,Vendor,Lakeland Appraisal Service,1444,Check,3418213,Cleared,2021-09-09,40
-396054,265207,166589,2021-09-02,Loss,Final Payment,1615.87,Insured,Thomas Allen,,EFT,,Cleared,2021-09-03,155
-396138,265207,166589,2021-09-03,Expense,A&O Expense,292.78,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-09-07,155
-396672,264416,166111,2021-09-07,Expense,A&O Expense,119.26,Vendor,Reliable Claims Services,1285,EFT,,Cleared,2021-09-08,34
-396748,264545,166166,2021-09-07,Loss,Final Payment,300.0,Vendor,Liberty Rent-A-Car,1561,EFT,,Cleared,2021-09-08,40
-396863,265736,166890,2021-09-08,Loss,Final Payment,3784.3,Vendor,Watkins & Sons Collision,2820,EFT,,Cleared,2021-09-09,69
-397867,263558,165561,2021-09-15,Loss,Final Payment,573.78,Insured,Anthony Moore,,EFT,,Cleared,2021-09-16,139
-398130,266479,167385,2021-09-17,Expense,A&O Expense,481.29,Vendor,Lakeland Appraisal Service,1444,Check,3418214,Cleared,2021-09-22,38
-398514,266479,167385,2021-09-20,Loss,Partial Payment,3228.82,Vendor,Taylor's Auto Body,2497,Check,3418215,Cleared,2021-09-23,38
-398629,266600,167454,2021-09-21,Expense,A&O Expense,190.42,Vendor,Capitol Appraisal Service,1811,EFT,,Cleared,2021-09-23,69
-398695,267112,167753,2021-09-21,Expense,A&O Expense,338.8,Vendor,Cornerstone Claims Services,1463,EFT,,Cleared,2021-09-23,46
-398751,264416,166111,2021-09-22,Loss,Final Payment,2689.7,Claimant,Maria Barajas,,EFT,,Cleared,2021-09-24,34
-398803,266069,167130,2021-09-22,Expense,A&O Expense,182.03,Vendor,Cornerstone Claims Services,1463,EFT,,Cleared,2021-09-23,46
-398848,267125,167753,2021-09-22,Expense,A&O Expense,303.68,Vendor,Cornerstone Claims Services,1463,EFT,,Cleared,2021-09-24,46
-398881,266110,167130,2021-09-23,Loss,Partial Payment,2021.41,Insured,Michael Bauer,,EFT,,Cleared,2021-09-27,46
-398904,266343,167317,2021-09-23,Expense,A&O Expense,142.57,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-09-24,66
-398932,266479,167385,2021-09-23,Loss,Final Payment,2528.2,Vendor,Taylor's Auto Body,2497,Check,3418216,Cleared,2021-09-28,38
-398965,267052,167722,2021-09-23,Expense,A&O Expense,256.97,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-09-27,36
-398996,267166,167780,2021-09-23,Loss,Partial Payment,421.58,Vendor,Glendale Heights Community Medical Group,1569,EFT,,Cleared,2021-09-27,34
-399016,260478,163618,2021-09-24,Loss,Final Payment,210.0,Vendor,Liberty Rent-A-Car,1561,EFT,,Cleared,2021-09-27,36
-399036,264516,166166,2021-09-24,Loss,Partial Payment,1625.82,Insured,Jeffrey Taylor,,EFT,,Cleared,2021-09-27,40
-399065,267067,167722,2021-09-24,Loss,Partial Payment,771.77,Vendor,Cohen Chiropractic,311,Check,3418217,Cleared,2021-10-06,36
-399095,267176,167780,2021-09-24,Expense,A&O Expense,253.18,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-09-27,34
-399117,267363,167911,2021-09-24,Expense,A&O Expense,156.82,Vendor,Blackhawk Appraisal Service,379,EFT,,Cleared,2021-09-27,34
-399137,267410,167962,2021-09-24,Expense,A&O Expense,336.05,Vendor,Navarro Adjusting Company,1423,EFT,,Cleared,2021-09-27,155
-399448,267067,167722,2021-09-27,Loss,Partial Payment,178.73,Vendor,Cohen Chiropractic,311,Check,3418218,Cleared,2021-09-30,36
-399509,267176,167780,2021-09-27,Loss,Final Payment,3861.11,Insured,Dora Lovvorn,,Check,3418219,Cleared,2021-10-19,34
-399572,267382,167933,2021-09-27,Loss,Partial Payment,758.14,Vendor,Lakeshore Auto Rebuilders,466,EFT,,Cleared,2021-09-28,36
-399605,265697,166890,2021-09-28,Expense,A&O Expense,360.17,Vendor,Reliable Claims Services,1285,EFT,,Cleared,2021-09-30,69
-399625,267125,167753,2021-09-28,Loss,Final Payment,2300.05,Insured,Michelle Tune,,Check,3418220,Cleared,2021-10-27,46
-399656,267382,167933,2021-09-28,Loss,Final Payment,363.65,Vendor,Lakeshore Auto Rebuilders,466,EFT,,Cleared,2021-09-29,36
-399685,267382,167933,2021-09-28,Expense,A&O Expense,120.89,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-09-29,36
-399716,267410,167962,2021-09-28,Loss,Partial Payment,1985.62,Insured,Ruby Carey,,Check,3418221,Voided,,155
-399760,263542,165561,2021-09-29,Loss,Final Payment,2678.46,Vendor,Sterling Auto Rebuilders,2789,EFT,,Cleared,2021-09-30,139
-399824,266493,167385,2021-09-29,Loss,Partial Payment,5204.0,Vendor,Ferrer & Sons Collision,589,Check,3418222,Cleared,2021-10-05,38
-399866,267067,167722,2021-09-29,Loss,Final Payment,49.5,Vendor,Cohen Chiropractic,311,Check,3418223,Cleared,2021-10-04,36
-399906,266405,167317,2021-09-30,Loss,Final Payment,100.0,Vendor,Thompson Towing,722,Check,3418224,Cleared,2021-10-08,66
-399927,267052,167722,2021-09-30,Loss,Final Payment,3242.39,Claimant,Arturo Ibarra,,Check,3418225,Cleared,2021-10-06,36
-399957,267078,167722,2021-09-30,Loss,Partial Payment,30217.08,Vendor,Galvan & Sons Collision,1132,Check,3418226,Cleared,2021-10-05,67
-399975,267197,167806,2021-09-30,Loss,Final Payment,3810.71,Insured,James Bustamante,,EFT,,Cleared,2021-10-01,97
-400001,267410,167962,2021-09-30,Loss,Void,-1985.62,Insured,Ruby Carey,,Check,3418221,Voided,,155
-400024,267410,167962,2021-09-30,Loss,Reissue,1985.62,Insured,Ruby Carey,,Check,3418227,Cleared,2021-10-15,155
-400045,263661,165633,2021-10-01,Loss,Final Payment,3233.81,Other Insurer,Heartland Mutual Insurance Company,2001,EFT,,Cleared,2021-10-05,69
-400064,264516,166166,2021-10-01,Loss,Final Payment,150.82,Insured,Jeffrey Taylor,,EFT,,Cleared,2021-10-04,40
-400088,266110,167130,2021-10-01,Loss,Final Payment,175.85,Insured,Michael Bauer,,EFT,,Cleared,2021-10-05,46
-400105,266562,167454,2021-10-01,Loss,Final Payment,2544.09,Other Insurer,Heartland Mutual Insurance Company,2001,EFT,,Cleared,2021-10-05,69
-400126,267093,167722,2021-10-01,Loss,Final Payment,89.2,Vendor,Beacon Towing Service,1674,EFT,,Cleared,2021-10-04,36
-400147,267166,167780,2021-10-01,Loss,Partial Payment,286.7,Vendor,Glendale Heights Community Medical Group,1569,EFT,,Cleared,2021-10-04,34
-400166,267410,167962,2021-10-01,Loss,Final Payment,772.44,Insured,Ruby Carey,,Check,3418228,Cleared,2021-10-07,155
-400482,266343,167317,2021-10-04,Loss,Final Payment,8754.93,Claimant,Cody Farnsworth,,EFT,,Cleared,2021-10-06,66
-400519,267154,167780,2021-10-04,Expense,A&O Expense,242.27,Vendor,Lakeland Appraisal Service,1444,EFT,,Cleared,2021-10-05,34
-400566,267363,167911,2021-10-04,Loss,Final Payment,7630.82,Insured,Stephen Howell,,Check,3418229,Cleared,2021-10-08,34
-400645,267197,167806,2021-10-05,Expense,A&O Expense,239.51,Vendor,Capitol Appraisal Service,1811,EFT,,Cleared,2021-10-06,97
-400718,268411,168621,2021-10-05,Loss,Final Payment,98.0,Vendor,Chicago Towing & Recovery,2161,EFT,,Cleared,2021-10-07,40
-400833,267568,168085,2021-10-06,Expense,A&O Expense,178.72,Vendor,Reliable Claims Services,1285,EFT,,Cleared,2021-10-07,98
-400916,266493,167385,2021-10-07,Loss,Final Payment,30.28,Vendor,Ferrer & Sons Collision,589,Check,3418230,Cleared,2021-10-13,38
-400944,267078,167722,2021-10-07,Expense,A&O Expense,320.32,Vendor,Lakeland Appraisal Service,1444,Check,3418231,Cleared,2021-10-13,36
-400967,267154,167780,2021-10-07,Loss,Partial Payment,756.34,Other Insurer,Central Indemnity Insurance,617,Check,3418232,Cleared,2021-10-14,34
-400993,267208,167806,2021-10-07,Loss,Final Payment,100.0,Vendor,Liberty Towing Service,511,EFT,,Cleared,2021-10-08,97
-401017,268487,168646,2021-10-07,Loss,Partial Payment,2294.7,Vendor,Shutter & Sons Collision,1760,EFT,,Cleared,2021-10-08,36
-401055,267620,168085,2021-10-08,Expense,A&O Expense,152.05,Vendor,Reliable Claims Services,1285,Check,3418233,Cleared,2021-10-18,98
-401113,268498,168663,2021-10-08,Expense,A&O Expense,146.37,Vendor,Husted Adjusting Company,1375,EFT,,Cleared,2021-10-12,60
-401160,268577,168746,2021-10-08,Expense,A&O Expense,457.55,Vendor,Husted Adjusting Company,1375,EFT,,Cleared,2021-10-12,98
-401646,267225,167828,2021-10-12,Loss,Final Payment,345.97,Vendor,Shutter & Sons Collision,1760,EFT,,Cleared,2021-10-13,46
-401680,268360,168605,2021-10-12,Expense,A&O Expense,290.06,Vendor,Cornerstone Claims Services,1463,EFT,,Cleared,2021-10-13,29
-401718,268577,168746,2021-10-12,Loss,Final Payment,1669.56,Vendor,Ferrer & Sons Collision,589,EFT,,Cleared,2021-10-14,98
-401734,268683,168796,2021-10-12,Loss,Final Payment,968.65,Other Insurer,Central Indemnity Insurance,617,EFT,,Cleared,2021-10-13,29
-401764,268704,168796,2021-10-12,Expense,A&O Expense,250.73,Vendor,Blackhawk Appraisal Service,379,EFT,,Cleared,2021-10-14,29
-401868,268755,168855,2021-10-13,Loss,Partial Payment,123.08,Vendor,Lakeshore Orthopedics,2784,EFT,,Cleared,2021-10-14,40
-401935,265697,166890,2021-10-14,Loss,Final Payment,3782.29,Other Insurer,Heartland Mutual Insurance Company,2001,Check,3418234,Cleared,2021-10-29,69
-401954,267154,167780,2021-10-14,Loss,Final Payment,1396.84,Other Insurer,Central Indemnity Insurance,617,Check,3418235,Cleared,2021-10-26,34
+364826,242907,153171,2021-02-12,Expense,A&O Expense,394.13,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-02-16,140
+367350,242907,153171,2021-03-02,Loss,Final Payment,10428.91,Insured,Judith Leblanc,,Check,3418207,Cleared,2021-03-11,80
+368189,242863,153171,2021-03-08,Expense,A&O Expense,143.37,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-03-09,140
+368461,245765,154957,2021-03-10,Loss,Partial Payment,2543.53,Insured,Ernest Ramirez,,Check,3418208,Cleared,2021-03-18,55
+369188,245765,154957,2021-03-15,Expense,A&O Expense,284.15,Vendor,Capitol Appraisal Service,1899,EFT,,Cleared,2021-03-16,55
+369313,245729,154957,2021-03-16,Expense,A&O Expense,230.83,Vendor,Capitol Appraisal Service,1899,Check,3418209,Cleared,2021-03-19,55
+370320,245806,154957,2021-03-23,Loss,Final Payment,330.0,Insured,Ernest Ramirez,,Check,3418210,Cleared,2021-04-06,55
+370732,245729,154957,2021-03-26,Loss,Final Payment,10566.35,Vendor,Heritage Collision Repair,1093,Check,3418211,Cleared,2021-04-01,32
+371169,245765,154957,2021-03-29,Loss,Final Payment,914.78,Insured,Ernest Ramirez,,Check,3418212,Cleared,2021-04-02,55
+372717,242863,153171,2021-04-09,Loss,Final Payment,17296.83,Other Insurer,Parkside Indemnity Insurance,2851,EFT,,Cleared,2021-04-12,80
+375686,250927,158266,2021-04-30,Expense,A&O Expense,139.29,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-05-04,48
+377370,250962,158266,2021-05-12,Expense,A&O Expense,368.09,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-05-14,48
+379184,252490,159227,2021-05-25,Expense,A&O Expense,253.18,Vendor,Compass Appraisal Service,1446,Check,3418213,Cleared,2021-05-28,44
+379444,250987,158266,2021-05-27,Loss,Final Payment,150.0,Vendor,Liberty Rent-A-Car,1466,EFT,,Cleared,2021-05-28,48
+379525,252429,159227,2021-05-27,Loss,Final Payment,2549.48,Other Insurer,North Shore Mutual Insurance Company,2503,EFT,,Cleared,2021-05-28,44
+379589,250962,158266,2021-05-28,Loss,Final Payment,1435.12,Vendor,Williams & Sons Collision,2747,EFT,,Cleared,2021-06-01,48
+379647,253559,159967,2021-05-28,Expense,A&O Expense,180.25,Vendor,Lakeland Appraisal Service,1881,Check,3418214,Cleared,2021-06-07,37
+380170,253590,159967,2021-06-01,Loss,Partial Payment,294.74,Insured,Anna Santos,,Check,3418215,Cleared,2021-06-14,37
+380302,253590,159967,2021-06-02,Loss,Final Payment,4826.25,Insured,Anna Santos,,Check,3418216,Cleared,2021-06-24,37
+380614,253559,159967,2021-06-04,Loss,Partial Payment,1359.49,Claimant,Eddie Person,,Check,3418217,Cleared,2021-06-14,37
+381174,253559,159967,2021-06-08,Loss,Partial Payment,94.76,Claimant,Eddie Person,,Check,3418218,Cleared,2021-06-17,37
+381597,253559,159967,2021-06-11,Loss,Final Payment,3211.57,Claimant,Eddie Person,,Check,3418219,Cleared,2021-06-29,37
+382029,252463,159227,2021-06-14,Loss,Partial Payment,1526.54,Vendor,Union Imaging Center,1773,EFT,,Cleared,2021-06-15,44
+382169,253313,159764,2021-06-15,Loss,Final Payment,4267.05,Vendor,Parkside Collision Repair,2785,EFT,,Cleared,2021-06-16,44
+383948,255311,161046,2021-06-28,Loss,Final Payment,1316.08,Other Insurer,Guardian Indemnity Insurance,441,Check,3418220,Cleared,2021-07-02,44
+384103,252463,159227,2021-06-29,Loss,Partial Payment,443.09,Vendor,Union Imaging Center,1773,EFT,,Cleared,2021-06-30,44
+384410,255249,161046,2021-07-01,Loss,Partial Payment,400.0,Claimant,Jessica Rodriguez,,Check,3418221,Cleared,2021-07-08,44
+386361,252463,159227,2021-07-15,Loss,Final Payment,30.37,Vendor,Union Imaging Center,1773,EFT,,Cleared,2021-07-19,44
+386441,252463,159227,2021-07-15,Expense,DCC Expense,147.38,Vendor,Lakeshore Records Retrieval,1311,EFT,,Cleared,2021-07-16,44
+388157,256697,161939,2021-07-27,Loss,Final Payment,94.48,Insured,Jorge Diaz,,Check,3418222,Cleared,2021-08-06,45
+389436,260273,164161,2021-08-05,Loss,Final Payment,3324.64,Claimant,Rebecca Frazier,,EFT,,Cleared,2021-08-06,158
+390142,260273,164161,2021-08-10,Expense,A&O Expense,223.51,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-08-11,158
+392392,255249,161046,2021-08-26,Loss,Final Payment,688.89,Claimant,Jessica Rodriguez,,Check,3418223,Cleared,2021-09-29,44
+392518,262202,165404,2021-08-27,Expense,A&O Expense,413.49,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-08-31,37
+393087,255249,161046,2021-08-31,Expense,DCC Expense,134.06,Vendor,Blackhawk Medical Examiners,2719,EFT,,Cleared,2021-09-01,44
+393356,260305,164161,2021-09-02,Loss,Partial Payment,2790.44,Insured,Stephanie Melamed,,EFT,,Cleared,2021-09-03,158
+394218,262938,165866,2021-09-08,Expense,A&O Expense,167.14,Vendor,Lakeland Appraisal Service,1881,Check,3418224,Cleared,2021-09-15,96
+394325,262202,165404,2021-09-09,Loss,Final Payment,966.33,Vendor,Piggott's Auto Body,3,EFT,,Cleared,2021-09-13,37
+394375,263411,166154,2021-09-09,Expense,A&O Expense,224.33,Vendor,Husted Adjusting Company,1170,Check,3418225,Cleared,2021-09-14,140
+394422,263425,166154,2021-09-09,Expense,A&O Expense,252.88,Vendor,Husted Adjusting Company,1170,EFT,,Cleared,2021-09-10,140
+395065,263411,166154,2021-09-14,Loss,Final Payment,3782.29,Claimant,Alicia Jimenez,,Check,3418226,Cleared,2021-09-23,140
+395159,259957,163987,2021-09-15,Expense,DCC Expense,105.06,Vendor,Frontier Records Retrieval,2185,Check,3418227,Cleared,2021-09-20,158
+395244,262938,165866,2021-09-15,Loss,Final Payment,1498.25,Insured,Barry Catalano,,EFT,,Cleared,2021-09-16,96
+395361,264358,166750,2021-09-16,Expense,A&O Expense,152.31,Vendor,Blackhawk Appraisal Service,1282,EFT,,Cleared,2021-09-17,44
+395451,260305,164161,2021-09-17,Expense,A&O Expense,174.38,Vendor,Lakeland Appraisal Service,1881,Check,3418228,Cleared,2021-09-27,158
+395481,262745,165749,2021-09-17,Expense,A&O Expense,401.41,Vendor,Lakeland Appraisal Service,1881,Check,3418229,Cleared,2021-09-24,37
+395519,264239,166705,2021-09-17,Loss,Partial Payment,4342.65,Vendor,Ferrer & Sons Collision,1021,Check,3418230,Cleared,2021-09-23,44
+395549,264239,166705,2021-09-17,Expense,A&O Expense,265.31,Vendor,Cornerstone Claims Services,1942,Check,3418231,Cleared,2021-09-23,44
+395937,264026,166559,2021-09-20,Loss,Final Payment,2197.26,Insured,Michael Bauer,,EFT,,Cleared,2021-09-22,26
+396064,264822,167009,2021-09-21,Loss,Final Payment,32624.28,Vendor,Keystone Auto Rebuilders,588,EFT,,Cleared,2021-09-23,80
+396155,264194,166673,2021-09-22,Expense,A&O Expense,168.46,Vendor,Lakeland Appraisal Service,1881,Check,3418232,Cleared,2021-09-27,140
+396225,264834,167009,2021-09-22,Loss,Final Payment,89.2,Insured,Edward New,,EFT,,Cleared,2021-09-23,41
+396284,263425,166154,2021-09-23,Loss,Final Payment,3784.3,Insured,Tyra Thomas,,Check,3418233,Cleared,2021-10-05,140
+396330,263985,166559,2021-09-23,Expense,A&O Expense,259.92,Vendor,Capitol Appraisal Service,1899,Check,3418234,Cleared,2021-09-29,26
+396368,264239,166705,2021-09-23,Loss,Partial Payment,503.03,Vendor,Ferrer & Sons Collision,1021,Check,3418235,Cleared,2021-09-28,44
+396811,264218,166705,2021-09-27,Expense,A&O Expense,324.18,Vendor,Cornerstone Claims Services,1942,EFT,,Cleared,2021-09-28,44
+396832,264276,166705,2021-09-27,Loss,Final Payment,440.0,Insured,Anthony Smith,,Check,3418236,Cleared,2021-10-19,44
+396847,264805,167009,2021-09-27,Loss,Partial Payment,62.54,Insured,Edward New,,EFT,,Cleared,2021-09-28,41
+396867,264822,167009,2021-09-27,Expense,A&O Expense,248.48,Vendor,Husted Adjusting Company,1170,EFT,,Cleared,2021-09-28,41
+396889,264980,167122,2021-09-27,Expense,A&O Expense,110.3,Vendor,Navarro Adjusting Company,1109,Check,3418237,Cleared,2021-10-01,96
+396915,265437,167431,2021-09-27,Expense,A&O Expense,248.39,Vendor,Blackhawk Appraisal Service,1282,EFT,,Cleared,2021-09-28,140
+396939,265452,167431,2021-09-27,Loss,Final Payment,100.0,Vendor,Allied Towing Service,2322,EFT,,Cleared,2021-09-29,140
+396971,264194,166673,2021-09-28,Loss,Final Payment,5390.32,Insured,Deanna Williams,,EFT,,Cleared,2021-09-30,140
+397017,264934,167076,2021-09-28,Loss,Final Payment,2925.16,Vendor,Great Lakes Collision Repair,1145,EFT,,Cleared,2021-09-30,48
+397060,265404,167407,2021-09-28,Expense,A&O Expense,231.43,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-09-30,45
+397095,264792,167009,2021-09-29,Expense,A&O Expense,211.25,Vendor,Husted Adjusting Company,1170,EFT,,Cleared,2021-09-30,41
+397129,264850,167042,2021-09-29,Expense,A&O Expense,158.59,Vendor,Compass Appraisal Service,1446,Check,3418238,Cleared,2021-10-06,96
+397155,265173,167221,2021-09-29,Expense,A&O Expense,487.49,Vendor,Fox Valley Claims Services,2918,Check,3418239,Cleared,2021-10-05,79
+397196,265437,167431,2021-09-29,Loss,Final Payment,5372.18,Claimant,Christopher Roman,,Check,3418240,Cleared,2021-10-12,140
+397247,264918,167076,2021-09-30,Loss,Final Payment,3410.7,Vendor,Denise's Auto Body,1249,EFT,,Cleared,2021-10-01,48
+397308,265380,167388,2021-09-30,Expense,A&O Expense,468.46,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-10-01,37
+397861,264709,166967,2021-10-04,Loss,Final Payment,4129.1,Vendor,Schaumburg Collision Center,618,EFT,,Cleared,2021-10-06,63
+397902,264899,167059,2021-10-04,Loss,Partial Payment,632.04,Vendor,Heritage Imaging Center,814,EFT,,Cleared,2021-10-06,37
+397941,266127,167857,2021-10-04,Loss,Final Payment,100.0,Vendor,Chicago Towing & Recovery,1098,EFT,,Cleared,2021-10-05,55
+397980,260232,164161,2021-10-05,Loss,Final Payment,1200.0,Claimant and Attorney,"Brett Jacobson and Ogrady & Russell, P.C.",458,Check,3418241,Cleared,2021-10-08,158
+398018,260232,164161,2021-10-05,Expense,DCC Expense,261.32,Vendor,Calumet Records Retrieval,1479,EFT,,Cleared,2021-10-07,158
+398059,265404,167407,2021-10-05,Loss,Final Payment,7704.03,Claimant,Phillip Zurita,,Check,3418242,Cleared,2021-10-14,45
+398098,266120,167857,2021-10-05,Expense,A&O Expense,214.31,Vendor,Husted Adjusting Company,1170,Check,3418243,Cleared,2021-10-08,55
+398137,262166,165404,2021-10-06,Loss,Final Payment,3147.39,Vendor,Evergreen Auto Rebuilders,113,EFT,,Cleared,2021-10-07,37
+398168,264967,167110,2021-10-06,Expense,A&O Expense,344.89,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-10-07,125
+398207,266083,167833,2021-10-06,Expense,A&O Expense,326.07,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-10-07,158
+398238,266259,167925,2021-10-06,Expense,A&O Expense,374.24,Vendor,Blackhawk Appraisal Service,1282,EFT,,Cleared,2021-10-07,55
+398275,260023,163987,2021-10-07,Loss,Final Payment,9500.0,Claimant,Katherine Noyes,,Check,3418244,Cleared,2021-10-20,158
+398301,264899,167059,2021-10-07,Loss,Final Payment,236.1,Vendor,Heritage Imaging Center,814,EFT,,Cleared,2021-10-08,37
+398328,265380,167388,2021-10-07,Loss,Final Payment,8446.88,Insured,Amanda Gattis,,EFT,,Cleared,2021-10-08,37
+398359,265907,167713,2021-10-07,Expense,A&O Expense,119.41,Vendor,Central Appraisal Service,2745,EFT,,Cleared,2021-10-08,140
+398383,266120,167857,2021-10-07,Loss,Final Payment,5271.32,Insured,Derrick Parker,,EFT,,Cleared,2021-10-08,55
+398402,266292,167950,2021-10-07,Expense,A&O Expense,180.37,Vendor,Navarro Adjusting Company,1109,EFT,,Cleared,2021-10-12,72
+398427,264218,166705,2021-10-08,Loss,Final Payment,5757.02,Claimant,Samuel Velez,,Check,3418245,Cleared,2021-11-09,44
+398462,264868,167042,2021-10-08,Loss,Partial Payment,1710.09,Insured,Michelle Tune,,Check,3418246,Cleared,2021-10-27,96
+398476,264970,167110,2021-10-08,Loss,Final Payment,100.0,Insured,James Bustamante,,EFT,,Cleared,2021-10-12,125
+398505,265445,167431,2021-10-08,Expense,A&O Expense,465.34,Vendor,Blackhawk Appraisal Service,1282,EFT,,Cleared,2021-10-13,140
+398521,266083,167833,2021-10-08,Loss,Final Payment,947.68,Vendor,Central Collision Repair,75,EFT,,Cleared,2021-10-13,158
+398544,266106,167857,2021-10-08,Expense,A&O Expense,89.56,Vendor,Husted Adjusting Company,1170,EFT,,Cleared,2021-10-13,55
+399006,266029,167801,2021-10-12,Expense,A&O Expense,224.0,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-10-13,37
+399052,266444,168033,2021-10-12,Loss,Final Payment,2630.57,Insured,Amanda Johnson,,EFT,,Cleared,2021-10-14,48
+399100,266492,168076,2021-10-12,Expense,A&O Expense,351.94,Vendor,Lakeland Appraisal Service,1881,EFT,,Cleared,2021-10-13,140
+399152,264239,166705,2021-10-13,Loss,Final Payment,388.6,Vendor,Ferrer & Sons Collision,1021,Check,3418247,Cleared,2021-10-21,44
+399205,266094,167833,2021-10-13,Loss,Final Payment,3560.62,Insured,Orlando Rodriguez,,Check,3418248,Cleared,2021-10-22,158
+399249,267015,168396,2021-10-13,Loss,Final Payment,100.0,Insured,Cassandra Reeves,,Check,3418249,Cleared,2021-10-20,79
