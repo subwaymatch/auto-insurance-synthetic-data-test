@@ -97,7 +97,12 @@ def _rental_means() -> np.ndarray:
 
 
 RENTAL_MEAN = _rental_means()
-TOW_MEAN = float(np.minimum(C.TOW_COST["median"] * np.exp(C.TOW_COST["sigma"] * ZG), C.TOWING_LIMIT).mean())
+def tow_cost(z) -> np.ndarray:
+    """What a tow costs, for standard normal draws z (config.TOW_COST): lognormal, never less than the hook-up charge."""
+    return np.maximum(C.TOW_COST["median"] * np.exp(C.TOW_COST["sigma"] * np.asarray(z)), C.TOW_COST["least"])
+
+
+TOW_MEAN = float(np.minimum(tow_cost(ZG), C.TOWING_LIMIT).mean())
 
 
 # ---------------------------------------------------------------------------- drivers and vehicles
@@ -146,7 +151,9 @@ def actual_cash_value(msrp, model_year, day, cal: Calendar, level_day=None, fact
     # the used-car market against the new-car prices the model year was sold at, felt fully from a year old
     new = np.interp(model_year, list(C.NEW_VEHICLE_PRICE_LEVEL), list(C.NEW_VEHICLE_PRICE_LEVEL.values()))
     level = 1 + (level / new - 1) * np.minimum(age, 1.0)
-    return np.maximum(np.asarray(msrp) * np.minimum(resid * level, C.NEW_VALUE_CAP) * factor, C.MIN_VEHICLE_VALUE)
+    # (the car's own condition and mileage move it within the cap: no used car is worth more than NEW_VALUE_CAP times
+    # its price new, however clean and little driven)
+    return np.maximum(np.asarray(msrp) * np.minimum(resid * level * factor, C.NEW_VALUE_CAP), C.MIN_VEHICLE_VALUE)
 
 
 # ---------------------------------------------------------------------------- one car against its model year
@@ -1066,6 +1073,8 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
             add("UMPD", ids[kept], gross[kept], pays[kept], unpaid_[kept], total=whole[kept],
                 salvage=np.where(whole, np.minimum(salvage_value, pays), 0.0)[kept],
                 cap=np.maximum(np.minimum(c["acv"][vi], U["limit"]) - U["deductible"], 0.0)[kept])
+            # a repair paid under it keeps the car in the shop, as a collision repair does (it has no rental cover)
+            in_shop(len(feats) - 1, kept, kept & (pays > 0), whole, np.zeros(len(vi)), z)
             settled = settled | (kept & whole)
         w = total & ~settled
         wreck(vi[w], day[w], ids[w])
@@ -1113,7 +1122,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
 
     def tow(ids, vi, peril, share=None):
         m = c["has_tow"][vi] & happens(ids, "TOW", C.TOW_P.get(peril, 0.0))
-        cost = C.TOW_COST["median"] * np.exp(C.TOW_COST["sigma"] * rng.standard_normal(m.sum()))
+        cost = tow_cost(rng.standard_normal(m.sum()))
         paid, cwp = np.minimum(cost, C.TOWING_LIMIT), rng.random(m.sum()) < C.CWP["TOW"]
         back = 0.0 if share is None else np.where(cwp, 0.0, share[m] * paid)
         add("TOW", ids[m], cost, paid, cwp, subro=back, cap=C.TOWING_LIMIT)
@@ -1276,7 +1285,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         rented = np.zeros(len(vi))
         rented[paid_now] = rental(ids[paid_now], vi[paid_now], total[paid_now])
         in_shop(slot, keep, paid_now, total, rented)        # (a windshield is replaced in an hour or two: no days)
-        cost = C.TOW_COST["median"] * np.exp(C.TOW_COST["sigma"] * rng.standard_normal(towed.sum()))
+        cost = tow_cost(rng.standard_normal(towed.sum()))
         add("TOW", ids[towed], cost, np.minimum(cost, C.TOWING_LIMIT), rng.random(towed.sum()) < C.CWP["TOW"], cap=C.TOWING_LIMIT)
         w = total & ~(keep & paid_total)
         wreck(vi[w], day[w], ids[w])
@@ -1304,7 +1313,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
     vi = np.repeat(np.arange(c["n"]), side.poisson(lam))
     day = cal.sample_days(PERIL_GROUP["ROADSIDE"], c["s"][vi], c["x"][vi], side)
     ids = new_occurrences("ROADSIDE", vi, day, np.full(len(vi), -1), r=side)
-    cost = C.TOW_COST["median"] * np.exp(C.TOW_COST["sigma"] * side.standard_normal(len(vi)))
+    cost = tow_cost(side.standard_normal(len(vi)))
     add("TOW", ids, cost, np.minimum(cost, C.TOWING_LIMIT), side.random(len(vi)) < C.CWP["TOW"], cap=C.TOWING_LIMIT)
 
     # --- crashes with an excluded household member at the wheel (config.EXCLUDED): at fault, reported, and denied.
@@ -1320,7 +1329,9 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
             if len(vi) == 0:
                 continue
             day = cal.sample_days("crash", c["s"][vi], c["x"][vi], side)
-            ids = new_occurrences(peril, vi, day, np.full(len(vi), -1), at_fault=True, excl=c["excl"][vi], r=side)
+            # (an at-fault crash has the insured's share of fault, as a rated driver's does, whatever the claim's fate)
+            ids = new_occurrences(peril, vi, day, np.full(len(vi), -1), at_fault=True, excl=c["excl"][vi], r=side,
+                                  fault=fault_share(peril, len(vi), side))
             m = side.random(len(vi)) < p_pd
             add("PD", ids[m], np.zeros(m.sum()), np.zeros(m.sum()), np.ones(m.sum(), dtype=bool), cap=c["pd_lim"][vi[m]])
             m = c["has_coll"][vi] & (side.random(len(vi)) < C.P_FILE_COLL[peril])

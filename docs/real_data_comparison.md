@@ -140,8 +140,8 @@ products differ; §9).
 |---|---|---|
 | Market | Spain (inferred), euros | Chicago area, US dollars |
 | Years | Annual periods starting Nov 2015 to Nov 2018 | 1 Jan 2022 to 31 Dec 2026 |
-| Grain | One row per vehicle contract per annual period | 34 linked tables; rolled up to one row per policy term and vehicle |
-| Size | 105,555 rows, 53,502 contracts | 372,073 vehicle-terms, 43,368 policies, 175,457 vehicle-years |
+| Grain | One row per vehicle contract per annual period | 43 linked tables; rolled up to one row per policy term and vehicle |
+| Size | 105,555 rows, 53,502 contracts | 371,261 vehicle-terms, 43,368 policies, 175,390 vehicle-years |
 | Vehicles | 79% cars, 13% vans, 8% motorbikes, 1% agricultural | Private passenger cars and light trucks |
 | Terms | 12 months | 6 months (66% of exposure) or 12 months |
 | Used here | Passenger cars, periods starting by end of 2017: 46,376 rows, 45,197 vehicle-years | All vehicle-terms with exposure in the extract |

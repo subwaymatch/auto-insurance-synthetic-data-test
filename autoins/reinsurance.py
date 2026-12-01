@@ -7,7 +7,10 @@ end), so a reader can rebuild each figure:
   1 January and both covering losses that occur in the treaty year:
 
   - a quota share on the non-standard company: the reinsurer takes QUOTA_SHARE_CESSION of its earned premium
-    and of every payment and recovery on its claims, and pays a ceding commission on the premium;
+    and of every payment and recovery on its claims (but not of a stale cheque's void, reissue or remittance as
+    unclaimed property: HOUSEKEEPING), and pays a ceding commission on the premium. Its business is what that
+    company wrote: premium and claims follow the company of each policy term (policy_term.company_id), so a policy
+    moved to another company at a renewal cedes its earlier terms' claims as they were written;
   - a property catastrophe excess of loss for the three companies together: for each catastrophe event
     (`claim.catastrophe_id`) the reinsurer pays the group's losses above the retention, up to the limit, for a
     flat annual premium. The retention and limit are set each year from the premium in force when the treaty
@@ -55,6 +58,10 @@ CAT_RATE_ON_LINE = 0.10             # annual premium as a share of the limit
 TERM_FIGURES = 2                    # retention and limit are rounded to this many significant figures
 SETTLEMENT_DAY = 15                 # a month's account is settled on this day of the next month, or the next business
                                     # day (ASSUMED: monthly accounts, as the ledger pays commissions)
+# Payment rows that move a cheque, not a loss: a void and the reissue that replaces it, and the remittance of an
+# uncashed cheque to the State Treasurer after its void. The loss was ceded when the cheque was first issued; these
+# net to nothing and are not ceded (a check replacement or escheat is the bank reconciliation's, not a loss).
+HOUSEKEEPING = ["Void", "Reissue", "Unclaimed Property Remittance"]
 
 
 def share(cents, rate: float) -> np.ndarray:
@@ -96,7 +103,7 @@ def earned_by_month(P: Periods, T: dict) -> np.ndarray:
     eff = P.day(tx.effective_date)
     booked = accounting_day(eff, P.day(tx.processed_date))
     exp = P.day(T["policy_term"].set_index("policy_term_id").expiration_date.reindex(tx.policy_term_id))
-    tc, tm, wp = reserving.company_index(T, tx.policy_id), P.month_of(booked), _cents(tx.written_premium)
+    tc, tm, wp = reserving.company_index(T, tx.policy_term_id), P.month_of(booked), _cents(tx.written_premium)
     nc = len(reserving.companies(T))
     left = np.stack([np.bincount(tc, unearned(wp, eff, exp, booked, int(d)), nc) for d in np.r_[-1, P.month_end]], axis=1)
     keep = (tm >= 0) & (tm < P.n_months)
@@ -105,21 +112,31 @@ def earned_by_month(P: Periods, T: dict) -> np.ndarray:
     return (written - np.diff(left, axis=1)).astype(np.int64)
 
 
+def cancelled_by(tx: pd.DataFrame, booked: np.ndarray, d: int) -> np.ndarray:
+    """Which rows of the premium transactions `tx` belong to a term that stood cancelled at the end of day `d` as the
+    books then stood: its latest cancellation booked by then is not followed by a reinstatement booked by then (a
+    term cancelled for non-payment and reinstated is in force again from the reinstatement, with no lapse in cover)."""
+    kind, term = tx.transaction_type.to_numpy(), tx.policy_term_id.to_numpy()
+    last = lambda k: pd.Series(booked[(kind == k) & (booked <= d)], index=term[(kind == k) & (booked <= d)]) \
+        .groupby(level=0).max().reindex(term).fillna(-np.inf).to_numpy()
+    cancel, back = last("Cancellation"), last("Reinstatement")
+    return np.isfinite(cancel) & (back < cancel)
+
+
 def in_force_premium(P: Periods, T: dict, days) -> np.ndarray:
     """[day, company]: the annual premium, in cents, of the terms in force at the end of each of `days` as the books
-    stood then: new business and renewals booked and not expired, less the terms whose cancellation was booked."""
+    stood then: new business and renewals booked and not expired, less the terms then standing cancelled
+    (cancelled_by: a reinstated term counts again)."""
     tx, pol = T["premium_transaction"], T["policy"]
     eff = P.day(tx.effective_date)
     booked = accounting_day(eff, P.day(tx.processed_date))
     exp = P.day(T["policy_term"].set_index("policy_term_id").expiration_date.reindex(tx.policy_term_id))
-    kind, term = tx.transaction_type.to_numpy(), tx.policy_term_id.to_numpy()
-    gone = pd.Series(booked[kind == "Cancellation"], index=term[kind == "Cancellation"]).groupby(level=0).min() \
-        .reindex(term).fillna(np.iinfo(np.int64).max).to_numpy()
+    kind = tx.transaction_type.to_numpy()
     months = pd.Series(pol.term_months.to_numpy(), index=pol.policy_id.to_numpy()).reindex(tx.policy_id).to_numpy()
     annual = _cents(tx.written_premium) * 12 / months
-    tc, first, nc = reserving.company_index(T, tx.policy_id), np.isin(kind, ["New Business", "Renewal"]), len(reserving.companies(T))
+    tc, first, nc = reserving.company_index(T, tx.policy_term_id), np.isin(kind, ["New Business", "Renewal"]), len(reserving.companies(T))
     return np.stack([np.round(np.bincount(tc[on], annual[on], nc)).astype(np.int64)
-                     for on in (first & (booked <= d) & (exp > d) & (gone > d) for d in days)])
+                     for on in (first & (booked <= d) & (exp > d) & ~cancelled_by(tx, booked, d) for d in days)])
 
 
 def build(cfg: C.Config, cal, T: dict) -> dict:
@@ -167,9 +184,12 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
             for m in np.flatnonzero(np.diff(through)):
                 account(m, c, f"XOL-{y}")["premium"] = int(np.diff(through)[m])
 
-    # ---- claims: who cedes them, and to which treaty year
+    # ---- claims: who cedes them (the company of the term the loss happened in), and to which treaty year. A stale
+    # cheque voided and reissued, or voided and remitted to the State Treasurer as unclaimed property, changes no
+    # loss: the reinsurer shared in the payment when it was made, and the housekeeping rows are not ceded again
     clm, pay, res = T["claim"], T["claim_payment"], T["claim_reserve_transaction"]
-    claim = pd.DataFrame({"c": reserving.company_index(T, clm.policy_id), "loss": P.day(clm.loss_date),
+    pay = pay.assign(housekeeping=pay.transaction_type.isin(HOUSEKEEPING).to_numpy())
+    claim = pd.DataFrame({"c": reserving.company_index(T, clm.policy_term_id), "loss": P.day(clm.loss_date),
                           "event": clm.catastrophe_id.to_numpy()}, index=clm.claim_id.to_numpy())
 
     def rows_of(table, dates: str, cents: str) -> pd.DataFrame:
@@ -183,6 +203,7 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
         return out
 
     paid, held = rows_of(pay, "payment_date", "amount"), rows_of(res, "transaction_date", "change_amount")
+    paid = paid[~pay.housekeeping.to_numpy()[paid.row.to_numpy()]]
 
     # ---- the quota share: its part of every payment, and of the case and bulk reserves at each month end
     recoveries = []                                                                 # (day, order, treaty, company, payment row, event, cents)

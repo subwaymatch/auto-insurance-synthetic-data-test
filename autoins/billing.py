@@ -263,9 +263,10 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     held = since & (idue <= back[it])
     draft = eft.copy()                                  # billed to the bank account (the notices differ: _notices)
     final = np.where(held, back[it], np.where(since, np.maximum(final, back[it]), final))
+    # the bills paid on the reinstatement carry its fees; the later ones are paid, late or returned, as any others are
     fee2 = np.where(held, np.where(first_held & eft, RETURNED_PAYMENT_FEE, np.where(back[it] - idue > LATE_FEE_AFTER_DAYS, LATE_FEE, 0))
-                    + np.where(first_held, REINSTATEMENT_FEE, 0), np.where(since, 0, fee2))
-    returned &= ~since
+                    + np.where(first_held, REINSTATEMENT_FEE, 0), fee2)
+    returned &= ~held
     method = np.where(held, np.array(METHODS)[own[tp[it]]], method)
     settled = ~(never | (final > pc[it]))
     inv["late_fee"] = np.where(settled, fee2, 0)

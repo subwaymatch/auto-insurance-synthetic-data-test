@@ -1718,7 +1718,7 @@ def _moved(notice=None, force=None):
 
 
 class PairedRenewalTest(unittest.TestCase):
-    """The audits' paired fixtures, on one book (FIXTURE_SEED, 3,000 policies) run again with one claim's first notice moved
+    """The audits' paired fixtures, on one book (SEED, 3,000 policies) run again with one claim's first notice moved
     and, for the renewals, the customer's decision set. The tables are read before their keys are renumbered, so a
     policy is 1,000,001 plus its index and a vehicle or a term 1 plus its own.
 
@@ -1737,9 +1737,11 @@ class PairedRenewalTest(unittest.TestCase):
     renewal taken is written and billed as offered, its telematics discount included, whichever day after the renewal
     date the claim is reported, and its enrollment ends with the renewal."""
 
-    @staticmethod
-    def book(notice=None, force=None):
-        cfg = replace(C.Config(), n_policies=3000, seed=FIXTURE_SEED)
+    SEED = 9        # (a book with all three fixtures, each rare in 3,000 policies: FIXTURE_SEED has no retained wreck)
+
+    @classmethod
+    def book(cls, notice=None, force=None):
+        cfg = replace(C.Config(), n_policies=3000, seed=cls.SEED)
         with _moved(notice, force):
             ref = refdata.load(cfg)
             pop = population.build(cfg, ref)
@@ -1766,8 +1768,10 @@ class PairedRenewalTest(unittest.TestCase):
         c = terms[(terms.cancel_reason == "Insured Request") & (terms.cancel_known > terms.cancel_day)].drop(columns="offer_day")
         c = c.merge(off, left_on=["pol", "term"], right_on=["pol", "exp_term"])
         c = c[(c.cancel_known > c.offer_day) & (c.cancel_known <= c.eff) & (n_veh.reindex(c.pol).to_numpy() == 1)]
-        enrol = res.tele["enrol"]
-        in_prog = c.apply(lambda r: bool(((enrol.pol == r.pol) & (enrol.start < r.offer_day)).any()), axis=1).to_numpy()
+        enrol, scored = res.tele["enrol"], res.tele["scores"]
+        # (in the program on the offer day: enrolled before it, and the car scored for the renewal on it)
+        in_prog = c.apply(lambda r: bool(((enrol.pol == r.pol) & (enrol.start < r.offer_day)).any()
+                                         and ((scored.pol == r.pol) & (scored.e == r.offer_day)).any()), axis=1).to_numpy()
         before, after = c[c.cancel_day <= c.offer_day], c[(c.cancel_day > c.offer_day) & in_prog]
         assert len(before) and len(after), "no last-car cancellation to move"
         cls.c, cls.d = before.iloc[0], after.iloc[0]
@@ -2325,9 +2329,11 @@ class ClaimEconomicsTest(unittest.TestCase):
         days = occ.occ.map(feat.groupby("occ").repair_days.max()).fillna(0.0)
         rep = occ[days.to_numpy() > 0].assign(days=days[days.to_numpy() > 0])
         self.assertGreater(len(rep), 500)
-        # a repair is a paid collision or comprehensive feature that is not a total loss, never glass
+        # a repair is a paid collision, comprehensive or uninsured motorist property damage feature that is not a
+        # total loss, never glass
         shop = feat[feat.repair_days > 0]
-        self.assertTrue(shop.cvg.isin(["COLL", "COMP"]).all() and (shop.paid > 0).all() and not shop.total.any())
+        self.assertTrue(shop.cvg.isin(["COLL", "COMP", "UMPD"]).all() and (shop.paid > 0).all() and not shop.total.any())
+        self.assertTrue((shop.cvg == "UMPD").any())
         self.assertFalse(occ.peril[occ.occ.isin(shop.occ)].eq("GLASS").any())
         # a rental car is kept for the days of the repair
         rent = feat.loc[feat.cvg == "RENT", ["occ", "rent_days"]].merge(shop[["occ", "repair_days"]], on="occ")

@@ -173,7 +173,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     drv_end = np.where(removed_d >= 0, np.minimum(removed_d, pol_end[drv.pol.to_numpy()]), pol_end[drv.pol.to_numpy()])
     # the account at the latest status (the columns without `_now` are the policy as first written: the quote's)
     now = lambda c: pol[c + "_now"] if c + "_now" in pol else pol[c]
-    score = now("insurance_score")
+    # (the score of its last term, as the company: a score ordered for a renewal that was not taken, or that has not yet
+    # taken effect, was never rated on)
+    score = pd.Series(last.score.to_numpy(), index=pol.index) if "score" in last else now("insurance_score")
     T["policy"] = pd.DataFrame({
         "policy_id": polno(pol["pol"]), "location_id": z.location_id.to_numpy()[pol.zi],
         "mailing_zip_code": _mailing_zip(cfg, z, pol.zi.to_numpy()),
@@ -953,7 +955,9 @@ def _producers(cfg, ref, agencies: pd.DataFrame, appointed_day, pol: pd.DataFram
     male = R.random(len(a)) < 0.5
     appointed = np.asarray(appointed_day)[a]
     first_of_agency = np.r_[True, a[1:] != a[:-1]]
-    life = np.maximum(ref.cal.valuation_day - 60 - appointed, 0)
+    # (hired while the agency held its appointment: before the valuation date, and before any termination)
+    ends = agencies.terminated_day.to_numpy()[a] if "terminated_day" in agencies else np.full(len(a), population.NO_TERMINATION)
+    life = np.maximum(np.minimum(ref.cal.valuation_day - 60, ends - 1) - appointed, 0)
     start = np.where(first_of_agency, appointed, ref.cal.next_business(appointed + np.floor(R.random(len(a)) * life).astype(np.int64)))
     # an agency's first producer is its principal, whose name the agency often carries
     prod = pd.DataFrame(dict(producer=np.arange(len(a)), agency_id=agencies.agency_id.to_numpy()[a],

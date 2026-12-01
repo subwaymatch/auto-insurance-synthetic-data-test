@@ -179,6 +179,10 @@ def same_people(cfg: C.Config, ref, feats: pd.DataFrame, claims: pd.DataFrame, c
     same = np.arange(n)
     third, died, claim = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool), np.zeros(n, dtype=np.int64)
     third[who[outside(f)]] = True
+    # (the owner of property a car ran off the road into, a fence or a wall, is not followed across claims: only people
+    # in the traffic, hurt or with a car damaged, turn up again)
+    prop = (f.cvg.to_numpy() == "PD") & (claims.peril.to_numpy()[f.claim_id.to_numpy() - 1] == "AF_SV")
+    third[who[prop]] = False
     if not third.any():
         return same
     claim[who] = f.claim_id.to_numpy() - 1                   # claims are numbered 1..n in order

@@ -515,15 +515,21 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
     m = len(idx)
     ni = pol.ni_drv.to_numpy()[idx]
     ni_age = pol.ni_age.to_numpy()[idx]
-    first = pol.first_day.to_numpy()[idx]
     zr = z.iloc[pol.zi.to_numpy()[idx]]
     # the younger parent on the policy: a child is at least 18 years younger
     sp = drv[drv.role.to_numpy() == 1]
     sp_age = pd.Series(sp.age.to_numpy(), index=sp.pol.to_numpy()).reindex(idx).to_numpy()
     younger = np.where(np.isnan(sp_age), ni_age, np.minimum(ni_age, np.nan_to_num(sp_age)))
     kid_age = np.minimum(16 + r.random(m) * 9, younger - 18)
-    young = (ni_age >= 36) & (ni_age <= 62) & (r.random(m) < E["youthful_p"]) & (kid_age >= 16)
-    age = np.where(young, kid_age, np.clip(ni_age + r.normal(0, 10, m), 18, 85))
+    # an exclusion is written with the policy: on a policy already renewing when the extract opens, with the term in
+    # force that day, so a teenager excluded on it was licensed before that term was rated (`rated_by`)
+    renewing = pol.tenure_terms.to_numpy()[idx] > 0
+    first = pol.first_day.to_numpy()[idx]
+    rated_by = first - (C.RENEWAL_OFFER_LEAD_DAYS[1] + 1)
+    young = (ni_age >= 36) & (ni_age <= 62) & (r.random(m) < E["youthful_p"]) \
+        & (kid_age >= 16 + np.where(renewing, first - rated_by, 0) / 365.25)
+    # (another adult is excluded for a bad record, so is old enough to have earned one)
+    age = np.where(young, kid_age, np.clip(ni_age + r.normal(0, 10, m), 19, 85))
     role = np.where(young, 3, 2)
     male = r.random(m) < 0.6                                   # (ASSUMED: more often men)
     u = r.random(m)
@@ -533,6 +539,12 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
     dob = np.floor(first - age * 365.25).astype(int)
     transit = zr.pct_commute_transit.to_numpy()
     licensed = dob + (licence_age(r.random(m), age, transit) * 365.25).astype(int)
+    # the adult has held a licence for two years or more by the quote (long enough for the record they are excluded
+    # for), and the teenager on a renewing policy since before its term was rated
+    quote = pol.quote_day.to_numpy()[idx]
+    sixteen = dob + int(16 * 365.25)
+    licensed = np.where(young, np.where(renewing, np.minimum(licensed, np.maximum(rated_by, sixteen)), licensed),
+                        np.minimum(licensed, np.maximum(quote - 2 * 365, sixteen)))
     latent = r.gamma(C.LATENT_GAMMA_SHAPE, 1 / C.LATENT_GAMMA_SHAPE, m) * pol.household_factor.to_numpy()[idx] * E["latent"]
     school_end = dob + (school_end_age(r, m) * 365.25).astype(int)
     employed, commute = draw_commute(r, age, zr, (zr.region == "City of Chicago").to_numpy())
@@ -558,8 +570,8 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
     # for a policy already renewing when the extract opens, on its first day for one written in it
     inception = pol.inception_day.to_numpy()[idx]
     adult = np.where(young, licensed, dob + int(18 * 365.25) + 1)
-    joined = np.minimum(np.maximum(np.maximum(inception, licensed), adult), first)
-    added = np.where(pol.tenure_terms.to_numpy()[idx] > 0, joined, first)
+    joined = np.minimum(np.maximum(np.maximum(inception, licensed), adult), rated_by)
+    added = np.where(renewing, joined, first)
     ex = pd.DataFrame(dict(
         pol=idx, role=role, age=age, drv=np.arange(m), ord=pol.n_drv.to_numpy()[idx], male=male, marital=marital, dob_day=dob,
         licensed_day=licensed, latent=latent, good_grades=False, school_end_day=school_end, employed=employed,
@@ -567,7 +579,6 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
         removed_day=-1, removal_reason=0, active=True, assigned=False))
     # the record the company saw when it underwrote the policy: the three years before, known by the quote day. The
     # adult was excluded for it: at least one major violation, convicted and on the record by then
-    quote = pol.quote_day.to_numpy()[idx]
     t0 = np.maximum(first - C.LOOKBACK_DAYS, licensed)
     hazard = zt.true_crash_hazard.to_numpy()[pol.zi.to_numpy()[idx]]
     inc = [violations(ex, t0, quote, r, cal), prior_accidents(r, ex.assign(assigned=True), t0, quote, first, hazard, cal)]
@@ -578,6 +589,12 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
         span = np.maximum(quote[d] - 150 - t0[d], 1)           # early enough for the conviction to have posted
         day = (t0[d] + r.random(len(d)) * span).astype(int)
         known = cal.spread_business(day + draw_lag(r, len(d), **C.MVR_POSTING_LAG), r.random(len(d)))
+        if least:
+            # (the major violation each such adult has was on the record by the quote day: one that would have posted
+            # later is moved back, its conviction posted the business day before the quote at the latest)
+            one = np.r_[True, d[1:] != d[:-1]] & (known > quote[d])
+            known[one] = cal.prev_business(quote[d[one]])
+            day[one] = np.maximum(np.minimum(day[one], known[one] - C.MVR_POSTING_LAG["min_days"]), t0[d[one]])
         inc.append(pd.DataFrame(dict(drv=d, day=day, kind=kind, description=r.choice(labels, len(d), p=probs), known_day=known)))
     inc = pd.concat(inc, ignore_index=True)
     inc = inc[(inc.known_day.to_numpy() <= quote[inc.drv.to_numpy()]) & (inc.day.to_numpy() >= t0[inc.drv.to_numpy()])].reset_index(drop=True)
@@ -690,8 +707,8 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     ratio = np.clip(own_driving * np.exp(sigma * z_prior - sigma ** 2 / 2), *C.PRIOR_MILEAGE_RANGE)
     reading = np.maximum(truth.norm_miles((added - sold) / 365.25) * ratio, delivery)
     veh["odo0"], veh["odo_at"], veh["odo_day"] = reading, reading.copy(), added
-    # the loan or lease: its term, and from the car's value on the day it began the amount, the rate and (a lease)
-    # the residual value left owing at the end
+    # the loan or lease: its term, the amount (a loan from the car's value on the day it began, a lease from its price
+    # new), the rate and (a lease) the residual value left owing at the end
     if loan_months is None:
         months = np.where(leased, _pick(C.LEASE_TERM_P, u_term), np.where(financed, _pick(C.LOAN_TERM_P, u_term), 0))
     else:
@@ -708,8 +725,10 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     veh["loan_start"] = np.where(financed, start, truth.NO_LOAN)
     veh["loan_months"] = np.where(financed, months, 0)
     veh["loan_apr"] = np.where(financed, np.round(apr, 4), 0.0)                  # as published: to a hundredth of a percent
-    veh["loan_amount"] = np.where(financed, np.round(value * np.where(leased, cost, ltv)), 0.0)        # whole dollars
-    veh["loan_balloon"] = np.where(leased, np.round(value * residual), 0.0)
+    # (a lease from the car's price new, config.LEASE_COST; a loan from its value that day)
+    msrp = veh.msrp.to_numpy()
+    veh["loan_amount"] = np.where(financed, np.round(np.where(leased, msrp * cost, value * ltv)), 0.0)        # whole dollars
+    veh["loan_balloon"] = np.where(leased, np.round(msrp * residual), 0.0)
     veh["loan_end"] = np.where(financed, truth.months_later(cal, np.where(financed, start, 0), np.where(financed, months, 0)),
                                truth.NO_LOAN)
     # gap cover: offered with collision on a financed or leased car, taken more often on a lease, on a newer car and

@@ -246,7 +246,9 @@ def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
     elapsed = np.diff(np.r_[written[order][0], written[order]])
     serial = np.empty(len(pol), dtype=np.int64)
     serial[order] = SERIAL_START + np.cumsum(1 + R.poisson(SERIALS_PER_DAY * elapsed))
-    code = np.array(COMPANY_CODE)[pol.company_id.to_numpy() - 1]
+    # the company code is the company that first wrote the policy (its first term in the extract); a policy moved to
+    # another company at a renewal keeps its number
+    code = np.array(COMPANY_CODE)[first.company_id.reindex(pol.policy_id).to_numpy() - 1]
     check = mod97_check(serial, list(code))
     number = [f"{s:07d}-{c}-{k:02d}" for s, c, k in zip(serial, code, check)]
     pol.insert(1, "policy_number", number)
