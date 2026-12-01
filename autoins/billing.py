@@ -58,7 +58,9 @@ def _cents(x) -> np.ndarray:
 def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     """The bills each term is sent before anyone pays: its instalments (with endorsements spread over those not yet
     issued) and endorsement bills, none issued once a cancellation is processed. Returns (terms in term order, bills,
-    refunds owed so far, net premium per term in cents, the day each term's cancellation was processed)."""
+    refunds owed so far, net premium per term in cents, the day each term's cancellation was processed, and the few
+    dollars a return premium would leave to bill or refund: term, day of the endorsement, cents; the premium ledger
+    waives them, tables.build)."""
     t = terms.sort_values("term", kind="stable").reset_index(drop=True)
     assert (t.term.to_numpy() == np.arange(len(t))).all()
     nt = len(t)
@@ -94,6 +96,8 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     order = np.lexsort((en.processed.to_numpy(), en.term.to_numpy()))
     et, ep = en.term.to_numpy()[order], en.processed.to_numpy()[order]
     ea = amount[(tx.kind == "Endorsement").to_numpy()][order]
+    crumbs = np.zeros(len(et), dtype=np.int64)       # a balance under the waiver amount an endorsement would leave
+    waive = int(round(C.PREMIUM_WAIVER_UNDER * 100))
     k = np.arange(1, 12)
     later_due = cal.day_of(t.month0.to_numpy()[et][:, None] + k[None, :], pol.dom.to_numpy()[tp][et][:, None])
     j0 = 1 + ((later_due - ISSUE_LEAD_DAYS <= ep[:, None]) & (k[None, :] < n_inst[et][:, None])).sum(axis=1)
@@ -107,6 +111,7 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
         row = np.repeat(np.arange(len(e_)), L)
         idx = np.repeat(first, L) + np.arange(L.sum()) - np.repeat(np.cumsum(L) - L, L)
         bal = np.rint(np.bincount(row, prem[idx], len(e_))).astype(np.int64) + ea[e_]
+        crumbs[e_] = np.where((bal != 0) & (np.abs(bal) < waive), bal, 0)
         back[e_] = np.minimum(bal, 0)
         bal = np.maximum(bal, 0)
         per = bal // L
@@ -126,7 +131,8 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     inv = pd.concat([inv, pd.DataFrame(dict(term=bill.term, inst=0, kind="Endorsement", issue=bill.day,
                                             due=bill.day + ISSUE_LEAD_DAYS, prem=bill.cents, fee=0))], ignore_index=True)
     inv = inv[(inv.prem > 0) & (inv.issue < pc[inv.term.to_numpy()])].reset_index(drop=True)     # never issued once cancelled
-    return t, inv, refunds, net, pc
+    left = crumbs != 0
+    return t, inv, refunds, net, pc, pd.DataFrame(dict(term=et[left], day=en.day.to_numpy()[order][left], cents=crumbs[left]))
 
 
 def _covered(ref: pd.DataFrame, it, final, prem) -> pd.DataFrame:
@@ -156,7 +162,7 @@ def without_a_bill_to_miss(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.D
     """Terms cancelled for non-payment whose designated unpaid instalment (simulate._missed_installment) has nothing
     to pay: a return premium processed before it was issued (a car written off and not yet replaced, say) left
     nothing on it, so no bill was sent. The simulation chooses that instalment before the term's changes happen."""
-    t, inv, _, _, _ = _schedule(cal, pol, terms, tx)
+    t, inv, _, _, _, _ = _schedule(cal, pol, terms, tx)
     miss = t.missed_installment.to_numpy()
     cand = t.term.to_numpy()[(t.cancel_reason.to_numpy() == "Non-Payment") & (miss >= 0)]
     regular = inv[inv.kind.isin(["Installment", "Down Payment"])]
@@ -165,15 +171,17 @@ def without_a_bill_to_miss(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.D
 
 
 def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
-    """Returns (billing_invoice, billing_receipt, contacts): the two tables keyed by the simulation's policy and
-    term indices (tables.build turns them into IDs), and the notices billing sent (pol, day, purpose).
+    """Returns (billing_invoice, billing_receipt, contacts, owed, crumbs): the two tables keyed by the simulation's
+    policy and term indices (tables.build turns them into IDs), the notices billing sent (pol, day, purpose), for each
+    cancelled term the balance its settlement found (cents, by term: positive still owed, negative paid ahead), and
+    the balances under the waiver amount that return premiums would leave (_schedule).
 
     pol: policies (pay_plan, term_months, dom, channel, stab). terms: one row per term (term, pol, s, e,
     offer_day, new_business, month0, missed_installment). tx: the premium ledger before formatting (term, kind,
     day, processed, amount), already cut off at the valuation date."""
     R = stream(cfg.seed, "billing")
     V = cal.valuation_day
-    t, inv, refunds, net, pc = _schedule(cal, pol, terms, tx)
+    t, inv, refunds, net, pc, crumbs = _schedule(cal, pol, terms, tx)
     nt = len(t)
     tp = t.pol.to_numpy()
     plan = pol.pay_plan.to_numpy()[tp]
@@ -301,7 +309,7 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     inv.loc[not_yet, "late_fee"] = 0
     pending = (inv.status == "Written Off") & (inv.write_off > V)
     inv.loc[pending, "status"], inv.loc[pending, "write_off"] = "Open", NO_DAY
-    return inv, rec, _notices(cal, inv, V)
+    return inv, rec, _notices(cal, inv, V), pd.Series(owed, index=c), crumbs
 
 
 def _notices(cal, inv: pd.DataFrame, V: int) -> pd.DataFrame:

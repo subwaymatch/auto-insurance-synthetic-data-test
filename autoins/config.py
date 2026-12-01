@@ -580,6 +580,11 @@ UW_CANCEL_DAYS = (36, 60)            # an underwriting cancellation takes effect
 UW_NOTICE_DAYS = 31                  # its notice of cancellation is mailed at least this many days before
 CANCEL_KEYING_MAX_DAYS = 10                # an insured-request cancellation is keyed within two weeks of taking effect
 
+# The manual's waiver rule (ASSUMED; filed manuals commonly waive a few dollars): an additional or return premium
+# under this amount on a mid-term change or a cancellation is waived, not billed or refunded, and a balance under it
+# left on a cancelled account, either way, is waived on the cancellation (tables._transactions).
+PREMIUM_WAIVER_UNDER = 5.00
+
 # --------------------------------------------------------------------------
 # Quotes (ASSUMED). Conversion at the market price by channel, how strongly it falls as our price rises
 # above the best competing quote, and how widely our price varies around that quote.

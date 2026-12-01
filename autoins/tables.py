@@ -408,7 +408,20 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     T["renewal_offer"], K["renewal_offer_truth"] = _renewal_offers(of, D, polno, T["driver_incident"])
     known_veh = veh.assign(removal_reason=reason_v)
     T["premium_transaction"], ledger = _transactions(cfg, cal, pol, ag, terms, rows, known_veh, D, polno)
-    inv, rec, notices = billing.build(cfg, cal, pol, terms, ledger)
+    inv, rec, notices, owed, crumbs = billing.build(cfg, cal, pol, terms, ledger)
+    # a balance of a few dollars left on a cancelled account, either way, or left to bill or refund by a return
+    # premium, is waived on that cancellation or endorsement (the waiver rule), and the account billed again from the
+    # ledger as it then stands: no bill or refund cheque for cents. (Waiving one can leave another a few dollars: again)
+    settle = pd.Series(dtype=float)
+    waived = pd.Series(dtype=float, index=pd.MultiIndex.from_arrays([[], []], names=["term", "day"]))
+    for _ in range(5):
+        small = owed[(owed != 0) & (owed.abs() < round(C.PREMIUM_WAIVER_UNDER * 100))]
+        if not len(small) and not len(crumbs):
+            break
+        settle = settle.add(small / 100, fill_value=0.0)
+        waived = waived.add(crumbs.groupby(["term", "day"]).cents.sum() / 100, fill_value=0.0)
+        T["premium_transaction"], ledger = _transactions(cfg, cal, pol, ag, terms, rows, known_veh, D, polno, settle=settle, crumbs=waived)
+        inv, rec, notices, owed, crumbs = billing.build(cfg, cal, pol, terms, ledger)
     T["billing_invoice"], T["billing_receipt"] = _billing_tables(inv, rec, terms, D, polno)
     T["customer_contact"] = _communications(cfg, cal, pol, terms, rows, claims, cg, known_veh, of, notices, D, polno, ledger,
                                             unclaimed)
@@ -590,12 +603,18 @@ def _conviction_dates(records: pd.DataFrame, D) -> np.ndarray:
     return np.where(mvr, D(np.where(mvr, conv, 0)), "")
 
 
-def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, settle=None, crumbs=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The premium ledger: one row per policy transaction, as a policy system books it. New business and
     renewals write the premium for the vehicles on the policy at the start; each mid-term change is an
     endorsement adding or returning premium pro rata to the end of the term; a cancellation returns the
     rest. Transactions are booked on a processed (accounting) date, a few days after the change for most
-    endorsements and cancellations; those not yet processed at the valuation date are not in the extract."""
+    endorsements and cancellations; those not yet processed at the valuation date are not in the extract.
+
+    The waiver rule (config.PREMIUM_WAIVER_UNDER): an additional or return premium under that amount on a change or a
+    cancellation is waived, so the transaction writes nothing and `waived` holds the amount; `settle` (dollars by
+    term: the small balance billing found left on a cancelled account, owed positive) is waived on the term's
+    cancellation the same way, and `crumbs` (dollars by term and day: the few dollars a return premium would leave
+    to bill or refund) on that endorsement, so no bill or refund is made for either."""
     R = stream(cfg.seed, "transactions")
     t = terms.set_index("term")
     e, s0 = t.e.reindex(rows.term).to_numpy(), t.s.reindex(rows.term).to_numpy()
@@ -667,6 +686,19 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> t
     tx = tx.sort_values(["processed", "term", "day", "order"], kind="stable").reset_index(drop=True)
     pol = t.pol.reindex(tx.term).to_numpy()
     tx["amount"] = tx.amount.round(2) + 0.0
+    change = tx.kind.isin(["Endorsement", "Cancellation"]).to_numpy()
+    small = change & (tx.amount.abs().to_numpy() < C.PREMIUM_WAIVER_UNDER)
+    tx["waived"] = np.where(small, tx.amount.to_numpy(), 0.0)
+    tx["amount"] = np.where(small, 0.0, tx.amount.to_numpy())
+    if settle is not None and len(settle):
+        left = np.where(tx.kind.to_numpy() == "Cancellation", tx.term.map(settle).fillna(0.0).to_numpy(), 0.0)
+        tx["amount"] = (tx.amount.to_numpy() - left).round(2) + 0.0
+        tx["waived"] = (tx.waived.to_numpy() + left).round(2) + 0.0
+    if crumbs is not None and len(crumbs):
+        key = pd.MultiIndex.from_arrays([tx.term.to_numpy(), tx.day.to_numpy()])
+        left = np.where(tx.kind.to_numpy() == "Endorsement", crumbs.reindex(key).fillna(0.0).to_numpy(), 0.0)
+        tx["amount"] = (tx.amount.to_numpy() - left).round(2) + 0.0
+        tx["waived"] = (tx.waived.to_numpy() + left).round(2) + 0.0
     # commission: the agency's rate for new business on a policy's first term and its renewal rate afterwards,
     # on every transaction of the term (so a return premium takes its commission back); direct business pays none
     ag = agencies.set_index("agency_id").reindex(policies.agency_id.to_numpy()[pol])
@@ -674,7 +706,7 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> t
     table = pd.DataFrame({
         "transaction_id": np.arange(1, len(tx) + 1), "policy_id": polno(pol), "policy_term_id": tx.term + 1,
         "transaction_type": tx.kind, "effective_date": D(tx.day), "processed_date": D(tx.processed),
-        "change_reason": tx.reason, "written_premium": tx.amount,
+        "change_reason": tx.reason, "written_premium": tx.amount, "waived_premium": tx.waived + 0.0,
         "commission_rate_pct": np.round(rate * 100, 1), "commission_amount": np.round(tx.amount * rate, 2) + 0.0})
     return table, tx[["term", "kind", "day", "processed", "amount"]]
 

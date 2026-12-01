@@ -162,6 +162,10 @@ def rebuild(t: dict, start, valuation) -> dict:
     tid = term["policy_term_id"]
     term["endorsement_premium"] = tx.get("Endorsement", pd.Series(dtype=float)).reindex(tid).fillna(0).round(2).to_numpy()
     term["return_premium"] = tx.get("Cancellation", pd.Series(dtype=float)).reindex(tid).fillna(0).round(2).to_numpy()
+    # premium the waiver rule did not charge or return (a few dollars on a change or a cancellation)
+    pt_ = t["premium_transaction"]
+    waived = pt_.groupby("policy_term_id")["waived_premium"].sum() if "waived_premium" in pt_ else pd.Series(dtype=float)
+    term["waived_premium"] = waived.reindex(tid).fillna(0).round(2).to_numpy()
     term["earned_premium"] = risk.groupby("policy_term_id")["earned_premium"].sum().reindex(tid).fillna(0).round(2).to_numpy()
     term["earned_premium_before_extract"] = pd.Series(risk["total_premium"].to_numpy() * before / span) \
         .groupby(risk["policy_term_id"].to_numpy()).sum().reindex(tid).fillna(0).round(2).to_numpy()
@@ -1213,10 +1217,13 @@ def integrity_lifecycle(rep, risk, term, pol, veh, drv, clm, feat, pay, inc, r_s
     # transactions processed by then)
     ended = dt(term["cancel_date"].fillna(term["expiration_date"]))
     done = ended <= valuation - pd.Timedelta(days=90)
-    gap = (term["written_premium"] + term["endorsement_premium"] + term["return_premium"]
+    gap = (term["written_premium"] + term["endorsement_premium"] + term["return_premium"] + term["waived_premium"]
            - term["earned_premium_before_extract"] - term["earned_premium"])[done]
-    rep.check("finished terms' written, endorsement and return premium equal their earned premium",
-              (gap.abs() <= 0.01 * term["vehicles_at_term_start"][done] + 0.05).all(), f"largest difference ${gap.abs().max():.2f}")
+    rep.check("finished terms' written, endorsement and return premium, with what the waiver rule waived, equal their "
+              "earned premium",
+              (gap.abs() <= 0.01 * term["vehicles_at_term_start"][done] + 0.05).all(),
+              f"largest difference ${gap.abs().max():.2f}; ${term['waived_premium'].sum():,.0f} net waived on "
+              f"{int((term['waived_premium'] != 0).sum()):,} terms")
 
     # payments
     f = feat.set_index("claim_feature_id")
@@ -1704,7 +1711,10 @@ def integrity_audit_v1111(rep, t: dict, valuation) -> None:
     adj = ledger[ledger["transaction_type"] == "Endorsement"].merge(
         r[["policy_term_id", "renewal_effective_date", "known"]], left_on=["policy_term_id", "effective_date"],
         right_on=["policy_term_id", "renewal_effective_date"])
-    adj = adj[adj["processed_date"] >= adj["known"]].groupby("policy_term_id")["written_premium"].sum()
+    # (with the few dollars the waiver rule may take off the adjustment: premium_transaction.waived_premium)
+    adj = adj[adj["processed_date"] >= adj["known"]].assign(
+        written_premium=lambda d: d["written_premium"] + (d["waived_premium"] if "waived_premium" in d else 0.0)
+    ).groupby("policy_term_id")["written_premium"].sum()
     first_rows = risk[risk["endorsement_number"] == 0].groupby("policy_term_id").agg(
         prem=("total_premium", "sum"), rated=("rating_date", "min"))
     rr = r.set_index("policy_term_id").join(first_rows).join(adj.rename("adjust"))
