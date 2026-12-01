@@ -13,6 +13,8 @@ medical payments follow the bills. A total loss on a financed or leased car pays
 first (a leasing company, which owns the car, takes the whole settlement) and the owner gets what
 is left; a car owned outright is paid to its owner. Title and fee costs may be paid later. A few
 payments are voided and reissued, and a few closed features reopen for a supplemental payment.
+When subrogation recovers on a collision claim, the insured's deductible comes back with the company's
+own loss, in the same share, and is paid on to the insured the day the recovery is banked.
 Every feature's payments add up to its ultimate paid loss to the cent.
 """
 from __future__ import annotations
@@ -61,8 +63,13 @@ LOAN_PAYOFF_SHARE = (0.35, 1.20)
 REOPEN_P = {"PD": 0.03, "COLL": 0.04, "COMP": 0.02, "BI": 0.04, "UM": 0.04, "MED": 0.05}
 VOID_P = 0.012                        # an interim payment is voided and reissued
 TAX_AND_FEES = "Tax and Fees"         # the sales tax and title fees reimbursed on a total loss (config.TOTAL_LOSS_TAX)
-TXN = ["Partial Payment", "Final Payment", TAX_AND_FEES, "Supplemental Payment", "Void", "Reissue", "DCC Expense", "A&O Expense",
-       "Recovery"]
+# The insured's collision deductible, recovered by subrogation with the company's own loss and paid on to the insured
+# in the share recovered (215 ILCS 5/143b; config.FAULT_SHARE's note). A loss payment on the collision feature the day
+# the recovery is banked; the recovery is recorded gross, so the two net to nothing. The feature is not reopened for
+# it and holds no reserve for it: the money is the other insurer's, passed on (_schedule, _reserve_history).
+DEDUCTIBLE_REIMBURSEMENT = "Deductible Reimbursement"
+TXN = ["Partial Payment", "Final Payment", TAX_AND_FEES, "Supplemental Payment", DEDUCTIBLE_REIMBURSEMENT, "Void", "Reissue",
+       "DCC Expense", "A&O Expense", "Recovery"]
 
 # Expense categories, as in statutory reporting: defence and cost containment (DCC: litigation, medical
 # examinations and records, medical bill review) and adjusting and other (A&O: appraisals and
@@ -321,10 +328,13 @@ def _claim_detail(occ: pd.DataFrame, f: pd.DataFrame, R: np.random.Generator, ca
     if "fatal_crash" in occ:                  # an insured killed with no claim of their own (no medical payments)
         fatal = fatal | occ.fatal_crash.fillna(False).to_numpy().astype(bool)
     occ["police_report"] = fatal | (R.random(n) < np.clip(occ.peril.map(POLICE_REPORT_P).fillna(0.1).to_numpy() + 0.30 * injured, 0, 0.98))
+    # The share of fault is part of the crash: truth.simulate draws it (occ.fault), and what liability pays and
+    # subrogation recovers follow from it. Claims handed in without one are given one here, as it was once drawn for
+    # all (still drawn either way, so the draws after it do not move)
     fault = np.select([peril == "AF_MV", peril == "AF_SV", peril == "NAF"],
                       [np.where(R.random(n) < 0.7, 100, R.integers(51, 100, n)), np.full(n, 100),
                        np.where(R.random(n) < 0.8, 0, R.integers(5, 50, n))], default=-1)
-    occ["fault_pct"] = fault
+    occ["fault_pct"] = occ["fault"].to_numpy().astype(np.int64) if "fault" in occ else fault
     # referral signals an adjuster sees early: a total theft, a late report, an injury claimed on a crash; a glass
     # chip or a storm loss is almost never referred
     routine = np.isin(peril, ["GLASS", "HAIL_CAT", "WIND_CAT", "FLOOD_CAT", "WEATHER"])
@@ -349,7 +359,10 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     """Every change to each feature's loss reserve (and, for litigated features, expense reserve), with the
     reserve outstanding after it. Returns columns fid, day, rtype, txn, delta, outstanding."""
     n = len(f)
-    cvg, U = f.cvg.to_numpy(), f.paid.to_numpy()
+    # (the insured's deductible passed on out of a subrogation recovery is never reserved: it is paid the day the
+    # other insurer's money comes in, and is not the company's loss. The reserves are for the rest)
+    passed_on = f["ded_back"].fillna(0.0).to_numpy() if "ded_back" in f else np.zeros(n)
+    cvg, U = f.cvg.to_numpy(), f.paid.to_numpy() - passed_on
     od, cd = f.open_day.to_numpy(), f.close_day.to_numpy()
     at = np.clip(f.day.to_numpy(), 0, cal.horizon)
     trend = np.ones(n)
@@ -361,12 +374,12 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     mu = pd.Series(cvg).map(lambda k: RESERVE_ERROR[k][0]).to_numpy()
     sg = pd.Series(cvg).map(lambda k: RESERVE_ERROR[k][1]).to_numpy()
     fid = f.fid.to_numpy()
-    cap = f["cap"].fillna(np.inf).to_numpy() if "cap" in f else np.full(n, np.inf)
+    cap = (f["cap"].fillna(np.inf).to_numpy() - passed_on) if "cap" in f else np.full(n, np.inf)
     # before the first close the adjuster is estimating the settlement, not a supplement a later reopening will
     # bring; and the final payment settles the feature, taking its reserve to nothing however long the file takes
     # to close
     main = U - (f.supp.to_numpy() if "supp" in f else 0.0)
-    loss = pays[pays.kind == "Loss"]
+    loss = pays[(pays.kind == "Loss") & (pays.txn != DEDUCTIBLE_REIMBURSEMENT)]
     # (a total loss that goes on to reimburse tax and fees is settled by that payment, not by the one for the car)
     last_leg = loss[np.isin(loss.txn.to_numpy(), ["Final Payment", TAX_AND_FEES])]
     final = last_leg.groupby("fid").day.max()
@@ -544,14 +557,25 @@ def in_order(pays: pd.DataFrame) -> pd.DataFrame:
     """Payment legs (fid, day, kind, txn, cents) in the order they happen, feature by feature and day by day: on a
     day, a void after the payment it cancels and the reissue after the void, whatever their amounts; a settlement in
     the order it is paid out (interim payments, then the lender's payoff, then the payment that completes it, then
-    tax and fees and a supplement), and payments of one kind by amount. The order numbers the payments (develop), so replaying a feature
-    by payment number never shows a partial payment after its final one."""
+    tax and fees and a supplement), and payments of one kind by amount; last of all on its day, the insured's
+    deductible paid out of the subrogation recovery banked that day (after the recovery). The order numbers the
+    payments (develop), so replaying a feature by payment number never shows a partial payment after its final one."""
     txn = pays.txn.to_numpy()
     step = np.select([txn == "Void", txn == "Reissue"], [1, 2], 0)
     role = pays.role.to_numpy() if "role" in pays else np.full(len(pays), "", dtype=object)
     rank = np.select([txn == "Final Payment", txn == TAX_AND_FEES, txn == "Supplemental Payment", role == "lien"], [2, 3, 4, 1], 0)
-    return (pays.assign(step=step, rank=rank).sort_values(["fid", "day", "kind", "step", "rank", "cents"], kind="stable")
-            .drop(columns="rank").reset_index(drop=True))
+    after = (txn == DEDUCTIBLE_REIMBURSEMENT).astype(int)
+    return (pays.assign(step=step, rank=rank, after=after)
+            .sort_values(["fid", "day", "after", "kind", "step", "rank", "cents"], kind="stable")
+            .drop(columns=["rank", "after"]).reset_index(drop=True))
+
+
+def payment_kind_order(kind, txn) -> np.ndarray:
+    """The place of each payment among a feature's payments of one day, by kind: loss payments, expenses, salvage,
+    subrogation, and then the insured's deductible paid out of that day's subrogation recovery (a loss payment
+    that follows the money it passes on)."""
+    order = pd.Series(np.asarray(kind, dtype=object)).map({"Loss": 0, "Expense": 1, "Salvage Recovery": 2, "Subrogation Recovery": 3})
+    return np.where(np.asarray(txn, dtype=object) == DEDUCTIBLE_REIMBURSEMENT, 4, order.to_numpy())
 
 
 def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
@@ -720,23 +744,40 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     anchor = pd.Series(np.where(sub_main > 0, cd, NO_DAY)).groupby(occ_).transform("max").to_numpy()
     first_ = lambda x: pd.Series(x).groupby(occ_).transform("first").to_numpy()
     sub_day = cal.spread_business(anchor + first_(lag), first_(u_sub))
+    supp_sub_day = cal.spread_business(supp_day + lag, u_sub)
+    # The insured's deductible comes back with the collision recovery, in the same share (truth.simulate: ded_back;
+    # 215 ILCS 5/143b): the other insurer's payment is banked gross, with the feature's first recovery, and the
+    # company pays the deductible share on to the insured that day (DEDUCTIBLE_REIMBURSEMENT), on top of the
+    # settlement. No feature is reopened for it. (Were the recovery due the day a reopening's supplement is paid,
+    # the claim's recovery is banked the next business day: one payment a day to a payee)
+    back = np.round(f["ded_back"].fillna(0.0).to_numpy() * 100).astype(np.int64) if "ded_back" in f else np.zeros(n, dtype=np.int64)
+    back = np.where((subro > 0) & (back >= least), back, 0)
+    with_main = sub_main > 0
+    clash = pd.Series((back > 0) & with_main & reopen & (sub_day == supp_day)).groupby(occ_).transform("any").to_numpy()
+    if clash.any():
+        sub_day = np.where(clash, cal._offset(sub_day, 1), sub_day)
+    back_day = np.where(with_main, sub_day, supp_sub_day)
+    main_in, supp_in = sub_main + np.where(with_main, back, 0), sub_supp + np.where(with_main, 0, back)
     rec = pd.concat([
         _legs(np.flatnonzero(salv > 0), salvage_day[salv > 0], -salv[salv > 0], "Recovery").assign(kind="Salvage Recovery"),
         _legs(np.flatnonzero(sub_main > 0), sub_day[sub_main > 0],
-              -sub_main[sub_main > 0], "Recovery").assign(kind="Subrogation Recovery"),
-        _legs(np.flatnonzero(sub_supp > 0), cal.spread_business(supp_day + lag, u_sub)[sub_supp > 0],
-              -sub_supp[sub_supp > 0], "Recovery").assign(kind="Subrogation Recovery")], ignore_index=True)
+              -main_in[sub_main > 0], "Recovery").assign(kind="Subrogation Recovery"),
+        _legs(np.flatnonzero(sub_supp > 0), supp_sub_day[sub_supp > 0],
+              -supp_in[sub_supp > 0], "Recovery").assign(kind="Subrogation Recovery")], ignore_index=True)
+    passed_on = _legs(np.flatnonzero(back > 0), back_day[back > 0], back[back > 0], DEDUCTIBLE_REIMBURSEMENT).assign(kind="Loss")
 
-    pays = pd.concat([loss, expense, rec], ignore_index=True)
+    pays = pd.concat([loss, passed_on, expense, rec], ignore_index=True)
     pays["fid"] = f.fid.to_numpy()[pays.i.to_numpy()]
     pays["amount"] = pays.cents / 100
     pays = in_order(pays)
     pays["seq"] = np.arange(len(pays))
-    # (a feature's ultimate, and the most it can pay, include the tax and fees it reimburses)
-    f = f.assign(paid=(P + tax_cents) / 100, reopen_day=np.where(reopen, reopen_day, NO_DAY), close_day=cd,
-                 final_close_day=np.where(reopen, final_close, cd), supp=supp / 100, tax_fees=tax_cents / 100)
+    # (a feature's ultimate, and the most it can pay, include the tax and fees it reimburses, and the deductible it
+    # passes on to the insured; its subrogation is what the other insurer pays, that deductible share included)
+    f = f.assign(paid=(P + tax_cents + back) / 100, reopen_day=np.where(reopen, reopen_day, NO_DAY), close_day=cd,
+                 final_close_day=np.where(reopen, final_close, cd), supp=supp / 100, tax_fees=tax_cents / 100,
+                 ded_back=back / 100, subro=(subro + back) / 100)
     if "cap" in f:
-        f["cap"] = f["cap"].to_numpy() + tax_cents / 100
+        f["cap"] = f["cap"].to_numpy() + (tax_cents + back) / 100
     return pays[["fid", "day", "kind", "txn", "amount", "seq", "role", "ref"]], f
 
 
@@ -794,7 +835,7 @@ def develop(cfg: C.Config, ref, res) -> dict:
     rep["feature_id"] = np.arange(1, len(rep) + 1)
 
     payments = known.merge(rep[["fid", "feature_id", "claim_id"]], on="fid")
-    payments["kind_order"] = payments.kind.map({"Loss": 0, "Expense": 1, "Salvage Recovery": 2, "Subrogation Recovery": 3})
+    payments["kind_order"] = payment_kind_order(payments.kind, payments.txn)
     payments = payments.sort_values(["day", "feature_id", "kind_order", "seq"], kind="stable").reset_index(drop=True)
     payments["payment_id"] = np.arange(1, len(payments) + 1)
     reserves = hist.merge(rep[["fid", "feature_id", "claim_id"]], on="fid")

@@ -66,6 +66,9 @@ STALE_CHECK_ROWS = ["Void", "Reissue", "Unclaimed Property Remittance"]   # what
 STALE_REISSUE_MIN, STALE_DAYS_MAX = 250.0, 215     # a stale check of this much is reissued within this many days of issue
 UNCLAIMED_YEARS, UNCLAIMED_NOTICE_MIN = 3, 50.0     # 765 ILCS 1026: presumed abandoned after three years; notice from $50
 MIN_CLAIM_PAYMENT = 25.00                           # no loss payment is smaller (config.MIN_CLAIM_PAYMENT)
+# the insured's collision deductible passed on out of a subrogation recovery (claims.DEDUCTIBLE_REIMBURSEMENT; 215 ILCS 5/143b)
+DEDUCTIBLE_REIMBURSEMENT = "Deductible Reimbursement"
+OFF_ROAD_CAUSES = ["AF_MV", "AF_SV", "NAF", "ANIMAL"]   # losses a car in the shop cannot have (config.OFF_ROAD_PERILS)
 WAIVER_UNDER = 5.00                                 # an additional or return premium under this is waived (config.PREMIUM_WAIVER_UNDER)
 
 # Each full accident year's actual loss ratio against its expected one (answer key): the claims simulated are
@@ -134,6 +137,7 @@ def rebuild(t: dict, start, valuation) -> dict:
     kind, txn = pay["payment_type"], pay["transaction_type"]
     feat["paid_loss"] = total(kind == "Loss")
     feat["paid_tax_and_fees"] = total(txn == "Tax and Fees")
+    feat["paid_deductible_reimbursement"] = total(txn == DEDUCTIBLE_REIMBURSEMENT)
     feat["salvage_recovery"] = -total(kind == "Salvage Recovery") + 0.0
     feat["subrogation_recovery"] = -total(kind == "Subrogation Recovery") + 0.0
     feat["paid_dcc_expense"], feat["paid_ao_expense"] = total(txn == "DCC Expense"), total(txn == "A&O Expense")
@@ -473,9 +477,10 @@ def integrity_payees(rep, pay, clm, feat, veh, drv) -> None:
     kept = f.loc[f["owner_retained_salvage"] == "Y"].index
     leased_tl = feat[(feat["total_loss"] == "Y")
                      & (v["ownership"].reindex(c["insured_vehicle_id"].reindex(feat["claim_id"])).to_numpy() == "Leased")]
-    # (the sales tax and title fees on the replacement are the lessee's own cost, reimbursed to them)
+    # (the sales tax and title fees on the replacement are the lessee's own cost, reimbursed to them; so is the
+    # deductible the lessee bore, when subrogation recovers it)
     to_lessee = pay[pay["claim_feature_id"].isin(leased_tl["claim_feature_id"]) & (pay["payment_type"] == "Loss")
-                    & (pay["payee_type"] != "Lienholder") & (pay["transaction_type"] != "Tax and Fees")]
+                    & (pay["payee_type"] != "Lienholder") & ~pay["transaction_type"].isin(["Tax and Fees", DEDUCTIBLE_REIMBURSEMENT])]
     rep.check("an owner keeps the salvage only of a car owned outright (no lender is paid on it), and a leased car's "
               "settlement and supplements all go to the leasing company",
               not lien["claim_feature_id"].isin(kept).any() and len(to_lessee) == 0,
@@ -864,11 +869,13 @@ def integrity_limits(rep, f) -> None:
     value = f["vehicle_value"] + 5
     glass_free = (f["cause_of_loss"] == "GLASS") & (f["full_glass_coverage"] == "Y")
     comp_ded = np.where(glass_free, 0, f["comprehensive_deductible"])
-    # (the sales tax and title fees reimbursed on a total loss come on top: 215 ILCS 5/154.9)
+    # (the sales tax and title fees reimbursed on a total loss come on top: 215 ILCS 5/154.9; so does the insured's
+    # deductible passed on out of a subrogation recovery, which is the other insurer's money: 215 ILCS 5/143b)
     tax = f["paid_tax_and_fees"] if "paid_tax_and_fees" in f else pd.Series(0.0, index=f.index)
-    car = paid - tax
+    passed_on = f["paid_deductible_reimbursement"] if "paid_deductible_reimbursement" in f else pd.Series(0.0, index=f.index)
+    car = paid - tax - passed_on
     rep.check("collision and comprehensive payments stay within the vehicle's value less the deductible (the tax and "
-              "fees on a total loss aside)",
+              "fees on a total loss, and a deductible passed on out of a subrogation recovery, aside)",
               (car[code == "COLL"] <= (value - f["collision_deductible"]).clip(lower=0)[code == "COLL"]).all()
               and (car[code == "COMP"] <= (value - comp_ded).clip(lower=0)[code == "COMP"]).all())
     taxed = tax > 0
@@ -885,7 +892,7 @@ def integrity_limits(rep, f) -> None:
               (paid[rent] <= f.loc[rent, "rental_reimbursement"].str.split("/").str[1].astype(float) + cent).all()
               and (paid[code == "TOW"] <= TOWING_LIMIT + cent).all())
     # case reserves too: an adjuster reserves within the limits, so paid plus case reserve obeys every limit above
-    inc = f["paid_loss"] + f["case_reserve"] - tax
+    inc = f["paid_loss"] + f["case_reserve"] - tax - passed_on
     lim = pd.Series(np.inf, index=f.index)
     lim[bi] = split("bi_limit", 0)[bi]
     lim[um] = split("um_limit", 0)[um] - offset[um]
@@ -1237,10 +1244,12 @@ def integrity_lifecycle(rep, risk, term, pol, veh, drv, clm, feat, pay, inc, r_s
     rep.check("no payment before its feature opened", (pd_ >= dt(f["open_date"]).reindex(pay["claim_feature_id"]).to_numpy()).all())
     lp = pay[pay["payment_type"] == "Loss"]
     closed = f["feature_status"] == "Closed"
-    # (a check never cashed is voided and reissued, or remitted to the State Treasurer, long after: not a payment on the file)
-    live = lp[~lp["transaction_type"].isin(STALE_CHECK_ROWS)]
+    # (a check never cashed is voided and reissued, or remitted to the State Treasurer, long after: not a payment on the
+    # file; nor is the insured's deductible passed on out of a subrogation recovery, which comes in after the close)
+    live = lp[~lp["transaction_type"].isin(STALE_CHECK_ROWS + [DEDUCTIBLE_REIMBURSEMENT])]
     last = dt(live.groupby("claim_feature_id")["payment_date"].max()).reindex(f.index[closed])
-    rep.check("closed features have no loss payment after their close date (a stale check's void and reissue aside)",
+    rep.check("closed features have no loss payment after their close date (a stale check's void and reissue, and a "
+              "deductible passed on out of a subrogation recovery, aside)",
               (last.isna() | (last <= dt(f.loc[closed, "close_date"]))).all())
     n = lp.groupby("claim_feature_id").size()
     print(f"  loss payments per paid feature: {n.value_counts().sort_index().to_dict()}; "
@@ -2066,7 +2075,8 @@ def integrity_audit_v1114(rep, t: dict, valuation, truth=None) -> None:
               f"smallest bill ${inv['premium_amount'].min():,.2f}, smallest refund ${-refunds['amount'].max():,.2f}")
 
     # ---- 5. payments in the order made: nothing partial after the final payment, one payment a day to a payee
-    made = loss[loss["transaction_type"].isin(["Partial Payment", "Final Payment", "Tax and Fees", "Supplemental Payment"])]
+    made = loss[loss["transaction_type"].isin(["Partial Payment", "Final Payment", "Tax and Fees", "Supplemental Payment",
+                                               DEDUCTIBLE_REIMBURSEMENT])]
     final_id = made[made["transaction_type"] == "Final Payment"].groupby("claim_feature_id")["payment_id"].max()
     part = made[made["transaction_type"] == "Partial Payment"]
     after = part["payment_id"].to_numpy() > final_id.reindex(part["claim_feature_id"]).fillna(np.inf).to_numpy()
@@ -2139,6 +2149,94 @@ def integrity_audit_v1114(rep, t: dict, valuation, truth=None) -> None:
         rep.band("average miles a car is driven a year, by car-year (FHWA VM-1: 11,026 in 2023 for the nation's light-duty "
                  "vehicles; a metropolitan book runs below)", float((miles * w).sum() / w.sum()), (9_000, 11_500), "{:,.0f}",
                  key="mean true annual mileage")
+
+
+def integrity_claim_economics(rep, t: dict, valuation) -> None:
+    """The share of fault, the deductible and the repair shop, as they show in the records.
+
+    Comparative fault (735 ILCS 5/2-1116: a party more than 50% at fault recovers nothing, anyone else's damages are
+    reduced by their own share): liability is paid only where the insured is at least half at fault; subrogation is
+    recovered only where the insured is not more than half at fault, and for no more than the other party's share of
+    what was paid (for collision: the payment net of salvage, plus the deductible, which is part of the demand).
+    The deductible (215 ILCS 5/143b): a collision feature that recovers by subrogation passes the insured's
+    deductible on, in the share recovered, the day the recovery is banked. The recovery is recorded gross.
+    The repair shop: a car has no driving loss while a paid repair keeps it in the shop. The days are not published;
+    the checks use what is: at least the day after the loss, and at least as many days as the rental paid on the
+    claim costs at the daily limit."""
+    dt = pd.to_datetime
+    clm, feat, pay, risk = t["claim"], t["claim_feature"], t["claim_payment"], t["exposure"]
+    cent = 0.005
+    f = feat.merge(clm[["claim_id", "exposure_id", "insured_vehicle_id", "loss_date", "cause_of_loss", "insured_fault_pct"]],
+                   on="claim_id").merge(risk[["exposure_id", "collision_deductible", "rental_reimbursement"]], on="exposure_id")
+    code = f["coverage_code"]
+    fault = f["insured_fault_pct"].fillna(0).astype(float)          # none assessed (a car hit while parked): none of it
+    other = (1 - fault / 100).where(fault <= 50, 0.0)                 # the other party's share of the insured's loss
+    sub, passed_on = f["subrogation_recovery"], f["paid_deductible_reimbursement"]
+    got = sub > 0
+    liab = code.isin(["BI", "PD"]) & (f["paid_loss"] > 0)
+    rep.check("liability is paid only where the insured is at least half at fault, and subrogation recovered only where "
+              "the insured is not more than half at fault (735 ILCS 5/2-1116)",
+              bool((fault[liab] >= 50).all()) and not (got & (fault > 50)).any(),
+              f"{int(liab.sum()):,} paid liability features, {int((liab & (fault < 100)).sum()):,} of them on a shared fault; "
+              f"{int(got.sum()):,} features with a subrogation recovery, {int((got & (fault > 0)).sum()):,} of them reduced "
+              "by the insured's share")
+    # what the other party owed: its share of the payment (net of salvage; with the deductible, for collision). A
+    # feature reopened and not yet paid its supplement is left out: its recovery so far covers part of the claim
+    sup = set(pay.loc[pay["transaction_type"] == "Supplemental Payment", "claim_feature_id"])
+    whole = f["reopen_date"].isna() | f["claim_feature_id"].isin(sup)
+    ded = f["collision_deductible"].where(code == "COLL", 0.0)
+    base = f["paid_loss"] - f["paid_tax_and_fees"] - passed_on - f["salvage_recovery"] + ded
+    over = got & whole & (sub > other * base + 4 * cent)
+    rep.check("a subrogation recovery is no more than the other party's share of the payment: (100 - insured_fault_pct)% "
+              "of the loss paid net of salvage, plus, for collision, of the deductible",
+              not over.any(), f"${sub[got & whole].sum():,.0f} recovered of ${(other * base)[got & whole].sum():,.0f} owed "
+                              f"by the other parties on {int((got & whole).sum()):,} features; {int(over.sum()):,} over")
+    # the deductible passed on: one payment to the insured on each collision feature that recovers, the day of a
+    # recovery, for the share of the deductible that the recovery is of the loss
+    back = pay[pay["transaction_type"] == DEDUCTIBLE_REIMBURSEMENT]
+    rec_days = set(zip(pay.loc[pay["payment_type"] == "Subrogation Recovery", "claim_feature_id"],
+                       pay.loc[pay["payment_type"] == "Subrogation Recovery", "payment_date"]))
+    with_rec = pd.Series([k in rec_days for k in zip(back["claim_feature_id"], back["payment_date"])], index=back.index, dtype=bool)
+    fb = f.set_index("claim_feature_id")
+    b_code = fb["coverage_code"].reindex(back["claim_feature_id"]).to_numpy()
+    b_cap = (other * f["collision_deductible"]).set_axis(f["claim_feature_id"]).reindex(back["claim_feature_id"]).to_numpy()
+    coll_sub = (code == "COLL") & got
+    rep.check("the insured's deductible is passed on out of a subrogation recovery (215 ILCS 5/143b): once on every "
+              "collision feature that recovers, to the insured, the day the recovery is banked, and for no more than the "
+              "other party's share of the deductible",
+              bool((b_code == "COLL").all()) and bool(back["payee_type"].eq("Insured").all()) and bool(with_rec.all())
+              and not back["claim_feature_id"].duplicated().any() and bool((back["amount"].to_numpy() <= b_cap + 2 * cent).all())
+              and bool((passed_on[coll_sub] > 0).all()) and not (passed_on[~coll_sub].abs() > cent).any(),
+              f"{len(back):,} deductible reimbursements, ${back['amount'].sum():,.0f}; {int(coll_sub.sum()):,} collision "
+              "features with a subrogation recovery")
+    # pro rata: on a repair settled in full (no salvage, no reopening), the deductible comes back in the share that the
+    # company's own payment does
+    tie = coll_sub & (f["total_loss"] == "N") & f["reopen_date"].isna() & (f["feature_status"] == "Closed")
+    own = (sub - passed_on)[tie] / (f["paid_loss"] - passed_on)[tie]
+    theirs = passed_on[tie] / f.loc[tie, "collision_deductible"]
+    rep.check("the deductible comes back pro rata: in the share of it that the company recovers of its own payment",
+              bool(((own - theirs).abs() <= 0.001).all()),
+              f"{int(tie.sum()):,} repairs recovered and closed; mean share {theirs.mean():.1%}" if tie.any() else "none")
+
+    # ---- a car in the shop is off the road: no driving loss during a paid repair
+    phys = f[code.isin(["COLL", "COMP"]) & (f["total_loss"] == "N") & (f["cause_of_loss"] != "GLASS") & (f["paid_loss"] > 0)]
+    rent = f[(code == "RENT") & (f["paid_loss"] > 0)]
+    daily = rent["rental_reimbursement"].str.split("/").str[0].astype(float)
+    rent_days = np.ceil(rent["paid_loss"] / daily - 1e-9).set_axis(rent["claim_id"])
+    rep_ = phys[["claim_id", "insured_vehicle_id", "loss_date"]].drop_duplicates("claim_id")
+    rep_ = rep_.assign(days=np.maximum(rent_days.reindex(rep_["claim_id"]).fillna(1).to_numpy(), 1))
+    later = clm.loc[clm["cause_of_loss"].isin(OFF_ROAD_CAUSES), ["claim_id", "insured_vehicle_id", "loss_date"]].rename(
+        columns={"claim_id": "next_claim_id", "loss_date": "next_loss"})
+    m = rep_.merge(later, on="insured_vehicle_id")
+    gap = (dt(m["next_loss"]) - dt(m["loss_date"])).dt.days
+    m, gap = m[gap > 0], gap[gap > 0]
+    inside = gap <= m["days"]
+    rep.check("a car has no crash while a paid repair keeps it in the shop: none the day after the loss, nor within the "
+              "days its rental car was paid for",
+              not inside.any(),
+              f"{len(rep_):,} paid repairs, {int(rent_days.index.isin(rep_['claim_id']).sum()):,} with a rental paid; the "
+              f"soonest later crash of a repaired car came {int(gap.min()) if len(gap) else 0:,} days after the loss; "
+              f"{int(inside.sum()):,} inside the repair")
 
 
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
@@ -2429,6 +2527,7 @@ def main() -> None:
     integrity_audit_v1112(rep, t, valuation)
     integrity_audit_v1113(rep, t, valuation)
     integrity_audit_v1114(rep, t, valuation, truth)
+    integrity_claim_economics(rep, t, valuation)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",

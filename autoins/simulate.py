@@ -192,6 +192,8 @@ class Sim:
     recs: Records
     R_renew: np.random.Generator = None     # the renewal decisions' own draws (see _renewals)
     R_conv: np.random.Generator = None      # court dates of the violations of drivers added during the simulation
+    R_fault: np.random.Generator = None     # each crash's share of fault (truth.fault_share)
+    R_repair: np.random.Generator = None    # the repair days of cars repaired with no rental car (truth.simulate)
     # Effective-dated histories, so a decision dated in the past sees the household as it stood then:
     assign: History = field(default_factory=History)    # car -> (rated driver, garaging ZIP), from the exposure rows
     marital: History = field(default_factory=History)   # driver -> married (1) or not
@@ -221,6 +223,8 @@ class Warm:
     off: int
     R: np.random.Generator
     dev: claims.Development
+    R_fault: np.random.Generator = None     # as Sim's, for the warm-up's crashes
+    R_repair: np.random.Generator = None
 
 
 @dataclass
@@ -305,12 +309,14 @@ def run(cfg: C.Config, ref, pop) -> Result:
 
     sim = Sim(ref=ref, pop=pop, st=st, plan=plan, R=stream(cfg.seed, "simulate"),
               dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail")), recs=recs,
-              R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"))
+              R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"),
+              R_fault=stream(cfg.seed, "fault share"), R_repair=stream(cfg.seed, "repair days"))
     off = C.warm_up_days(cfg)
     if off > 0:
         wcal = refdata.load(replace(cfg, start=str(cal.start - np.timedelta64(off, "D")))).cal
         sim.warm = Warm(cal=wcal, off=off, R=stream(cfg.seed, "warm-up losses"),
-                        dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail")))
+                        dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail")),
+                        R_fault=stream(cfg.seed, "warm-up fault share"), R_repair=stream(cfg.seed, "warm-up repair days"))
         sim.warm.dev.n_feat = 10 ** 9           # feature numbers apart from the extract's own
     sim.tele = Tele(R=stream(cfg.seed, "telematics"), eid=np.full(n, -1), last_scored=np.full(n, -10 ** 6),
                     block=np.full(n, -10 ** 6), device=np.zeros(n, dtype=int))
@@ -774,7 +780,15 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
     for k_ in ctx["rate"]:
         ctx["rate"][k_] = ctx["rate"][k_] * ~salvaged
     ctx["idle"] = salvaged                              # (nor is it out in a storm's path)
-    occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, cal, R, sim.n_occ)
+    row_ids = sim.n_rows + np.arange(len(V))
+    sim.n_rows += len(V)
+    # the part of these rows before the start first (the warm-up): a repair under way on the start date keeps the car
+    # off the road into the extract. (Every loss simulated below is on or after the start, so the part before it ends
+    # at the boundary or the start, whatever cuts the rows short later)
+    if sim.warm is not None:
+        _warm_up(sim, T, V, a, b, row_ids, watched)
+    ctx["off_until"] = v["shop_until"][V]               # in the shop for an earlier paid repair: no driving loss
+    occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, cal, R, sim.n_occ, sim.R_fault, sim.R_repair)
     occ["notice"] = claims.first_notice(cal, occ, R)
     occ, feat, stop_day, how, stop_occ = _stop_at_total_loss(occ, feat, wrecks, len(V))
     # when the company knows a car has gone: from the claim's first notice when the loss is claimed here (a total
@@ -804,6 +818,7 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
                                                            cal.valuation_day)
     died = _events(died, removed)
     feat = _rentals_until_death(T, vp, occ, feat)
+    _note_repairs(v, V, occ, feat)                  # the car's later rows know it is in the shop
     # a car lost in a claim not reported by the valuation date stays on the policy: the company does not know
     unknown = (stop_day >= 0) & (known > cal.valuation_day)
     v["lost_unknown"][V[unknown]] = True
@@ -812,8 +827,6 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
     x = np.where(gone, stop_day + 1, b)
     truth.set_window(ctx, cal, a, x)
     exp_loss = truth.expected(ctx, cal)
-    row_ids = sim.n_rows + np.arange(len(V))
-    sim.n_rows += len(V)
     sim.assign.add(V, a, dr, v["zi"][V])           # who drives the car, and where it is kept, from day a
     out.append(pd.DataFrame(dict(
         row=row_ids, term=T.term_of_pol[vp], pol=vp, veh=V, drv=dr, s=a, x=x, gone_known=np.where(gone, known, -1),
@@ -883,9 +896,6 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         ch = occ[occ.chargeable_day > claims.NO_DAY]
         sim.recs.add(ch.drv, ch.day, np.full(len(ch), KIND["accident"]), ch.chargeable_day)
 
-    if sim.warm is not None:
-        _warm_up(sim, T, V, a, x, row_ids, watched)
-
     none = np.zeros(0, dtype=int)
     if len(old) == 0:
         return none, none, np.zeros(0, dtype=object), died
@@ -902,6 +912,22 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         np.maximum.at(sim.last_change, op[now], buy[now])
     Vn = np.arange(first_new, len(st.v["pol"]))
     return Vn, st.v["added_day"][Vn], np.full(len(Vn), CHANGE_REASONS[ARRIVAL], dtype=object), _events(arrivals, died)
+
+
+def _note_repairs(v: dict, V, occ: pd.DataFrame, feat: pd.DataFrame, shift: int = 0) -> None:
+    """Record until when each car is in the shop (v["shop_until"]): for every paid repair among the losses kept
+    (feat.repair_days, truth.simulate), its loss day plus the repair days. The car's later rows, in this term or
+    the next, have no driving loss until then (truth.off_the_road). `shift` moves the days to the extract's
+    calendar (the warm-up's losses are dated on its own)."""
+    if len(feat) == 0 or "repair_days" not in feat:
+        return
+    r = feat[feat.repair_days.to_numpy() > 0]
+    if len(r) == 0:
+        return
+    o = occ.set_index("occ")
+    car = np.asarray(V)[o.vrow.reindex(r.occ).to_numpy().astype(int)]
+    back = o.day.reindex(r.occ).to_numpy() + np.ceil(r.repair_days.to_numpy()) + shift
+    np.maximum.at(v["shop_until"], car, back.astype(np.int64))
 
 
 def _rentals_until_death(T: Term, vp, occ: pd.DataFrame, feat: pd.DataFrame) -> pd.DataFrame:
@@ -1088,11 +1114,13 @@ def _warm_up(sim: Sim, T: Term, V, a, x, row_ids, watched) -> None:
     ctx = truth.context(st, W.cal, V[pre], s + W.off, e + W.off)
     for k_ in ("AF_MV", "AF_SV"):
         ctx["rate"][k_] = ctx["rate"][k_] * watched[pre]
-    occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, W.cal, W.R, sim.n_occ)
+    ctx["off_until"] = st.v["shop_until"][V[pre]] + W.off        # (on the warm-up's calendar)
+    occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, W.cal, W.R, sim.n_occ, W.R_fault, W.R_repair)
     # (the opening book is as it stood on the start date: a car destroyed, or an insured killed, before it is not in it)
     gone = occ.occ.isin(wrecks.occ) | occ.occ.isin(feat.occ[feat.total.to_numpy().astype(bool)]) | occ.occ.isin(deaths.occ)
     occ = occ[~gone.to_numpy()].copy()
     feat = feat[feat.occ.isin(occ.occ)]
+    _note_repairs(st.v, V[pre], occ, feat, -W.off)
     if len(occ) == 0:
         return
     occ["term"] = T.term_of_pol[occ.pol.to_numpy()]
