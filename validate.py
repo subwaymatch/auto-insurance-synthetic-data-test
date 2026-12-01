@@ -1952,6 +1952,266 @@ def integrity_audit_v1113(rep, t: dict, valuation) -> None:
               f"{len(unnamed):,} such payments; {len(fp) - len(unnamed):,} on listed drivers' fatality features")
 
 
+# ICD-10-CM codes the claim files use, by injury type (one regular expression each; [12] is the side, right or left),
+# written out here independently of the generator's list (autoins/claim_files.py). All are codes of the injury chapter
+# for the initial encounter (seventh character A).
+DIAGNOSIS_CODES = {
+    "Soft Tissue": r"S13\.4XXA|S16\.1XXA|S39\.012A|S33\.5XXA|S23\.3XXA|S29\.012A|S43\.40[12]A|S46\.91[12]A|S83\.9[12]XA|"
+                   r"S63\.50[12]A|S93\.40[12]A|S20\.21[12]A|S80\.0[12]XA|S40\.01[12]A|S30\.0XXA",
+    "Laceration": r"S01\.01XA|S01\.81XA|S01\.41[12]A|S01\.511A|S51\.81[12]A|S61\.41[12]A|S81\.81[12]A|S81\.01[12]A|S41\.11[12]A",
+    "Fracture": r"S42\.00[12]A|S22\.3[12]XA|S22\.4[12]XA|S22\.20XA|S52\.50[12]A|S62\.10[12]A|S82\.20[12]A|S82\.6[12]XA|"
+                r"S72\.00[12]A|S72\.30[12]A|S32\.89XA|S02\.2XXA|S42\.20[12]A|S92\.30[12]A",
+    "Head or Spinal Injury": r"S06\.0X1A|S06\.2X1A|S06\.5X0A|S06\.6X0A|S06\.330A|S02\.0XXA|S13\.0XXA|S33\.0XXA|S12\.9XXA|"
+                             r"S22\.009A|S32\.009A|S14\.109A|S24\.109A|S34\.109A",
+    "Fatality": r"S06\.2X7A|S06\.5X7A|S14\.101A|S25\.00XA|S26\.90XA|S36\.116A|T07\.XXXA",
+}
+INJURY_SEVERITY = list(DIAGNOSIS_CODES)                 # least to most severe
+# The body regions of ICD-10-CM's injury chapter, by a code's first two characters (S0 head, S1 neck, S2 thorax, S3
+# abdomen, lower back and pelvis, S4 shoulder and upper arm, S5 elbow and forearm, S6 wrist and hand, S7 hip and
+# thigh, S8 knee and lower leg, which takes in ankle fractures, S9 ankle and foot, T07 multiple regions), and the
+# body parts the data may name for each
+BODY_REGIONS = {"S0": {"Head", "Face"}, "S1": {"Neck"}, "S2": {"Chest", "Upper Back"}, "S3": {"Lower Back", "Pelvis", "Abdomen"},
+                "S4": {"Shoulder", "Upper Arm"}, "S5": {"Forearm"}, "S6": {"Wrist", "Hand"}, "S7": {"Hip", "Thigh"},
+                "S8": {"Knee", "Lower Leg", "Ankle"}, "S9": {"Ankle", "Foot"}, "T0": {"Multiple Body Parts"}}
+ASSIGNMENT_REASONS = ["New Claim", "Desk Vacant", "Desk Filled", "Supervisor Change"]
+SIU_REASONS = ["Vehicle Theft", "Late Report", "Injury Claim", "Other Indicators"]
+SIU_UNPAID_OUTCOMES = ["Claim Denied", "Claim Withdrawn", "Referred to Prosecution"]     # only where nothing was paid
+SIU_OUTCOMES = SIU_UNPAID_OUTCOMES + ["Partial Denial", "No Fraud Found"]
+SIU_LATE_REPORT_DAYS = 30
+CLAIMANT_BIRTH_YEARS, CLAIMANT_MIN_AGE = (1945, 2005), 16
+REPEAT_CLAIMANT_MIN_GAP_DAYS = 180      # a claimant's two accidents are at least this far apart
+
+
+def next_business_day(dates) -> np.ndarray:
+    """The first business day after each date (YYYY-MM-DD text), as text (business_day)."""
+    d = pd.to_datetime(pd.Series(np.asarray(dates))).reset_index(drop=True) + pd.Timedelta(days=1)
+    for _ in range(8):                  # no run of closed days is longer than a holiday weekend
+        d = d.where(pd.Series(business_day(d), dtype=bool), d + pd.Timedelta(days=1))
+    return d.dt.strftime("%Y-%m-%d").to_numpy()
+
+
+def integrity_claim_files(rep, t: dict, valuation) -> None:
+    """The claim files agree with the records they are kept about: each claim's handling history with the desk roster
+    (the staff file, the claim's adjuster and who approved its payments), each feature's status history with its
+    dates and status, the special investigations files with the referral, the staff and what the claim paid, the
+    diagnoses with the injury types, and the claimants and their attorneys with the features and the payments."""
+    clm, feat, pay, emp, vend = t["claim"], t["claim_feature"], t["claim_payment"], t["employee"], t["vendor"]
+    asg, hist, siu, people = t["claim_assignment"], t["claim_status_history"], t["siu_referral"], t["claimant"]
+    V = str(np.datetime64(valuation, "D"))
+    never = "9999-12-31"
+    e, c, f = emp.set_index("employee_id"), clm.set_index("claim_id"), feat.set_index("claim_feature_id")
+
+    # ---- handling history: one unbroken chain per claim, ending with the claim's adjuster
+    a = asg.sort_values(["claim_id", "assigned_date", "assignment_id"], kind="stable").reset_index(drop=True)
+    first = (a["claim_id"] != a["claim_id"].shift()).to_numpy()
+    last = (a["claim_id"] != a["claim_id"].shift(-1)).to_numpy()
+    start, end = a["assigned_date"].to_numpy(), a["end_date"].fillna("").to_numpy()
+    following = np.r_[start[1:], [""]]
+    closed_on = c["close_date"].reindex(a["claim_id"]).fillna("").to_numpy()
+    chain = (asg["assignment_id"].is_unique and set(a["claim_id"]) == set(clm["claim_id"])
+             and (start[first] == c["report_date"].reindex(a["claim_id"]).to_numpy()[first]).all()
+             and (end[~last] == following[~last]).all() and (end[~last] > start[~last]).all()
+             and (end[last] == closed_on[last]).all() and (start <= V).all() and (end <= V).all())
+    rep.check("each claim's assignments run without a gap from its report date to its close date (the last still "
+              "running on an open claim), none dated after the valuation date",
+              bool(chain), f"{len(a):,} assignments on {a['claim_id'].nunique():,} claims, {int((~first).sum()):,} of them "
+                           f"reassignments on {a.loc[~first, 'claim_id'].nunique():,} claims")
+    rep.check("the last assignment of each claim is the claim's adjuster",
+              bool((a["employee_id"].to_numpy()[last] == c["adjuster_id"].reindex(a["claim_id"]).to_numpy()[last]).all()))
+    who = e.reindex(a["employee_id"])
+    left = who["termination_date"].fillna(never).to_numpy()
+    until = np.where(end == "", "9999-12-30", end)                # a running assignment needs someone still employed
+    title = who["job_title"].fillna("").to_numpy()
+    home = (who["claim_office_id"].to_numpy() == c["claim_office_id"].reindex(a["claim_id"]).to_numpy()) | (title == "Claims Manager")
+    rep.check("everyone was employed over the whole of each assignment, at the claim's office (or as claims manager)",
+              bool((who["hire_date"].fillna(never).to_numpy() <= start).all() and np.where(last, until < left, until <= left).all()
+                   and home.all()),
+              f"held by {pd.Series(title).value_counts().to_dict()}")
+    adjuster = pd.Series(title).str.contains("Adjuster").to_numpy()
+    expected = np.where(first, "New Claim", np.where(adjuster, "Desk Filled",
+                        np.where(np.r_[False, adjuster[:-1]], "Desk Vacant", "Supervisor Change")))
+    moved = a.loc[~first, "assigned_date"]
+    rep.check("an assignment's reason is what happened (the claim was new, its adjuster left and a supervisor or the "
+              "manager covers the desk, a new adjuster took the desk, or the person covering changed), and files change "
+              "hands on business days",
+              bool((a["reason"].to_numpy() == expected).all() and a["reason"].isin(ASSIGNMENT_REASONS).all()
+                   and business_day(moved).all()), f"{a['reason'].value_counts().to_dict()}")
+    # the handler in force on a payment's date approves it when it is within their authority, and someone else when not
+    p = pay[["claim_id", "payment_date", "amount", "approved_by_employee_id"]].assign(day=pd.to_datetime(pay["payment_date"]))
+    held = a[["claim_id", "employee_id"]].assign(day=pd.to_datetime(a["assigned_date"]))
+    m = pd.merge_asof(p.sort_values("day", kind="stable"), held.sort_values("day", kind="stable"), on="day", by="claim_id")
+    # (a recovery banked after the claim closed is approved by whoever holds the desk then: the history ends at the close)
+    during = (m["payment_date"].to_numpy() <= c["close_date"].reindex(m["claim_id"]).fillna(never).to_numpy())
+    h = m[during & m["employee_id"].notna().to_numpy()].astype({"employee_id": "int64"})
+    within = h["amount"].abs().to_numpy() <= e["payment_authority"].reindex(h["employee_id"]).to_numpy()
+    by_handler = h["approved_by_employee_id"].to_numpy() == h["employee_id"].to_numpy()
+    rep.check("the assignment in force on a payment's date is the handler the approval went by (they approve what is "
+              "within their authority, and someone above them the rest)",
+              bool(len(h) == during.sum() and (by_handler == within).all()),
+              f"{len(h):,} payments up to the claim's close, {within.mean() if len(h) else 0:.1%} approved by the handler; "
+              f"{int((~during).sum()):,} later ones (recoveries after the close) not compared")
+
+    # ---- status history: Open, Closed, Reopened, Closed, as far as the feature has come
+    s = hist.sort_values(["claim_feature_id", "status_date", "status_id"], kind="stable").reset_index(drop=True)
+    k = s.groupby("claim_feature_id").cumcount().to_numpy()
+    steps = np.array(["Open", "Closed", "Reopened", "Closed"])
+    order = (k < 4).all() and (s["status"].to_numpy() == steps[np.minimum(k, 3)]).all() \
+        and (s["status_date"] > s.groupby("claim_feature_id")["status_date"].shift().fillna("")).all()
+    at = lambda step: s[k == step].set_index("claim_feature_id")["status_date"].reindex(feat["claim_feature_id"]).fillna("").to_numpy()
+    rows = s.groupby("claim_feature_id").size().reindex(feat["claim_feature_id"]).fillna(0).to_numpy()
+    status, again = feat["feature_status"].to_numpy(), feat["reopen_date"].notna().to_numpy()
+    want = np.where(status == "Open", 1, np.where(status == "Reopened", 3, np.where(again, 4, 2)))
+    latest = np.where(rows == 4, at(3), at(1))                    # the feature's latest close
+    agrees = ((rows == want).all() and (at(0) == feat["open_date"].to_numpy()).all()
+              and (at(2) == feat["reopen_date"].fillna("").to_numpy()).all()
+              and (latest[status == "Closed"] == feat["close_date"].fillna("").to_numpy()[status == "Closed"]).all()
+              and (s["claim_id"].to_numpy() == f["claim_id"].reindex(s["claim_feature_id"]).to_numpy()).all())
+    rep.check("each feature's status history is its open date, its closes and its reopening in order, ends in its "
+              "status, and holds nothing after the valuation date; files are closed and reopened on business days",
+              bool(hist["status_id"].is_unique and order and agrees and (s["status_date"] <= V).all()
+                   and business_day(s.loc[k > 0, "status_date"]).all()),
+              f"{len(s):,} status changes: {s['status'].value_counts().to_dict()}; "
+              f"{int((rows == 4).sum()):,} features reopened and closed again, {int((status == 'Reopened').sum()):,} reopened and still open")
+    res = t["claim_reserve_transaction"]
+    released = res.loc[res["transaction_type"] == "Close", ["claim_feature_id", "transaction_date"]].drop_duplicates()
+    closes = s.loc[s["status"] == "Closed", ["claim_feature_id", "status_date"]]
+    met = released.merge(closes, left_on=["claim_feature_id", "transaction_date"], right_on=["claim_feature_id", "status_date"], how="left")
+    rep.check("every reserve released at a close is released on a day the status history shows the feature closing",
+              bool(met["status_date"].notna().all()), f"{len(released):,} closes with a reserve to release")
+
+    # ---- special investigations: one file per referral, a working investigator, an outcome the claim bears out
+    u = siu.merge(clm[["claim_id", "siu_referral_date", "report_date", "loss_date", "cause_of_loss", "claim_status"]],
+                  on="claim_id", how="left")
+    rep.check("every claim with a referral date has one special investigations file, opened on that date",
+              bool(siu["siu_referral_id"].is_unique and siu["claim_id"].is_unique
+                   and set(siu["claim_id"]) == set(clm.loc[clm["siu_referral_date"].notna(), "claim_id"])
+                   and (u["referral_date"] == u["siu_referral_date"]).all()), f"{len(siu):,} files")
+    inv = e.reindex(u["investigator_employee_id"])
+    referred = u["referral_date"].to_numpy()
+    after = next_business_day(referred) if len(u) else np.array([], dtype=object)
+    leaves = inv["termination_date"].fillna(never).to_numpy()
+    role = inv["job_title"].fillna("").to_numpy()
+    unit = emp[emp["job_title"] == "SIU Investigator"]
+    # (someone on their last working day takes no new file; the claims manager, to whom the unit reports, only while
+    # no investigator is at work on the referral day and the next business day)
+    staffed = np.array([bool(((unit["hire_date"] <= d) & (unit["termination_date"].fillna(never) > n)).any())
+                        for d, n in zip(referred, after)], dtype=bool)
+    rep.check("each file's investigator is an SIU investigator at work on the referral day and the next business day; "
+              "the claims manager takes a file only while both SIU desks are vacant",
+              bool((inv["hire_date"].fillna(never).to_numpy() <= referred).all() and (after < leaves).all()
+                   and (((role == "SIU Investigator") & staffed) | ((role == "Claims Manager") & ~staffed)).all()),
+              f"{pd.Series(role).value_counts().to_dict()}; {u['investigator_employee_id'].nunique():,} people")
+    done = u["closed_date"].notna().to_numpy()
+    shut = u["closed_date"].fillna("9999-12-30").to_numpy()
+    rep.check("a file is closed after its referral, on a business day by the valuation date and while its investigator "
+              "is employed (who is still employed if it is open); it has an outcome exactly when it is closed",
+              bool((shut[done] > referred[done]).all() and (shut[done] <= V).all() and business_day(u.loc[done, "closed_date"]).all()
+                   and (shut < leaves).all() and (u["outcome"].notna().to_numpy() == done).all()
+                   and u["outcome"].dropna().isin(SIU_OUTCOMES).all()),
+              f"{int(done.sum()):,} closed, {int((~done).sum()):,} open; outcomes {u['outcome'].value_counts().to_dict()}")
+    hurt = feat[feat["coverage_code"].isin(["BI", "UM", "MED"])].merge(siu[["claim_id", "referral_date"]], on="claim_id")
+    hurt = set(hurt.loc[hurt["open_date"] <= hurt["referral_date"], "claim_id"])
+    lag = (pd.to_datetime(u["report_date"]) - pd.to_datetime(u["loss_date"])).dt.days
+    why = u["referral_reason"]
+    rep.check("a referral's reason is a signal the claim shows (a stolen car, a report more than 30 days after the loss, "
+              "or an injury or medical payments feature opened by the referral)",
+              bool(why.isin(SIU_REASONS).all() and (u.loc[why == "Vehicle Theft", "cause_of_loss"] == "THEFT_TOTAL").all()
+                   and (lag[why == "Late Report"] > SIU_LATE_REPORT_DAYS).all() and u.loc[why == "Injury Claim", "claim_id"].isin(hurt).all()),
+              f"{why.value_counts().to_dict()}")
+    paid = feat["paid_loss"] > 0.005
+    did = feat.assign(paid=paid, unpaid=~paid & (feat["feature_status"] == "Closed")).groupby("claim_id")[["paid", "unpaid"]].any()
+    any_paid = did["paid"].reindex(u["claim_id"]).fillna(False).to_numpy().astype(bool)
+    any_unpaid = did["unpaid"].reindex(u["claim_id"]).fillna(False).to_numpy().astype(bool)
+    nothing = (u["claim_status"] == "Closed").to_numpy() & ~any_paid
+    denied = u["outcome"].isin(SIU_UNPAID_OUTCOMES).to_numpy()
+    partly = (u["outcome"] == "Partial Denial").to_numpy()
+    rep.check("an investigation's outcome agrees with what the claim paid (a denial, a withdrawal or a referral to the "
+              "prosecutor only on a closed claim whose features paid no loss, a partial denial only where a feature "
+              "closed unpaid beside one that paid)",
+              bool(nothing[denied].all() and (any_paid & any_unpaid)[partly].all()),
+              f"{int(denied.sum()):,} denied or withdrawn of {int((nothing & done).sum()):,} closed files on claims that paid "
+              f"nothing; {int(partly.sum()):,} partial denials")
+
+    # ---- diagnoses: on injury and medical payments features, one per person, of the injury type's kind
+    injury = feat["coverage_code"].isin(["BI", "UM", "MED"])
+    x = feat[injury]
+    person = [x["claim_id"], x["claimant_number"]]
+    rank = x["injury_type"].map({kind: i for i, kind in enumerate(INJURY_SEVERITY)})
+    worst = rank.groupby(person).transform("max")                  # a person's most severe type on the claim
+    codes = x["diagnosis_code"].fillna("").astype(str)
+    listed = all(codes[worst == i].str.fullmatch(DIAGNOSIS_CODES[kind]).all() for i, kind in enumerate(INJURY_SEVERITY))
+    region = np.array([part in BODY_REGIONS.get(code[:2], ()) for code, part in zip(codes, x["body_part"].fillna(""))], dtype=bool)
+    per_person = x.groupby(["claim_id", "claimant_number"])["diagnosis_code"].nunique()
+    mixed = rank.groupby(person).nunique()
+    rep.check("injury and medical payments features, and only they, carry an ICD-10-CM diagnosis, a listed code of the "
+              "person's injury type (the most severe, where their features differ), the same on each of the person's "
+              "features on the claim, with a body part in the code's body region",
+              bool((feat["diagnosis_code"].notna() == injury).all() and (feat["body_part"].notna() == injury).all()
+                   and rank.notna().all() and listed and region.all() and (per_person <= 1).all()),
+              f"{len(x):,} features of {len(per_person):,} injured people, {x['diagnosis_code'].nunique():,} codes; "
+              f"{int((mixed > 1).sum()):,} people with features of different types")
+
+    # ---- claimants: the people outside the policy, the same person wherever they claim
+    outside = feat["coverage_code"].isin(["BI", "PD"]) | ((feat["coverage_code"] == "UM") & feat["injured_driver_id"].isna()
+                                                           & (feat["claimant_number"] > 1))
+    has = feat["claimant_id"].notna()
+    cf = feat[has].astype({"claimant_id": "int64"})
+    hurt = cf[cf["coverage_code"].isin(["BI", "UM"])]
+    numbered = hurt.drop_duplicates(["claim_id", "claimant_number", "claimant_id"])
+    # the owner of the other property is the other driver: the claim's first bodily injury claimant, when it has one
+    first_bi = cf[cf["coverage_code"] == "BI"].sort_values(["claim_id", "claimant_number"], kind="stable").groupby("claim_id")["claimant_id"].first()
+    owner = cf[(cf["coverage_code"] == "PD") & cf["claim_id"].isin(first_bi.index)]
+    rep.check("bodily injury and property damage liability features, and uninsured motorist features of occupants who "
+              "are not listed drivers, name a claimant, and no other feature does; one claimant number on a claim is "
+              "one claimant, two numbers two; the owner of the other property is the claim's first bodily injury claimant",
+              bool((has == outside).all() and people["claimant_id"].is_unique and set(cf["claimant_id"]) == set(people["claimant_id"])
+                   and not numbered.duplicated(["claim_id", "claimant_number"]).any()
+                   and not numbered.duplicated(["claim_id", "claimant_id"]).any()
+                   and (owner["claimant_id"].to_numpy() == first_bi.reindex(owner["claim_id"]).to_numpy()).all()),
+              f"{len(people):,} claimants on {int(has.sum()):,} features ({cf['coverage_code'].value_counts().to_dict()})")
+    named = pay[pay["payee_type"].isin(["Claimant", "Claimant and Attorney"])].merge(
+        feat[["claim_feature_id", "claimant_id"]], on="claim_feature_id", how="left")
+    who = people.set_index("claimant_id").reindex(named["claimant_id"])
+    name = (who["first_name"].fillna("?") + " " + who["last_name"].fillna("?")).to_numpy()
+    firm = vend.set_index("vendor_id")["vendor_name"].reindex(named["vendor_id"]).fillna("").to_numpy()
+    printed = named["payee_name"].str.removeprefix("Estate of ").to_numpy()
+    rep.check("a payment to a claimant, alone or jointly with their attorney, is made out in the claimant's name (their "
+              "estate's, for someone killed) and, jointly, the law firm's",
+              bool((printed == np.where(named["payee_type"] == "Claimant and Attorney", name + " and " + firm, name)).all()),
+              f"{len(named):,} payments naming {named['claimant_id'].nunique():,} claimants")
+    on = cf.drop_duplicates(["claimant_id", "claim_id"]).merge(clm[["claim_id", "policy_id", "loss_date"]], on="claim_id")
+    g = on.groupby("claimant_id")
+    count = g.size()
+    killed = cf.loc[cf["injury_type"] == "Fatality", ["claimant_id", "claim_id"]].merge(clm[["claim_id", "loss_date"]], on="claim_id")
+    apart = (pd.to_datetime(g["loss_date"].max()) - pd.to_datetime(g["loss_date"].min())).dt.days
+    rep.check("a claimant on more than one claim claims against different policies in accidents at least six months "
+              "apart, on no more than two claims, and is never someone killed in the earlier one",
+              bool((g["policy_id"].nunique() == count).all() and (apart[count > 1] >= REPEAT_CLAIMANT_MIN_GAP_DAYS).all()
+                   and (count <= 2).all()
+                   and (killed["loss_date"].to_numpy() == g["loss_date"].max().reindex(killed["claimant_id"]).to_numpy()).all()),
+              f"{int((count > 1).sum()):,} of {len(count):,} claimants on two claims ({(count > 1).mean():.2%})")
+    first_loss = g["loss_date"].min().reindex(people["claimant_id"])
+    age = completed_age(first_loss.fillna(V), people["date_of_birth"])
+    known = (first_loss >= "2021-01-01").to_numpy()               # (a warm-up before 2021 could reach back past a 16th birthday)
+    rep.check("every claimant has a name, a sex, a ZIP code of the area and a date of birth from 1945 to 2005, at least "
+              "16 years before their first accident here",
+              bool(people[["first_name", "last_name"]].notna().all().all() and people["gender"].isin(["M", "F"]).all()
+                   and people["zip_code"].isin(t["location"]["zip_code"]).all()
+                   and people["date_of_birth"].str[:4].astype(int).between(*CLAIMANT_BIRTH_YEARS).all()
+                   and (age[known] >= CLAIMANT_MIN_AGE).all()),
+              f"aged {age.min()} to {age.max()} at their first accident; {people['gender'].value_counts().to_dict()}" if len(people) else "none")
+    firms = feat["attorney_vendor_id"]
+    joint = pay[pay["payee_type"].isin(["Claimant and Attorney", "Insured and Attorney"])]
+    acting = feat[firms.notna()].groupby(["claim_id", "claimant_number"])["attorney_vendor_id"].nunique()
+    rep.check("a feature names a law firm exactly when its claimant is represented, a plaintiff firm, the one on the "
+              "feature's joint payments, and one firm for a person on a claim",
+              bool((firms.notna() == feat["attorney_date"].notna()).all()
+                   and (vend.set_index("vendor_id")["vendor_type"].reindex(firms.dropna().astype("int64")) == "Plaintiff Law Firm").all()
+                   and (joint["vendor_id"].to_numpy() == f["attorney_vendor_id"].reindex(joint["claim_feature_id"]).to_numpy()).all()
+                   and (acting <= 1).all()),
+              f"{int(firms.notna().sum()):,} represented features, {firms.nunique():,} firms; {len(joint):,} joint payments")
+
+
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
     """A collision with an animal happens while someone drives the car: its claim names one of the car's drivers, drawn
     as for other crashes, not the named insured by default."""
@@ -2239,6 +2499,7 @@ def main() -> None:
     integrity_audit_v1111(rep, t, valuation)
     integrity_audit_v1112(rep, t, valuation)
     integrity_audit_v1113(rep, t, valuation)
+    integrity_claim_files(rep, t, valuation)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",

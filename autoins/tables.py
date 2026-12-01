@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from . import billing, names, payments, population, rating, telematics, truth
+from . import billing, claim_files, names, payments, population, rating, telematics, truth
 from .claims import NO_DAY
 from .refdata import stream
 from .simulate import DRIVER_REMOVAL_REASONS, END_ENDORSED, END_GONE, REMOVAL_REASONS
@@ -366,7 +366,8 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     inj_pay = pd.Series(injured, index=f.feature_id.to_numpy()).reindex(pays.feature_id.to_numpy()).fillna(-1).to_numpy().astype(np.int64)
     party = name_on(np.where(inj_pay >= 0, inj_pay, np.where(drv_pay >= 0, drv_pay, ni_pay)), pays.day.to_numpy())
     detail, adjuster = payments.details(cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
-                                        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend)
+                                        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend,
+                                        same_person=claim_files.same_people(cfg, ref, feats, claims, zi_at_loss))
     T["employee"], T["vendor"] = _employee_table(emp, desks, V, D), _vendor_table(vend)
     # a crash whose driver died by the next day had the police there, whatever the death is put down to
     crash = np.isin(claims.peril.to_numpy(), ["AF_MV", "AF_SV", "NAF"])
@@ -399,6 +400,10 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "reserve_transaction_id": rs.reserve_id, "claim_feature_id": rs.feature_id, "claim_id": rs.claim_id,
         "transaction_date": D(rs.day), "reserve_type": rs.rtype, "transaction_type": rs.txn,
         "change_amount": rs.delta.round(2), "outstanding_reserve": rs.outstanding.round(2)})
+    # the claim files (claim_files.py): who held each claim and when, each feature's status changes, the special
+    # investigations unit's files, the claimants as people, and the features' claimant, attorney and diagnosis columns
+    T.update(claim_files.build(cfg, cal, ref, T["claim_feature"], feats, claims, cg.open.to_numpy(), cg.close_day.to_numpy(),
+                               branch, zi_at_loss, emp, desks, vend, detail["files"]))
 
     T.update(_telematics_tables(res.tele, terms, V, D, polno))
     of = res.offers.sort_values(["offer_day", "pol"], kind="stable").reset_index(drop=True)
