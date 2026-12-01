@@ -1106,8 +1106,11 @@ every figure can be traced back to rows a student can see.
   closes at least 30 days after the suit (a feature drawn to close sooner stays open longer).
   At-fault insureds are 51% to 100% at fault and others 0% to 49%, so the data has no evenly shared
   (50/50) accidents, a simplification: under Illinois' modified comparative fault rule a claimant
-  recovers only if no more than 50% at fault. `insured_fault_pct` describes the accident only:
-  settlements are not reduced for the other party's share of fault (see "Assumptions and limits").
+  recovers only if no more than 50% at fault. The share is drawn with the crash and the money follows it
+  (735 ILCS 5/2-1116): liability pays the other party's damages times `insured_fault_pct`, and on a not-at-fault
+  crash the company's subrogation recovers at most the other party's share of what it paid. When subrogation
+  recovers on a collision claim the insured's deductible comes back with it, pro rata (215 ILCS 5/143b): the
+  recovery is recorded gross and the insured is paid a `Deductible Reimbursement` the same day.
   Injury type follows the injury's damages, not the payment: a denied or withdrawn fracture is still a fracture,
   and only a claim presented with no injury damages (never pursued) is an alleged soft-tissue injury. A claimant
   number is one person within a claim, across its injury coverages.
@@ -1277,10 +1280,10 @@ figure), TUNED (set to hit an anchored target) or ASSUMED (judgment). The ones t
   drive and body are its most common configuration.
 - **Vehicle ages are tuned to Chicago.** About nine years on average in force, as on Chicago's roads in
   2021 to 2025; the US fleet average is a little older (about 12.6 years in 2024).
-- **Fault is descriptive.** `insured_fault_pct` is drawn for each accident after its losses and does
-  not change what is paid. Liability settlements are not reduced for a claimant's own share of fault,
-  and there is no allocation of fault among several parties. Treat it as a scenario attribute, not
-  as a comparative-negligence model.
+- **Fault shares are simple.** `insured_fault_pct` scales liability payments and caps subrogation, under
+  Illinois' modified comparative negligence, but the shape is assumed (seven at-fault crashes in ten are settled
+  as wholly the insured's fault, eight not-at-fault crashes in ten as wholly the other driver's), fault is shared
+  between two parties only, and the insured's own uninsured motorist claim is not reduced by their share.
 - **Claims before the start date go back one year.** The simulation runs a warm-up year (2021): the
   part of each opening term before the start date. The extract opens with the claims then open, their
   reserves and their later payments, and at-fault claims settled before it are on the drivers' records.
@@ -1314,15 +1317,14 @@ figure), TUNED (set to hit an anchored target) or ASSUMED (judgment). The ones t
   formats; the dates the company's systems went live, from which integer keys count, are ASSUMED; license
   numbers are masked; company codes only look like NAIC codes; and the vehicle symbols are this dataset's
   own scales, not ISO's licensed ones.
-- **Claimants are not people.** A liability or injury feature has a claimant number within its claim,
-  the payments name a (fictional) claimant, and `claim.involved_driver_id` is the insured driver involved.
-  The policy's own listed drivers are the exception: their medical payments and uninsured motorist features name
-  them (`claim_feature.injured_driver_id`). There is no table of third-party claimants who can be followed from
-  one claim to another.
-- **Not modeled:** fraud itself (only referrals), planted errors or irregularities for audit tests,
-  uninsured motorist property damage, reinstatements after a cancellation, excluded
-  drivers, separate mailing and garaging addresses, reinsurance, and the edit errors and out-of-sequence
-  bookings of production data. The dataset is an analytical extract for teaching: it is not a model of a policy
+- **Claimants are people, thinly.** `claimant` holds the people outside the policy who claim (name, sex, date of
+  birth, home ZIP) and `claim_feature.claimant_id` names them; the policy's own listed drivers are named by
+  `claim_feature.injured_driver_id`. About 1.5% of claimants are on a second claim, on another policy at least
+  six months later. The two claims are unrelated: no ring, staged accident or other fraud is planted, a claimant
+  is never one of the company's insureds, and nobody is on more than two claims.
+- **Not modeled:** fraud itself (only referrals and their investigations), planted errors or irregularities
+  for audit tests, reinstatement after a gap in cover, billing accounts spanning several policies, trip-level
+  telematics data, and the edit errors and out-of-sequence bookings of production data. The dataset is an analytical extract for teaching: it is not a model of a policy
   administration, billing or claims system.
 
 ## How it compares with an insurer's own data

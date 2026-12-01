@@ -59,8 +59,7 @@ business is accidental; vehicle symbols are this dataset's own scales.
 | Adjuster notes; reassignments for workload or between offices | `claim_assignment` and `claim_status_history` record who held each claim and each feature's status changes, but a file changes hands only when a desk falls vacant or is filled, and the history stops at the claim's close | Claim systems |
 | Quote revisions and declines in full | Quotes keep their versions and underwriting's declines, at assumed rates: three quotes in ten are revised, one change at a time, and 2% to 3% are declined. An earlier version is priced from the last one with the plan's factors, not re-rated from the household; deductibles and physical damage cover are never revised; declines are drawn among prospects who did not buy, and the driving record or the car behind a decline is not published. There is no referral queue and no quote still open at the valuation date; a renewal has one offer (`renewal_offer`) and at most one revision after a household change | Rating and policy systems |
 | Trip-level telematics data | Only per-period summaries and scores | Telematics vendors |
-| Roadside assistance (breakdowns, lockouts, jump-starts) | Towing and labor pays only for tows after a crash, a flood, a fire or a storm, so its frequency is lower than real roadside cover's | Claim and roadside vendor systems |
-| The insured's deductible recovered by subrogation | A subrogation recovery is the company's own share; the deductible collected with it and passed to the insured (as Illinois requires, pro rata) is not recorded | Claim systems |
+| The kind of roadside call; roadside membership plans | Towing and labor answers roadside calls (cause `ROADSIDE`, about 8 a year per 100 cars with the cover, assumed), but the kind of call (breakdown, flat tire, lockout, jump-start) is not recorded and every call is one payment within the $100 limit | Claim and roadside vendor systems |
 | Reinsurance in full | Two treaties with assumed terms (`reinsurance_treaty`): a 25% quota share on the non-standard company and a catastrophe excess of loss. Premium is ceded as earned (no unearned premium portfolio). There are no reinstatement premiums, sliding-scale or profit commissions, per-risk cover, named reinsurers or credit risk, and the program begins with the extract | Ceded statistical data |
 | Edit errors, out-of-sequence bookings, missing values | See section 6 | Every production system |
 
@@ -192,14 +191,20 @@ Those synthetic figures are plausible but unverified.
   not from a modeled death, so no death date is shown): every payment to them goes to their estate, by check. A death claim is valued simply at the policy's limit. Deaths in crashes come on top of
   general mortality, which already includes road deaths (about 1% of deaths), a negligible overlap. The answer
   key's expected losses leave out the crash deaths' own claims (a small amount).
-- Two claims on one car within a few days stay possible (a car hit while parked the week after a crash); the
-  car is not taken off the road while it is repaired.
+- A car in the shop for a paid collision or comprehensive repair (glass aside) has no crash or animal strike
+  until the repair is done, about 12 days on average; it can still be hit where it stands, stolen or caught in
+  a storm. Only repairs the company paid for count (not one paid by the other insurer or the owner), the
+  repair days are not published, and the answer key's expected losses do not allow for them (about 0.3% of
+  crashes).
 - A car its owner keeps after a total loss has no further losses in that term (a salvage car may not be driven
   until rebuilt) and loses physical damage cover at the next renewal once the company knows of the loss; rebuilding
   it is not modeled. A kept wreck whose claim is not reported by the valuation date keeps its cover and has no
   further losses. The customer's own coverage changes at renewal never touch such a car.
-- `insured_fault_pct` describes the accident only: settlements are not reduced for the claimant's own
-  share of fault, and fault is not allocated among several parties.
+- The insured's share of fault (`insured_fault_pct`) scales liability payments and caps subrogation, under
+  Illinois' modified comparative negligence, and a collision deductible comes back pro rata with a subrogation
+  recovery. The shape of the shares is assumed (most crashes are settled as one driver's fault), fault is shared
+  between two parties only, the insured's own uninsured motorist claim is not reduced by their share, and nothing
+  is deducted from a recovered deductible for collection costs.
 - Report lags rest on one published study of one insurer (1996 to 2005); lags beyond a year are probably
   understated, so treat the late-reported (IBNR) tail as indicative.
 - Claimants are people only within a claim: an injury claimant number is one person across the claim's coverages
