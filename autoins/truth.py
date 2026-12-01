@@ -985,6 +985,9 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         gross = settled / share
         cwp = (rng.random(len(o)) < C.CWP[cov]) & ~death                 # a death claim is paid
         paid = cap_per_accident(np.where(cwp, 0.0, np.minimum(settled, pp[o])), o, len(ids), pa)   # per-accident limit
+        # (the last few dollars of a limit shared among claimants are not pursued: config.MIN_CLAIM_PAYMENT)
+        tiny = (paid > 0) & (paid < C.MIN_CLAIM_PAYMENT)
+        paid, cwp = np.where(tiny, 0.0, paid), cwp | tiny
         add(cov, ids[o], gross, paid, cwp, claimant=claimant, um_type="Uninsured" if cov == "UM" else "",
             cap=pp[o], room=pa[o], death=death, injured=injured)
 
@@ -1140,6 +1143,9 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         cwp = (rng.random(len(o)) < C.CWP["UM"]) & ~death
         room = c["um_pa"][vi] - np.bincount(o, other, len(ids))
         paid = cap_per_accident(np.where(cwp, 0.0, excess), o, len(ids), room)
+        # (nor is an excess of a few dollars over the other driver's limit)
+        tiny = (paid > 0) & (paid < C.MIN_CLAIM_PAYMENT)
+        paid, cwp = np.where(tiny, 0.0, paid), cwp | tiny
         cap = np.maximum(c["um_pp"][vi][o] - other, 0.0)
         keep = (excess > 0) & (cwp | (paid > 0))
         add("UM", ids[o][keep], gross[keep], paid[keep], cwp[keep], claimant=claimant[keep], um_type="Underinsured",
