@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from .claims import NO_DAY
+from .claims import DEDUCTIBLE_REIMBURSEMENT, NO_DAY, payment_kind_order
 from .refdata import stream
 
 # ------------------------------------------------------------------------------------------- staffing
@@ -362,6 +362,9 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     cars, first = np.unique(car[lien], return_index=True)
     lender = _pick_vendor(vend, "Lienholder", pzi[lien][first], ref, R)
     pv[lien] = lender[np.searchsorted(cars, car[lien])]
+    # the deductible recovered by subrogation goes back to the insured, who bore it, whoever repaired the car
+    back = txn == DEDUCTIBLE_REIMBURSEMENT
+    payee[back], pv[back] = "Insured", -1
     ex = pk == "Expense"
     lit = f.litigated.to_numpy().astype(bool)[fi]
     # one firm of each kind per claim: the appraiser, the defense counsel on a suit, the bill review service, the
@@ -443,7 +446,7 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
                  never=np.zeros(len(again), dtype=bool), late=np.full(len(again), 2))
     q = pd.concat([pd.DataFrame(base), pd.DataFrame(back), pd.DataFrame(forth)], ignore_index=True)
     # in date order, as the payment table is; on a day, a stale cheque's void and what replaces it come last
-    kind_order = q.kind.map({"Loss": 0, "Expense": 1, "Salvage Recovery": 2, "Subrogation Recovery": 3}).to_numpy()
+    kind_order = payment_kind_order(q.kind, q.txn)
     fid_of = p.feature_id.to_numpy()[q.src.to_numpy()]
     order = np.lexsort((q.late.to_numpy(), q.src.to_numpy() * (q.late.to_numpy() == 0), kind_order * (q.late.to_numpy() == 0),
                         fid_of * (q.late.to_numpy() == 0), q.late.to_numpy() > 0, q.day.to_numpy()))

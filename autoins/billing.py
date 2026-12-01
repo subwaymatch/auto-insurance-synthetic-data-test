@@ -181,11 +181,13 @@ def _covered(ref: pd.DataFrame, it, final, prem) -> pd.DataFrame:
 def without_a_bill_to_miss(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame) -> np.ndarray:
     """Terms cancelled for non-payment whose designated unpaid instalment (simulate._missed_installment) has nothing
     to pay: a return premium processed before it was issued (a car written off and not yet replaced, say) left
-    nothing on it, so no bill was sent. The simulation chooses that instalment before the term's changes happen."""
+    nothing on it, so no bill was sent. The simulation chooses that instalment before the term's changes happen.
+    `tx` is the ledger before the waiver rule is applied: an instalment of a few dollars there is the balance a
+    return premium left, which the rule then waives (_schedule's crumbs), so it is no bill either."""
     t, inv, _, _, _, _ = _schedule(cal, pol, terms, tx)
     miss = t.missed_installment.to_numpy()
     cand = t.term.to_numpy()[((t.cancel_reason.to_numpy() == "Non-Payment") | (_lapse(t)[0] < 10 ** 9)) & (miss >= 0)]
-    regular = inv[inv.kind.isin(["Installment", "Down Payment"])]
+    regular = inv[inv.kind.isin(["Installment", "Down Payment"]) & (inv.prem >= int(round(C.PREMIUM_WAIVER_UNDER * 100)))]
     billed = pd.MultiIndex.from_arrays([regular.term.to_numpy(), regular.inst.to_numpy()])
     return cand[~pd.MultiIndex.from_arrays([cand, miss[cand] + 1]).isin(billed)]
 

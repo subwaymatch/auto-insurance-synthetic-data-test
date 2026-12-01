@@ -456,9 +456,14 @@ USED_CAR_VALUE_INDEX = {2021: 1.39, 2022: 1.52, 2023: 1.42, 2024: 1.31, 2025: 1.
 NEW_VEHICLE_PRICE_LEVEL = {2019: 1.00, 2020: 1.02, 2021: 1.06, 2022: 1.16, 2023: 1.20, 2024: 1.20, 2025: 1.21, 2026: 1.22}
 
 # Severity medians/sigmas at the 2024 level (lognormal; TUNED to the severity targets, compared with the
-# national figures on their own definitions: see BENCHMARK in validate.py)
-PD_SEV = dict(median=4_450, sigma=0.95)
-BI_SEV = dict(median=21_000, sigma=1.40)
+# national figures on their own definitions: see BENCHMARK in validate.py). PD_SEV and BI_SEV are the other party's
+# damages; the policy pays them times the insured's share of fault (FAULT_SHARE: 92.5% on average in a crash with
+# another vehicle). Their medians are TUNED to keep the expected paid loss where it was before the share applied
+# (4,450 and 21,000 then): the answer key's expected property damage loss is 0.999 of what it was and its expected
+# bodily injury loss 1.000. (The medians rise 7.9% and 8.8%, more than the share takes off the damages: the limits
+# cap the largest claims whatever the share)
+PD_SEV = dict(median=4_800, sigma=0.95)
+BI_SEV = dict(median=22_850, sigma=1.40)
 UM_SEV = dict(median=9_500, sigma=1.35)
 MED_SEV = dict(median=1_900, sigma=0.95)
 COLL_SEV = dict(median=6_900, sigma=0.90)          # ground-up repair cost for a reference vehicle
@@ -493,7 +498,31 @@ P_UNINSURED_BASE = 0.16             # other driver uninsured or fled; Chicago hi
 P_UM_INJURY = 0.20
 P_FILE_COLL = {"AF_MV": 0.86, "AF_SV": 0.86, "NAF": 0.48, "NAF_UNINSURED": 0.90, "PARKED": 0.70}
 P_SUBROGATION = {"NAF": 0.85, "PARKED": 0.10}
+# Of what the other party owes, the part the company collects (ASSUMED). The other party owes the loss less the
+# insured's own share of fault (FAULT_SHARE below), so the recovery is this times the other party's share
 SUBROGATION_SHARE = (0.75, 1.00)
+# The insured's share of fault in a crash with another vehicle, in whole percent, drawn with the crash
+# (truth.fault_share). The rule is ANCHORED: Illinois' modified comparative negligence (735 ILCS 5/2-1116) bars a
+# party more than 50% at fault from recovering and reduces anyone else's damages by their own share. So an insured
+# at fault (AF_MV) is 51% to 100% at fault and pays the other party's damages times that share; an insured not at
+# fault (NAF) is 0% to 49% at fault, the other party recovers nothing from the policy, and the company's subrogation
+# recovers at most the other party's share of the insured's loss. A single-vehicle crash is the insured's alone
+# (100%). The shape is ASSUMED: most crashes are settled as one driver's fault (p_whole: the share of crashes at
+# `whole`, 100% or 0%), the rest spread evenly over the whole percents from low to high.
+FAULT_SHARE = {"AF_MV": dict(whole=100, p_whole=0.70, low=51, high=99), "AF_SV": dict(whole=100, p_whole=1.0, low=100, high=100),
+               "NAF": dict(whole=0, p_whole=0.80, low=5, high=49)}
+# The insured's collision deductible comes back with a subrogation recovery (ANCHORED: 215 ILCS 5/143b: an insurer
+# whose collision payment was reduced by a deductible is subrogated to the insured's whole collision claim, the
+# deductible included, and pays the insured the full pro rata deductible share out of the recovery). The other
+# insurer's payment is recorded gross, and the company pays the insured the deductible times the share recovered the
+# day it banks the recovery (claims._schedule: a `Deductible Reimbursement`). Nothing is taken off for collection
+# costs (ASSUMED: the statute allows only actual attorney, collection and adjuster fees, which are not modeled).
+#
+# A car is in the shop, off the road, while a paid collision or comprehensive repair (glass aside) is done: for the
+# days a rental car is kept (RENTAL_DAYS["repair"], drawn for every paid repair, rented car or not). It has none of
+# these losses on those days (truth.off_the_road; ASSUMED which: the ones that happen while it is driven, an animal
+# strike among them; a car at a body shop can still be stolen, vandalized, hit where it stands or caught in a storm)
+OFF_ROAD_PERILS = ("AF_MV", "AF_SV", "NAF", "ANIMAL")
 # How the costs of one crash move together (ASSUMED). Each crash has a severity, a standard normal draw, and each
 # of these draws is correlated with it (a Gaussian copula): the damage to the insured car, the damage to the other
 # car, whether anyone is hurt and how badly, medical payments, whether the car is towed, and the days in a rental

@@ -105,6 +105,31 @@ class GeneratorTest(unittest.TestCase):
                 t["claim"][["claim_id", "exposure_id", "cause_of_loss"]], on="claim_id").merge(t["exposure"], on="exposure_id"))
         self.assertEqual(rep.failures, 0, out.getvalue())
 
+    def test_fault_deductible_and_repair_checks_pass(self) -> None:
+        """The share of fault ties to the money, a subrogated deductible is passed on to the insured, and a car in the
+        shop has no crash (validate.integrity_claim_economics); the run has cases of each."""
+        t = {n: self.read(n) for n in ("claim", "claim_feature", "claim_payment", "exposure")}
+        rep, out = validate.Report(), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            validate.integrity_claim_economics(rep, t, self.a["valuation"])
+        self.assertEqual(rep.failures, 0, out.getvalue())
+        pay, clm, feat = t["claim_payment"], t["claim"], t["claim_feature"]
+        back = pay[pay["transaction_type"] == "Deductible Reimbursement"]
+        self.assertGreater(len(back), 10)
+        self.assertTrue((back["payment_type"] == "Loss").all() and (back["payee_type"] == "Insured").all())
+        # the recovery banked that day holds the deductible share, and is numbered before the payment that passes it on
+        rec = pay[pay["payment_type"] == "Subrogation Recovery"].merge(
+            back[["claim_feature_id", "payment_date", "payment_id", "amount"]], on=["claim_feature_id", "payment_date"],
+            suffixes=("", "_back"))
+        self.assertEqual(len(rec), len(back))
+        self.assertTrue((rec["payment_id"] < rec["payment_id_back"]).all())
+        self.assertTrue((-rec["amount"] > rec["amount_back"]).all())
+        # a shared fault: some liability paid at under 100%, and some subrogation on a crash partly the insured's
+        shared = clm[clm["insured_fault_pct"].between(1, 99)]
+        self.assertGreater((shared["at_fault"] == "Y").sum(), 20)
+        got = feat.loc[feat["subrogation_recovery"] > 0, "claim_id"]
+        self.assertTrue((clm.loc[clm["claim_id"].isin(got), "insured_fault_pct"].fillna(0) <= 50).all())
+
     def test_vehicle_catalogue_and_telematics_checks_pass(self) -> None:
         """Every vehicle points to a make, model and model year; telematics discounts follow the published rules."""
         risk, term, veh, clm = self.read("exposure"), self.read("policy_term"), self.read("insured_vehicle"), self.read("claim")
@@ -373,7 +398,8 @@ class GeneratorTest(unittest.TestCase):
         last_cover = risk.groupby("insured_vehicle_id")["coverage_end_date"].max()
         for vid, day in tl.groupby("insured_vehicle_id")["loss_date"].min().items():
             self.assertEqual(last_loss[vid], day, f"vehicle {vid} has a loss after its total loss")
-            self.assertLessEqual(last_cover[vid], str(np.datetime64(day) + np.timedelta64(1, "D")))
+            if day < self.a["valuation"]:       # (a loss on the valuation date takes the car off the day after it)
+                self.assertLessEqual(last_cover[vid], str(np.datetime64(day) + np.timedelta64(1, "D")))
         replaced = veh[veh["replaces_insured_vehicle_id"].isin(tl["insured_vehicle_id"])]
         self.assertGreater(len(replaced), 0)
         self.assertTrue(veh["insured_vehicle_id"].is_unique)
@@ -1942,6 +1968,215 @@ class RenewalTimelineTest(unittest.TestCase):
                 self.assertFalse(got[mature].any())
         finally:
             sim.recs.parts[:], sim.recs._frame = saved
+
+
+class ClaimEconomicsTest(unittest.TestCase):
+    """The share of fault is part of the crash and changes what is paid and recovered (truth.fault_share,
+    other_party_share); the insured's deductible comes back with a subrogation recovery (claims._schedule); and a car
+    in the shop for a paid repair has no driving loss (truth.off_the_road)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cfg = replace(C.Config(), n_policies=700, seed=5)
+        cls.ref = refdata.load(cfg)
+        cls.st = truth.Static.build(population.build(cfg, cls.ref), cls.ref)
+
+    def crashes(self, seed: int, boost: float = 1.0, off_until=None):
+        """One year of losses for every car of the book, with the loss rates multiplied by `boost`."""
+        V = np.arange(len(self.st.v["pol"]))
+        ctx = truth.context(self.st, self.ref.cal, V, np.zeros(len(V), dtype=int), np.full(len(V), 365))
+        ctx["rate"] = {k: r * boost for k, r in ctx["rate"].items()}
+        if off_until is not None:
+            ctx["off_until"] = off_until
+        rng = [np.random.default_rng([seed, k]) for k in range(3)]
+        occ, feat, wrecks, deaths, _ = truth.simulate(ctx, self.st, self.ref.cal, rng[0], 0, rng[1], rng[2])
+        return ctx, occ, feat, wrecks, deaths
+
+    def test_fault_share_follows_the_kind_of_crash(self) -> None:
+        r = np.random.default_rng(1)
+        at_fault, alone, not_at_fault = (truth.fault_share(k, 20_000, r) for k in ("AF_MV", "AF_SV", "NAF"))
+        self.assertTrue(((at_fault >= 51) & (at_fault <= 100)).all())
+        self.assertAlmostEqual((at_fault == 100).mean(), C.FAULT_SHARE["AF_MV"]["p_whole"], delta=0.02)
+        self.assertEqual(set(at_fault[at_fault < 100]), set(range(51, 100)))
+        self.assertTrue((alone == 100).all())
+        self.assertTrue(((not_at_fault == 0) | ((not_at_fault >= 5) & (not_at_fault <= 49))).all())
+        self.assertAlmostEqual((not_at_fault == 0).mean(), C.FAULT_SHARE["NAF"]["p_whole"], delta=0.02)
+        self.assertTrue((truth.fault_share("PARKED", 5, r) == -1).all() and (truth.fault_share("GLASS", 5, r) == -1).all())
+
+    def test_the_other_party_owes_its_share_and_nothing_to_an_insured_mostly_at_fault(self) -> None:
+        got = truth.other_party_share([0, 20, 49, 50, 51, 100, -1])
+        self.assertTrue(np.allclose(got, [1.0, 0.80, 0.51, 0.50, 0.0, 0.0, 1.0]))
+        # the expected loss integrates over the same distribution the crashes are drawn from
+        share, weight = truth.FAULT_POINTS
+        drawn = truth.fault_share("AF_MV", 400_000, np.random.default_rng(2)) / 100
+        self.assertAlmostEqual(float(weight.sum()), 1.0, places=12)
+        self.assertAlmostEqual(float((share * weight).sum()), drawn.mean(), delta=0.001)
+        self.assertAlmostEqual(float((share ** 2 * weight).sum()), (drawn ** 2).mean(), delta=0.001)
+        owed = truth.other_party_share(truth.fault_share("NAF", 400_000, np.random.default_rng(3))).mean()
+        self.assertAlmostEqual(truth.MEAN_RECOVERED["NAF"], C.P_SUBROGATION["NAF"] * truth.MEAN_SUBRO * owed, delta=0.001)
+        self.assertAlmostEqual(truth.MEAN_RECOVERED["PARKED"], C.P_SUBROGATION["PARKED"] * truth.MEAN_SUBRO, places=12)
+
+    def test_liability_pays_the_insureds_share_and_subrogation_recovers_the_other_partys(self) -> None:
+        ctx, occ, feat, _, _ = self.crashes(seed=11, boost=6.0)
+        f = feat.merge(occ[["occ", "peril", "fault", "vrow"]], on="occ")
+        fault = f.fault.to_numpy()
+        self.assertTrue((f.fault[f.peril == "AF_SV"] == 100).all() and (f.fault[f.peril == "PARKED"] == -1).all())
+        self.assertTrue(f.fault[f.peril == "AF_MV"].between(51, 100).all() and f.fault[f.peril == "NAF"].between(0, 49).all())
+        # property damage: the other party's damages times the insured's share, within the limit
+        pd_ = (f.cvg == "PD") & (f.paid > 0)
+        self.assertGreater(int((pd_ & (fault < 100)).sum()), 30)
+        owed_pd = np.maximum(f.gross * fault / 100, np.minimum(f.gross, C.MIN_CLAIM_PAYMENT))     # never a few dollars
+        want = np.minimum(owed_pd, ctx["pd_lim"][f.vrow.to_numpy()])
+        self.assertTrue(np.allclose(f.paid[pd_], want[pd_]))
+        # bodily injury: never more than the damages times the share (the per-person and per-accident limits cut it)
+        bi = (f.cvg == "BI") & (f.paid > 0)
+        self.assertGreater(int((bi & (fault < 100)).sum()), 10)
+        self.assertTrue((f.paid[bi] <= f.gross[bi] * fault[bi] / 100 + 0.005).all())
+        self.assertTrue(np.isclose(f.paid[bi], f.gross[bi] * fault[bi] / 100).any())
+        # subrogation: none for an insured at fault, and at most the other party's share of the payment net of salvage
+        coll = f.cvg == "COLL"
+        self.assertFalse((f.subro[f.peril.isin(["AF_MV", "AF_SV"])] > 0).any())
+        sub = coll & (f.subro > 0)
+        self.assertGreater(int((sub & (fault > 0)).sum()), 10)
+        owed = truth.other_party_share(fault)
+        self.assertTrue((f.subro[sub] <= (owed * (f.paid - f.salvage))[sub] + 1e-6).all())
+        # and the deductible comes back in the share the payment does (215 ILCS 5/143b)
+        ded = ctx["coll_ded"][f.vrow.to_numpy()]
+        self.assertTrue(np.allclose((f.ded_back / ded)[sub], (f.subro / (f.paid - f.salvage))[sub]))
+        self.assertFalse((f.ded_back[~sub] != 0).any())
+
+    def test_a_car_in_the_shop_has_no_driving_loss(self) -> None:
+        driven = list(C.OFF_ROAD_PERILS)
+        ctx, occ, feat, _, _ = self.crashes(seed=12, boost=25.0)       # many losses a car, so repairs and crashes overlap
+        days = occ.occ.map(feat.groupby("occ").repair_days.max()).fillna(0.0)
+        rep = occ[days.to_numpy() > 0].assign(days=days[days.to_numpy() > 0])
+        self.assertGreater(len(rep), 500)
+        # a repair is a paid collision or comprehensive feature that is not a total loss, never glass
+        shop = feat[feat.repair_days > 0]
+        self.assertTrue(shop.cvg.isin(["COLL", "COMP"]).all() and (shop.paid > 0).all() and not shop.total.any())
+        self.assertFalse(occ.peril[occ.occ.isin(shop.occ)].eq("GLASS").any())
+        # a rental car is kept for the days of the repair
+        rent = feat.loc[feat.cvg == "RENT", ["occ", "rent_days"]].merge(shop[["occ", "repair_days"]], on="occ")
+        self.assertGreater(len(rent), 50)
+        self.assertTrue((rent.rent_days == rent.repair_days).all())
+        m = rep[["vrow", "day", "days", "occ"]].merge(occ.loc[occ.peril.isin(driven), ["vrow", "day", "occ"]], on="vrow", suffixes=("", "_next"))
+        inside = (m.day_next > m.day) & (m.day_next <= m.day + m.days)
+        self.assertEqual(int(inside.sum()), 0)
+        same_day = (m.day_next == m.day) & (m.occ_next > m.occ)
+        self.assertEqual(int(same_day.sum()), 0)
+        # other losses still happen to a car in the shop
+        other = rep[["vrow", "day", "days"]].merge(occ.loc[~occ.peril.isin(driven), ["vrow", "day"]], on="vrow", suffixes=("", "_next"))
+        self.assertGreater(int(((other.day_next > other.day) & (other.day_next <= other.day + other.days)).sum()), 0)
+        # a car in the shop all year (an earlier period's repair) has no driving loss at all, and the others do
+        n = len(self.st.v["pol"])
+        until = np.where(np.arange(n) % 2 == 0, 10 ** 6, -10 ** 6)
+        _, occ2, _, wrecks2, deaths2 = self.crashes(seed=12, boost=25.0, off_until=until)
+        in_shop = until[occ2.vrow.to_numpy()] > 0
+        self.assertFalse(occ2.peril[in_shop].isin(driven).any())
+        self.assertTrue(occ2.peril[~in_shop].isin(driven).any() and (~occ2.peril[in_shop].isin(driven)).any())
+        self.assertFalse((until[deaths2.vrow.to_numpy().astype(int)] > 0).any())      # nor does anyone die in a crash that did not happen
+
+    def test_a_repair_keeps_the_car_off_the_road_into_its_next_rows(self) -> None:
+        """End to end (simulate.run), with loss rates raised so that repairs and crashes would overlap often: no
+        driving loss falls inside a repair, though many repairs are under way when the car's exposure row ends (at an
+        endorsement, a renewal, or the start of the extract) and its next row is simulated separately."""
+        saved = dict(C.BASE_RATE)
+        try:
+            for k in ("AF_MV", "AF_SV", "NAF", "PARKED", "ANIMAL", "WEATHER", "VANDALISM"):
+                C.BASE_RATE[k] = saved[k] * 30
+            cfg = replace(C.Config(), n_policies=500, seed=3)
+            ref = refdata.load(cfg)
+            res = simulate.run(cfg, ref, population.build(cfg, ref))
+        finally:
+            C.BASE_RATE.update(saved)
+        occ, feat = res.occ, res.feat
+        days = occ.occ.map(feat.groupby("occ").repair_days.max()).fillna(0.0).to_numpy()
+        rep = occ[["occ", "veh", "day", "row"]].assign(days=days)[days > 0]
+        self.assertGreater(len(rep), 500)
+        self.assertGreater(int((rep.day < 0).sum()), 20)               # repairs before the start (the warm-up) among them
+        row_end = res.rows.set_index("row").x.reindex(rep.row).to_numpy()
+        self.assertGreater(int((rep.day.to_numpy() + rep.days.to_numpy() >= row_end).sum()), 20)
+        driven = occ.loc[occ.peril.isin(C.OFF_ROAD_PERILS), ["veh", "day"]]
+        m = rep.merge(driven, on="veh", suffixes=("", "_next"))
+        after = (m.day_next - m.day - m.days)[m.day_next > m.day]
+        self.assertEqual(int((after <= 0).sum()), 0)
+        self.assertGreater(int(after.between(1, 30).sum()), 50)        # and the car crashes again once it is back
+
+    def test_off_the_road_in_order(self) -> None:
+        # one car: a paid repair on day 10 keeps it in the shop 5 days; the crash on day 12 does not happen, and so starts no
+        # repair of its own; hail on day 14 does, and keeps the car until day 34; the crash on day 30 does not happen,
+        # the one on day 35 does
+        car = [0, 0, 0, 0, 0, 0]
+        day = [10, 12, 14, 30, 35, 9]
+        occ = [1, 2, 3, 4, 5, 6]
+        driven = [True, True, False, True, True, True]
+        days = [5, 40, 20, 3, 0, 0]
+        got = truth.off_the_road(car, day, occ, driven, days)
+        self.assertEqual(got.tolist(), [False, True, False, True, False, False])
+        # the day the repair's loss happens: a crash numbered after it does not happen, one numbered before it did
+        got = truth.off_the_road([0, 0, 0], [10, 10, 10], [2, 1, 3], [False, True, True], [5, 0, 0])
+        self.assertEqual(got.tolist(), [False, False, True])
+        # through the last repair day, and not after; another car is not affected; nor are losses that need no driving
+        got = truth.off_the_road([0, 0, 0, 1, 0], [10, 15, 16, 12, 12], [1, 2, 3, 4, 5], [True, True, True, True, False], [5, 0, 0, 0, 0])
+        self.assertEqual(got.tolist(), [False, True, False, False, False])
+        # a repair from an earlier period: in the shop until day 20
+        got = truth.off_the_road([0, 0, 1], [18, 21, 18], [1, 2, 3], [True, True, True], [0, 0, 0], off_until=[20, -10 ** 6])
+        self.assertEqual(got.tolist(), [True, False, False])
+        self.assertEqual(truth.off_the_road([], [], [], [], []).tolist(), [])
+
+    def test_the_deductible_is_paid_after_the_recovery_it_comes_out_of(self) -> None:
+        legs = pd.DataFrame(dict(fid=1, day=[10, 200, 200, 200], kind=["Loss", "Loss", "Subrogation Recovery", "Salvage Recovery"],
+                                 txn=["Final Payment", claims.DEDUCTIBLE_REIMBURSEMENT, "Recovery", "Recovery"],
+                                 cents=[500_000, 40_000, -440_000, -90_000]))
+        got = claims.in_order(legs.iloc[[1, 3, 2, 0]])
+        self.assertEqual(got.txn.tolist(), ["Final Payment", "Recovery", "Recovery", claims.DEDUCTIBLE_REIMBURSEMENT])
+        self.assertEqual(got.kind.tolist(), ["Loss", "Salvage Recovery", "Subrogation Recovery", "Loss"])
+        order = claims.payment_kind_order(legs.kind, legs.txn)
+        self.assertEqual(order.tolist(), [0, 4, 3, 2])
+
+    def test_a_subrogated_collision_claim_passes_the_deductible_on(self) -> None:
+        """Developed (claims.Development): the other insurer's payment is banked gross, the insured gets the deductible
+        share that day as a loss payment on top of the settlement, and no reserve is held or changed for it."""
+        cal = self.ref.cal
+        occ = pd.DataFrame(dict(occ=[1, 2], day=[100, 120], peril=["NAF", "NAF"], cat=-1, at_fault=False, pol=[0, 1], veh=[0, 1],
+                                drv=[0, 1], fault=[20, 0]))
+        feat = pd.DataFrame(dict(occ=[1, 1, 2], cvg=["COLL", "RENT", "COLL"], claimant=1, gross=[4_500.0, 480.0, 3_000.0],
+                                 paid=[4_000.0, 400.0, 2_500.0], cwp=False, total=False, salvage=0.0, subro=[2_800.0, 280.0, 0.0],
+                                 retained=False, nominal=False, um_type="", offset=0.0, cap=[9_500.0, 900.0, 9_500.0], room=np.inf,
+                                 rent_days=[0.0, 10.0, 0.0], death=False, injured=-1, ded_back=[350.0, 0.0, 0.0],
+                                 repair_days=[10.0, 0.0, 8.0]))
+        dev = claims.Development(cal, np.random.default_rng(3), np.random.default_rng(4))
+        out = dev.add(occ, feat)
+        self.assertEqual(out.fault_pct.tolist(), [20, 0])               # the crash's own share of fault, not a new draw
+        _, f, pays, res = dev.result()
+        f = f.set_index(["occ", "cvg"])
+        fid = int(f.loc[(1, "COLL"), "fid"])
+        mine = pays[pays.fid == fid]
+        back = mine[mine.txn == claims.DEDUCTIBLE_REIMBURSEMENT]
+        rec = mine[mine.kind == "Subrogation Recovery"]
+        self.assertEqual(back.amount.tolist(), [350.0])
+        self.assertEqual(back.kind.tolist(), ["Loss"])
+        self.assertEqual(rec.amount.tolist(), [-3_150.0])               # the company's 2,800 and the insured's 350
+        self.assertEqual(back.day.tolist(), rec.day.tolist())
+        self.assertLess(int(rec.seq.iloc[0]), int(back.seq.iloc[0]))
+        self.assertGreater(int(rec.day.iloc[0]), int(f.loc[(1, "COLL"), "close_day"]))
+        self.assertTrue(cal.is_business(rec.day.to_numpy()).all())
+        # the rental's share comes back the same day, with no deductible to it
+        rent = pays[(pays.fid == int(f.loc[(1, "RENT"), "fid"])) & (pays.kind == "Subrogation Recovery")]
+        self.assertEqual(rent.amount.tolist(), [-280.0])
+        self.assertEqual(rent.day.tolist(), rec.day.tolist())
+        # the feature's ultimates: what it pays and what it recovers both hold the deductible share
+        self.assertAlmostEqual(float(f.loc[(1, "COLL"), "paid"]), 4_350.0)
+        self.assertAlmostEqual(float(f.loc[(1, "COLL"), "subro"]), 3_150.0)
+        self.assertAlmostEqual(float(mine[mine.kind == "Loss"].amount.sum()), 4_350.0)
+        # no reserve after the feature's close, and none ever above what the car itself could pay
+        r = res[(res.fid == fid) & (res.rtype == "Loss")]
+        self.assertTrue((r.day <= int(f.loc[(1, "COLL"), "final_close_day"])).all())
+        self.assertAlmostEqual(float(r.delta.sum()), 0.0)
+        # a claim with no subrogation passes nothing on
+        other = pays[pays.fid == int(f.loc[(2, "COLL"), "fid"])]
+        self.assertFalse((other.txn == claims.DEDUCTIBLE_REIMBURSEMENT).any())
+        self.assertAlmostEqual(float(f.loc[(2, "COLL"), "paid"]), 2_500.0)
 
 
 class ChargeabilityTest(unittest.TestCase):
