@@ -334,6 +334,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
     quote_w = np.array([C.DAY_WEIGHTS["quote"][c] for c in C.CHANNELS])[p["channel"]]
     active = np.ones(n, dtype=bool)
     last_term, last_offer, last_cancel = np.full(n, -1), np.full(n, OPENING), np.full(n, -1)
+    void_term = np.zeros(n, dtype=bool)   # the policy's last term was a renewal issued after the policy had ended (voided)
     cancel_seen = np.full(n, -1)          # the day the company knew of the cancellation (a last-car one: the report)
     terms, rows, offers, offer_cars, nonrenew_term, nonrenew_reason, issued_rows = [], [], [], [], [], [], []
     prev_rows, ending = None, (np.zeros(0, dtype=int), np.zeros(0, dtype=int))
@@ -370,7 +371,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
         else:
             _renewal_review(sim, P, s_all, rate_day, ty, tenure_years)
             P, off, cars = _renewals(sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_term, last_offer,
-                                     last_cancel, prev_rows, change, cancel_seen)
+                                     last_cancel, prev_rows, change, cancel_seen, void_term)
             offers.append(off)
             offer_cars.append(cars)
             ended = off[off.outcome.isin(["Company Non-Renewal", "Insured Did Not Renew"])]
@@ -485,6 +486,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
         if T.issued_rows is not None:
             issued_rows.append(T.issued_rows)
         last_offer[P], last_term[P], last_cancel[P] = rate_day[P], term_of_pol[P], cancel_day[P]
+        void_term[P] = voided
         cancel_seen[P] = np.where(cancel_day[P] >= 0, np.maximum(cancel_day[P], T.cancel_known[P]), -1)
         done = P[cancel_day[P] >= 0]
         ending = (done, cancel_day[done])
@@ -1570,7 +1572,7 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
 
 
 def _renewals(sim: Sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_term, last_offer, last_cancel,
-              prev_rows, change, cancel_seen=None):
+              prev_rows, change, cancel_seen=None, void_term=None):
     """The renewal of each policy in P (in force on its offer day, rate_day), decided on the offer day with the policy
     as it stood then and what was known then, in the order an insurer works: the underwriting review (a company
     non-renewal gets a notice, not an offer), the telematics offer, the renewal premium (evaluate_offers), and the
@@ -1602,7 +1604,10 @@ def _renewals(sim: Sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_t
     late = (last_cancel[P] >= 0) & (seen[P] > eff)
     has_car = np.bincount(v["pol"][v["active"]], minlength=n) > 0
     has_car[v["pol"][sim.pending]] = True
-    outcome = np.select([cancelled, company, eff > V_DAY, (u_stay >= p_accept) | ~(has_car[P] | late)],
+    # (a household whose car has long gone, still unreported, took one renewal of the policy as the company knew it;
+    # it does not take a second: void_term)
+    twice = late & (np.zeros(len(P), dtype=bool) if void_term is None else void_term[P])
+    outcome = np.select([cancelled, company, eff > V_DAY, (u_stay >= p_accept) | ~(has_car[P] | late) | twice],
                         ["Canceled Before Renewal", "Company Non-Renewal", "Pending", "Insured Did Not Renew"], "Renewed")
     renew = outcome == "Renewed"
     # a household change after the offer re-rates a renewal still to come: a revised offer (for a renewal that takes
@@ -1621,7 +1626,7 @@ def _renewals(sim: Sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_t
         ev2, _ = evaluate_offers(sim, q, last_term[q], revised[again], eff[again], last_offer[q], tenure_years[q], ty[q],
                                  ni_age[again], prev_rows, v["tele_disc"])
         p_final[again] = 1 / (1 + np.exp(-ev2["logit"]))
-        stays = (u_stay[again] < p_final[again]) & (has_car[q] | late[again])
+        stays = (u_stay[again] < p_final[again]) & (has_car[q] | late[again]) & ~twice[again]
         outcome[again] = np.where(stays, "Renewed", "Insured Did Not Renew")
         renew = outcome == "Renewed"
     change[P] = ev["change"]
