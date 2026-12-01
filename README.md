@@ -1256,11 +1256,13 @@ figure), TUNED (set to hit an anchored target) or ASSUMED (judgment). The ones t
 - **The market is stylized.** One market rate level stands for every competitor, shopping follows an
   assumed season and year, and the company's price position is the same for every customer on a given
   day apart from random spread. There are no competitor names, no advertising, and no agency
-  appointments or terminations during the extract: the 134 agencies are there throughout. Agency sizes,
+  appointments during the extract; agencies are terminated at an assumed 1.5% a year, after which they write no
+  new business while their books run on. Agency sizes,
   the claim and market effects on renewal and the underwriting rule for non-renewal are ASSUMED.
 - **The ledger is a summary.** It holds what the published tables support and nothing else (see "The
-  general ledger"): opening cash and surplus are assumed, there are no investments, expenses other than
-  commission, taxes, reinsurance or reserve for unreported claims, and entries are monthly totals.
+  general ledger"): opening cash and surplus are assumed, as are the general expense ratio, the investment yields, the
+  plan loss ratios and development pattern behind the bulk reserve and the terms of the two reinsurance treaties;
+  there are no bonds or stocks, income tax or dividends, and entries are monthly totals.
 - **The rating plan's experience is simulated from the truth.** Apart from the filed discounts,
   relativities are fitted to three years of claims drawn around the true expected losses on the opening
   book, credibility-weighted with a bureau relativity that is the truth off by a random 5%, then distorted
@@ -1313,8 +1315,9 @@ figure), TUNED (set to hit an anchored target) or ASSUMED (judgment). The ones t
 - **Household dynamics are partly sourced.** Mover, divorce, marriage, mortality, licensing and
   vehicle-ownership rates come from public data (see "Dates and timing"); how often households add
   or sell cars, how often a leaving driver takes a car, and the shapes by age are judgment calls.
-  Income, insurance score, payment plan and multi-policy status stay fixed for a policy's life;
-  liability limits change only at renewal, and homeowner status only with a move.
+  Income stays fixed for a policy's life and homeowner status changes only with a move; the insurance
+  score, payment plan, multi-policy status and company move at assumed rates, drivers start and stop work as
+  they age, and coverage changes mid-term (an assumed 4 to 5 changes per 100 policy-years) as well as at renewal.
 - **Report lags rest on one published study** (one insurer, 1996 to 2005). Lags beyond a year are
   probably understated there, so treat the IBNR tail as indicative.
 - **Timing assumptions** (rating lead times, driving-record posting lags, replacement delays,
