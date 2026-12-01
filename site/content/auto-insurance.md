@@ -45,7 +45,7 @@ Physical damage coverage pays the cost of repair or the car’s **actual cash va
 
 ### Extras
 
-**Rental reimbursement** pays for a rental car while the insured car is being repaired, up to a daily limit and a maximum per claim. **Towing and labor** pays for a tow, after a loss or when the car simply will not go: roadside assistance for a breakdown, a flat tire, a lockout, a dead battery or an empty tank. **Full glass** removes the deductible for glass repairs and replacement. **Uninsured motorist property damage** pays for damage to a car without collision coverage when the driver at fault has no insurance.
+**Rental reimbursement** pays for a rental car while the insured car is being repaired, up to a daily limit and a maximum per claim. **Towing and labor** pays for a tow, after a loss or when the car simply will not go: roadside assistance for a breakdown, a flat tire, a lockout, a dead battery or an empty tank. **Full glass** removes the deductible for glass repairs and replacement. **Uninsured motorist property damage** pays for damage to a car without collision coverage when the driver at fault has no insurance. **Loan/lease gap** covers a financed or leased car: when it is a total loss and the loan or lease balance is more than the car is worth, it pays the lender the difference, up to a limit.
 
 A household can also **exclude a driver** by name: the policy then does not cover that person at the wheel, and their age and record stay out of the premium.
 

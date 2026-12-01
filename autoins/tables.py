@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from . import billing, claim_files, names, payments, population, rating, telematics, truth
+from . import billing, claim_files, identifiers, names, payments, population, rating, telematics, truth
 from .claims import NO_DAY
 from .refdata import stream
 from .simulate import DRIVER_REMOVAL_REASONS, END_ENDORSED, END_GONE, REMOVAL_REASONS
@@ -176,6 +176,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     score = now("insurance_score")
     T["policy"] = pd.DataFrame({
         "policy_id": polno(pol["pol"]), "location_id": z.location_id.to_numpy()[pol.zi],
+        "mailing_zip_code": _mailing_zip(cfg, z, pol.zi.to_numpy()),
         "agency_id": pol.agency_id, "producer_id": pd.array(np.where(policy_producer >= 0, policy_producer + 1, pd.NA), dtype="Int64"),
         # (the company of its last term: a move to another company decided for a renewal that was not taken never happened)
         "company_id": (last.tier.to_numpy() if "tier" in last else now("tier")) + 1,
@@ -267,11 +268,18 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     veh = veh.assign(primary_drv=as_of("drv", veh.primary_drv.to_numpy()),
                      use=as_of("use", veh.use.to_numpy()), reported_miles=as_of("reported_miles", veh.reported_miles.to_numpy()),
                      parking=as_of("parking", veh.parking.to_numpy()), true_miles=as_of("true_miles", veh.true_miles.to_numpy()))
+    # the lienholder the policy records as loss payee: the car's lender or lessor while it has a loan or lease (the
+    # latest status, as the ownership beside it: cleared once the loan is paid off). A total loss pays it (payments.details)
+    vend = payments.vendors(cfg, ref)
+    lender = payments.lenders(cfg, vend, len(veh))
+    financed = (veh.ownership.to_numpy() != "Owned")
     T["insured_vehicle"] = pd.DataFrame({
         "insured_vehicle_id": veh.veh + 1, "policy_id": polno(veh.pol), "vehicle_model_year_id": vid,
         "primary_driver_id": veh.primary_drv + 1, "ownership": veh.ownership,
+        "lienholder_vendor_id": pd.array(np.where(financed, lender + 1, pd.NA), dtype="Int64"),
         "added_date": D(veh.added_day), "removed_date": np.where(removed_v >= 0, D(removed_v.clip(0)), ""),
         "primary_use": veh.use, "annual_mileage": veh.reported_miles.astype(int),
+        "odometer_at_inception": _odometer_reading(cfg, veh.odo0.to_numpy()),
         "parking": np.array(C.PARKING)[veh.parking], "anti_theft_device": YN[veh.anti_theft.astype(int)],
         "automatic_emergency_braking": YN[veh.adas.astype(int)],
         "collision_coverage": YN[veh.has_coll.astype(int)],
@@ -282,7 +290,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "rental_reimbursement": np.where(veh.has_rent, [f"{d}/{m}" for d, m in np.array(C.RENTAL_OPTIONS)[veh.rent_opt]], ""),
         "towing_and_labor": YN[veh.has_tow.astype(int)],
         "umpd_coverage": YN[(veh.has_umpd.to_numpy().astype(bool) & ~veh.has_coll.to_numpy().astype(bool)).astype(int)],
+        "gap_coverage": YN[veh.has_gap.to_numpy().astype(int)],
         "vin_prefix": codes["vin_pattern"].to_numpy()[veh.model_idx],
+        "license_plate": identifiers.license_plates(cfg, cal, veh.bought_day.to_numpy()),
         "removal_reason": np.array(REMOVAL_REASONS)[reason_v],
         "replaces_insured_vehicle_id": pd.Series(veh.replaces + 1).where(veh.replaces >= 0).astype("Int64")})
 
@@ -314,12 +324,14 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "rental_reimbursement": np.where(rows.rent_opt >= 0, np.array([f"{d}/{m}" for d, m in C.RENTAL_OPTIONS])[rows.rent_opt.clip(0)], ""),
         "towing_and_labor": YN[rows.has_tow.to_numpy().astype(int)],
         "umpd_coverage": YN[rows.has_umpd.to_numpy().astype(int)],
+        "gap_coverage": YN[rows.has_gap.to_numpy().astype(int)],
         "telematics_enrolled": YN[rows.tele_on.to_numpy().astype(int)],
         "telematics_discount_pct": np.round(rows.tele_disc.to_numpy() * 100).astype(int),
         "tenure_years": rows.tenure_years.round(1), "vehicle_value": rows.acv.round(-1).astype(int),
         "bi_premium": rows.prem_BI, "pd_premium": rows.prem_PD, "um_premium": rows.prem_UM,
         "med_pay_premium": rows.prem_MED, "collision_premium": rows.prem_COLL, "comprehensive_premium": rows.prem_COMP,
         "rental_premium": rows.prem_RENT, "towing_premium": rows.prem_TOW, "umpd_premium": rows.prem_UMPD,
+        "gap_premium": rows.prem_GAP,
         "total_premium": rows.total_premium.round(2), "coverage_start_date": D(rows.s), "coverage_end_date": D(cover_end)})
 
     # ---- claims ---------------------------------------------------------------------------------
@@ -364,7 +376,6 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     cat_id = np.where(claims.cat >= 0, np.array([e[0] for e in C.CAT_EVENTS])[claims.cat.clip(0)], "")
     # who handles each claim and who each payment goes to (payments.py)
     emp, desks = payments.employees(cfg, cal, ref, pd.Series(branch).value_counts())
-    vend = payments.vendors(cfg, ref)
     ni_pay = ni_hist.at(claims.pol.to_numpy()[pays.claim_id.to_numpy() - 1], pays.day.to_numpy())[0]
     changes = (pd.concat(res.sim.name_changes, ignore_index=True).astype({"drv": np.int64, "day": np.int64})
                if res.sim.name_changes else None)
@@ -399,7 +410,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     # so the payments come back renumbered in date order; `unclaimed`: the notices sent to insureds before a remittance)
     pays, detail, adjuster, unclaimed = payments.details(
         cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
-        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend,
+        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend, lender,
         same_person=claim_files.same_people(cfg, ref, feats, claims, zi_at_loss), renamed=renamed)
     T["employee"], T["vendor"] = _employee_table(emp, desks, V, D), _vendor_table(vend)
     # a crash whose driver died by the next day had the police there, whatever the death is put down to
@@ -470,8 +481,17 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
                                     "true_annual_mileage": rows.true_miles.round(0).astype(int)})
     K["driver_truth"] = pd.DataFrame({"driver_id": drv.drv + 1, "latent_risk_factor": drv.latent.round(4),
                                       "race_ethnicity": np.array(names.GROUP_LABELS)[drv.race_group.to_numpy().astype(int)]})
-    K["insured_vehicle_truth"] = pd.DataFrame({"insured_vehicle_id": veh.veh + 1, "true_annual_mileage": veh.true_miles.round(0).astype(int),
-                                       "kia_hyundai_theft_exposure": YN[veh.kia_hyundai.astype(int)]})
+    # the loan or lease a car carries at its latest status (blank once paid off, as the lienholder is): what the
+    # lender is owed on any day follows from these (truth.amortized_balance)
+    loan = lambda col, kind: pd.array(np.where(financed, veh[col].to_numpy(), pd.NA), dtype=kind)
+    K["insured_vehicle_truth"] = pd.DataFrame({
+        "insured_vehicle_id": veh.veh + 1, "true_annual_mileage": veh.true_miles.round(0).astype(int),
+        "kia_hyundai_theft_exposure": YN[veh.kia_hyundai.astype(int)],
+        "condition_factor": veh.condition.round(4),
+        "loan_start_date": np.where(financed, D(np.where(financed, veh.loan_start.to_numpy(), 0)), ""),
+        "loan_term_months": loan("loan_months", "Int64"),
+        "loan_apr_pct": pd.array(np.where(financed, np.round(veh.loan_apr.to_numpy() * 100, 2), np.nan), dtype="Float64"),
+        "loan_original_amount": loan("loan_amount", "Int64"), "loan_balloon_amount": loan("loan_balloon", "Int64")})
     K["policy_truth"] = pd.DataFrame({"policy_id": polno(pol["pol"]), "stability": pol.stab.round(4),
                                       "household_risk_factor": pol.household_factor.round(4)})
     K["agency_truth"] = pd.DataFrame({"agency_id": ag.agency_id, "book_quality_factor": np.exp(ag.quality).round(4),
@@ -494,6 +514,33 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "eventual_reopen_date": claim_date(fu.reopen_day),
         "eventual_close_date": D(fu.final_close_day)})
     return T, K
+
+
+def _mailing_zip(cfg, z: pd.DataFrame, zi: np.ndarray) -> np.ndarray:
+    """Each policy's mailing ZIP code (config.MAILING_*): the garaging ZIP for nearly everyone; for a few, another of
+    the area's ZIP codes, mostly a nearby one (a post office box, a second home, a student away). An address only:
+    nothing is rated on it, and nothing else depends on it."""
+    R = stream(cfg.seed, "mailing address")
+    n = len(zi)
+    away, near = R.random(n) < C.MAILING_ELSEWHERE_P, R.random(n) < C.MAILING_NEARBY_P
+    k = np.flatnonzero(away)
+    lat, lon = z.lat.to_numpy(), z.lon.to_numpy()
+    miles = 69 * np.hypot(lat[zi[k], None] - lat[None, :], (lon[zi[k], None] - lon[None, :]) * 0.745)
+    w = z.population.to_numpy()[None, :] * np.where(near[k][:, None], np.exp(-miles / C.MAILING_NEARBY_MILES), 1.0)
+    w[np.arange(len(k)), zi[k]] = 0.0
+    out = zi.copy()
+    out[k] = population.row_choice(w, R)
+    return z.zip.to_numpy()[out]
+
+
+def _odometer_reading(cfg, miles: np.ndarray) -> np.ndarray:
+    """The odometer reading the customer gave when the car joined the policy, in whole miles: the car's reading that
+    day, rounded as people report it (config.ODOMETER_ROUNDING); under 1,000 miles (a new car) it is given exactly."""
+    R = stream(cfg.seed, "odometer reading")
+    steps, share = np.array(list(C.ODOMETER_ROUNDING)), np.cumsum(list(C.ODOMETER_ROUNDING.values()))
+    step = steps[np.searchsorted(share, R.random(len(miles)), side="right").clip(0, len(steps) - 1)]
+    step = np.where(miles < 1_000, 1, step)
+    return (np.round(miles / step) * step).astype(np.int64)
 
 
 HOUR_GROUP = {"AF_MV": "crash", "AF_SV": "crash", "NAF": "crash", "PARKED": "parked", "GLASS": "glass",

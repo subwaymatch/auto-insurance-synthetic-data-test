@@ -460,9 +460,6 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     veh["has_coll"] = financed | (r.random(nv) < p_full)
     veh["has_comp"] = veh.has_coll | (r.random(nv) < C.P_COMP_ONLY)
     veh["coll_ded_opt"], veh["comp_ded_opt"] = draw_deductibles(r, inc_rel[vp], zscore[vp])
-    veh["coll_ded_opt"] = affordable_deductible(veh.coll_ded_opt.to_numpy(), truth.actual_cash_value(
-        veh.msrp.to_numpy(), veh.model_year.to_numpy(), pol.first_day.to_numpy()[vp], cal))
-    veh["comp_ded_opt"] = np.minimum(veh.comp_ded_opt.to_numpy(), veh.coll_ded_opt.to_numpy() + 1)
     veh["full_glass"] = veh.has_comp & (r.random(nv) < C.FULL_GLASS_P)
     veh["has_rent"], veh["rent_opt"], veh["has_tow"] = draw_addons(r, veh.has_coll.to_numpy(), veh.has_comp.to_numpy())
     veh["has_umpd"] = draw_umpd(stream(cfg.seed, "umpd" + tag), veh.has_coll.to_numpy())
@@ -476,7 +473,19 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     veh["removal_known"] = -1          # the day the company learned the car had left
     veh["lost_unknown"] = False        # lost in a claim the company has not heard of by the valuation date
     veh["active"] = True
-    _opening_book_added_days(cfg, cal, pol, drv, veh, tag)
+    # the loans and leases already running on the cars, when each car was bought and joined the policy, and what makes
+    # it one car and not just a model year (its condition, odometer, loan and gap cover: equip_cars)
+    fr = stream(cfg.seed, "vehicle finance and value" + tag)
+    first = pol.first_day.to_numpy()[vp]
+    on_sale = on_sale_day(cal, veh.model_year.to_numpy())
+    months, elapsed = running_loans(fr, veh.ownership.to_numpy(), (first - on_sale) / 365.25)
+    loan_start = np.where(months > 0, np.maximum(first - np.round(elapsed * 365.25).astype(np.int64), on_sale), truth.NO_LOAN)
+    _opening_book_added_days(cfg, cal, pol, drv, veh, tag, loan_start)
+    equip_cars(fr, cal, veh, zscore[vp], loan_start, months)
+    # a deductible worth insuring over, on the car's own value (drawn above, with the coverages)
+    worth = truth.car_value({c: veh[c].to_numpy() for c in truth.VALUE_COLUMNS}, slice(None), first, cal)
+    veh["coll_ded_opt"] = affordable_deductible(veh.coll_ded_opt.to_numpy(), worth)
+    veh["comp_ded_opt"] = np.minimum(veh.comp_ded_opt.to_numpy(), veh.coll_ded_opt.to_numpy() + 1)
     excl, excl_incidents = excluded_members(cfg, ref, pol, drv, zt, tag)
 
     return Population(pol=pol, drv=drv, veh=veh, usage=usage, incidents=incidents, zip_truth=zt, agencies=agencies,
@@ -577,13 +586,16 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
     return ex, inc.sort_values(["drv", "day"], kind="stable").reset_index(drop=True)
 
 
-def _opening_book_added_days(cfg, cal, pol: pd.DataFrame, drv: pd.DataFrame, veh: pd.DataFrame, tag: str) -> None:
+def _opening_book_added_days(cfg, cal, pol: pd.DataFrame, drv: pd.DataFrame, veh: pd.DataFrame, tag: str, loan_start=None) -> None:
     """When the drivers and cars of a policy already renewing on the start date joined it. They were on the policy
     before its first term in the extract was rated, so they joined before that rating date: a driver at the
     policy's inception or on being licensed, a car at inception or when it was bought (its model year on sale,
     then a few years' holding), whichever is later. One that would have joined after the rating date makes the
     insurer re-rate that renewal (simulate.run). Policies first written in the extract add everything on their
-    first day, after the quote that rated them, as new business does."""
+    first day, after the quote that rated them, as new business does.
+    A financed or leased car was bought the day its loan or lease began (`loan_start`, per car; truth.NO_LOAN
+    without one), so that is the day it joined, if the policy was already running. Also sets `bought_day`, the day
+    the household bought each car, on every policy."""
     r = stream(cfg.seed, "added days" + tag)
     first, renewing = pol.first_day.to_numpy(), pol.tenure_terms.to_numpy() > 0
     inception = cal.day_of(pol.first_month.to_numpy() - pol.tenure_terms.to_numpy() * pol.term_months.to_numpy(),
@@ -595,11 +607,117 @@ def _opening_book_added_days(cfg, cal, pol: pd.DataFrame, drv: pd.DataFrame, veh
     joined = np.minimum(np.maximum(np.maximum(inception[dp], drv.licensed_day.to_numpy()), adult), first[dp])
     drv["added_day"] = np.where(renewing[dp], joined, first[dp])
     vp = veh.pol.to_numpy()
-    on_sale = (np.array([f"{y - 1}-10-01" for y in veh.model_year.to_numpy()], dtype="datetime64[D]")
-               - cal.start).astype(int)
+    on_sale = on_sale_day(cal, veh.model_year.to_numpy())
     held = before_rating[vp] - np.floor(r.exponential(C.OPENING_CAR_HELD_YEARS * 365.25, len(vp))).astype(int)
-    joined = np.minimum(np.maximum(np.maximum(inception[vp], on_sale), held), first[vp])
+    bought = np.maximum(on_sale, held)
+    if loan_start is not None:
+        bought = np.where(np.asarray(loan_start) > truth.NO_LOAN, loan_start, bought)
+    joined = np.minimum(np.maximum(inception[vp], bought), first[vp])
     veh["added_day"] = np.where(renewing[vp], joined, first[vp])
+    veh["bought_day"] = np.minimum(bought, veh.added_day.to_numpy())
+
+
+def on_sale_day(cal, model_year) -> np.ndarray:
+    """The day each model year went on sale: October 1 of the year before."""
+    year = (np.asarray(model_year, dtype=np.int64) - 1971).astype("M8[Y]")
+    return ((year.astype("M8[M]") + np.timedelta64(9, "M")).astype("M8[D]") - cal.start.astype("M8[D]")).astype(np.int64)
+
+
+def _pick(table: dict, u) -> np.ndarray:
+    """The key of `table` (key: probability) each uniform draw u falls on."""
+    keys, cum = np.array(list(table)), np.cumsum(list(table.values()))
+    return keys[np.searchsorted(cum, u, side="right").clip(0, len(keys) - 1)]
+
+
+def running_loans(r: np.random.Generator, ownership, years_on_sale) -> tuple[np.ndarray, np.ndarray]:
+    """The loans and leases already running on cars a household has when its policy enters the data: each one's
+    term in months (0 for a car owned outright) and how many years ago it began. A contract still running was taken
+    out less than its term ago, and no earlier than the car's model year went on sale (`years_on_sale` ago); a lease
+    began on a new car (config.LEASE_NEW_WITHIN_YEARS). Longer terms are likelier to be found still running, in
+    proportion to the time they leave to be found in, and the start is even over that time (config.LOAN_TERM_P,
+    LEASE_TERM_P). Two draws per car, whatever it is."""
+    ownership, years_on_sale = np.asarray(ownership), np.asarray(years_on_sale, dtype=float)
+    n = len(ownership)
+    u_term, u_at = r.random(n), r.random(n)
+    months, elapsed = np.zeros(n, dtype=np.int64), np.zeros(n)
+    for kind, table, new_within in (("Financed", C.LOAN_TERM_P, None), ("Leased", C.LEASE_TERM_P, C.LEASE_NEW_WITHIN_YEARS)):
+        m = np.flatnonzero(ownership == kind)
+        terms, share = np.array(list(table)), np.array(list(table.values()))
+        age = years_on_sale[m][:, None]
+        hi = np.minimum(terms[None, :] / 12, age)
+        lo = np.zeros_like(hi) if new_within is None else np.broadcast_to(np.maximum(age - new_within, 0.0), hi.shape)
+        w = share[None, :] * np.clip(hi - lo, 0.0, None)
+        w[w.sum(axis=1) <= 0, -1] = 1.0        # no term fits (a lease run past its end): the longest, as late as it could start
+        cum = np.cumsum(w, axis=1)
+        k = (u_term[m][:, None] * cum[:, -1:] > cum).sum(axis=1).clip(0, len(terms) - 1)
+        at = np.arange(len(m))
+        months[m] = terms[k]
+        elapsed[m] = lo[at, k] + u_at[m] * np.clip(hi[at, k] - lo[at, k], 0.0, None)
+    return months, elapsed
+
+
+def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_start=None, loan_months=None) -> None:
+    """Gives each car what makes it one car and not just a model year, in place: the day it was first sold, its
+    condition factor and its odometer (truth.car_factor values it with them), the loan or lease it was bought with
+    (truth.loan_balance), and whether it carries gap cover. All the config parameters behind them are ASSUMED.
+
+    `veh` holds the cars as insured (model year, price, ownership, true annual mileage, collision cover), with
+    `added_day`, the day each joined the policy, and `bought_day`, the day the household bought it (the same day for
+    a car bought while insured here). `loan_start` and `loan_months`: the loans and leases already running on cars
+    the household had before (running_loans); without them every loan or lease starts on `bought_day`. `score_z`:
+    the household's insurance score in standard deviations, per car, as a stand-in for its credit. The same draws
+    are made for every car, whatever it is, so the stream does not depend on the fleet's mix."""
+    n = len(veh)
+    my, own = veh.model_year.to_numpy(), veh.ownership.to_numpy()
+    added, bought = veh.added_day.to_numpy().astype(np.int64), veh.bought_day.to_numpy().astype(np.int64)
+    u_sold, z_cond, z_prior = r.random(n), r.standard_normal(n), r.standard_normal(n)
+    delivery = r.integers(C.DELIVERY_MILES[0], C.DELIVERY_MILES[1] + 1, n)
+    u_term, z_apr, z_ltv, u_cost, u_gap = r.random(n), r.standard_normal(n), r.standard_normal(n), r.random(n), r.random(n)
+    leased, financed = own == "Leased", own != "Owned"
+    start = np.where(financed, bought, truth.NO_LOAN) if loan_start is None else np.asarray(loan_start)
+    on_sale = on_sale_day(cal, my)
+    # first sold some time in the year after its model year went on sale, or the day this household bought it if
+    # that came first (it bought the car new); a lease starts on a new car
+    new_lease = leased & (start - on_sale <= C.LEASE_NEW_WITHIN_YEARS * 365.25)
+    sold = np.where(new_lease, start, np.minimum(on_sale + np.floor(u_sold * 365).astype(np.int64), bought))
+    sigma = C.CAR_CONDITION_SIGMA
+    veh["condition"] = np.exp(sigma * z_cond - sigma ** 2 / 2)
+    veh["service_day"] = sold
+    # the odometer on the day it joined: delivery miles on a new car, else the norm for its years in service times
+    # the car's own factor (part this household's driving, part chance)
+    sigma = C.PRIOR_MILEAGE_SIGMA
+    own_driving = (veh.true_miles.to_numpy() / C.MILEAGE_NORM) ** C.PRIOR_MILEAGE_OWN
+    ratio = np.clip(own_driving * np.exp(sigma * z_prior - sigma ** 2 / 2), *C.PRIOR_MILEAGE_RANGE)
+    reading = np.maximum(truth.norm_miles((added - sold) / 365.25) * ratio, delivery)
+    veh["odo0"], veh["odo_at"], veh["odo_day"] = reading, reading.copy(), added
+    # the loan or lease: its term, and from the car's value on the day it began the amount, the rate and (a lease)
+    # the residual value left owing at the end
+    if loan_months is None:
+        months = np.where(leased, _pick(C.LEASE_TERM_P, u_term), np.where(financed, _pick(C.LOAN_TERM_P, u_term), 0))
+    else:
+        months = np.asarray(loan_months)
+    at = np.where(financed, start, added)
+    value = truth.car_value({c: veh[c].to_numpy() for c in truth.VALUE_COLUMNS}, slice(None), at, cal, history=True)
+    new_then = (sold >= at) | leased
+    z = np.clip(np.asarray(score_z, dtype=float), -2.0, 2.0)
+    A, L = C.LOAN_APR, C.LOAN_TO_VALUE
+    apr = np.clip(np.where(new_then, A["new"], A["used"]) * np.exp(A["score"] * z + A["sigma"] * z_apr), A["low"], A["high"])
+    ltv = np.clip(L["median"] * np.exp(L["score"] * z + L["sigma"] * z_ltv), L["low"], L["high"])
+    cost = C.LEASE_COST[0] + (C.LEASE_COST[1] - C.LEASE_COST[0]) * u_cost
+    residual = pd.Series(months).map(C.LEASE_RESIDUAL).fillna(0.0).to_numpy()
+    veh["loan_start"] = np.where(financed, start, truth.NO_LOAN)
+    veh["loan_months"] = np.where(financed, months, 0)
+    veh["loan_apr"] = np.where(financed, np.round(apr, 4), 0.0)                  # as published: to a hundredth of a percent
+    veh["loan_amount"] = np.where(financed, np.round(value * np.where(leased, cost, ltv)), 0.0)        # whole dollars
+    veh["loan_balloon"] = np.where(leased, np.round(value * residual), 0.0)
+    veh["loan_end"] = np.where(financed, truth.months_later(cal, np.where(financed, start, 0), np.where(financed, months, 0)),
+                               truth.NO_LOAN)
+    # gap cover: offered with collision on a financed or leased car, taken more often on a lease, on a newer car and
+    # by those who borrowed more against it
+    G = C.P_GAP
+    p_gap = np.where(leased, G["leased"], np.interp(cal.year_frac(added) - my, G["financed_age"], G["financed"])
+                     * np.interp(ltv, G["ltv"], G["ltv_factor"]))
+    veh["has_gap"] = financed & veh.has_coll.to_numpy().astype(bool) & (u_gap < p_gap)
 
 
 def anniversary_day(cal, month, u, channel) -> np.ndarray:

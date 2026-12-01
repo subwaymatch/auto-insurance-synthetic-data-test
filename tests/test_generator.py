@@ -563,6 +563,77 @@ class GeneratorTest(unittest.TestCase):
             self.assertGreater(len(g), 5, code)
             self.assertTrue((g[col] > 0).all() and (g["paid_loss"] <= cap + 0.01).all(), code)
 
+    def test_plates_lienholders_loans_gap_cover_and_odometers(self) -> None:
+        """validate.integrity_vehicle_finance holds on the data, and each of its checks fails when a record is made
+        wrong: a plate shared by two cars, a financed car with no lienholder, a payoff sent to another lender, a payoff
+        above the loan's balance, gap cover on a row without collision, an odometer too high for the car's age, a
+        mailing ZIP code outside the area."""
+        names = ("policy", "insured_vehicle", "exposure", "location", "vendor", "vehicle_model_year", "claim", "claim_feature",
+                 "claim_payment")
+        t = {n: self.read(n) for n in names}
+        key = pd.read_csv(self.root / "a" / "answer_key" / "insured_vehicle_truth.csv")
+
+        def failed(**changed) -> list:
+            rep, out = validate.Report(calibrate=False), io.StringIO()
+            with contextlib.redirect_stdout(out):
+                validate.integrity_vehicle_finance(rep, {**t, **changed}, self.a["valuation"], changed.pop("key", key))
+            return [line.split("] ", 1)[1].split(":")[0][:40] for line in out.getvalue().splitlines() if "[FAIL]" in line]
+
+        self.assertEqual(failed(), [])
+        veh, pay, risk, pol = t["insured_vehicle"], t["claim_payment"], t["exposure"], t["policy"]
+        bad = veh.copy()
+        bad.loc[1, "license_plate"] = bad.loc[0, "license_plate"]
+        self.assertEqual(failed(insured_vehicle=bad), ["every vehicle has an Illinois passenger "])
+        bad = veh.copy()
+        bad.loc[0, "license_plate"] = "ABC 1234"
+        self.assertEqual(failed(insured_vehicle=bad), ["every vehicle has an Illinois passenger "])
+        financed = veh.index[veh["ownership"] == "Financed"]
+        bad = veh.copy()
+        bad.loc[financed[0], "lienholder_vendor_id"] = np.nan
+        self.assertIn("a vehicle names a lienholder exactly whi", failed(insured_vehicle=bad))
+        lien = pay[pay["payee_type"] == "Lienholder"]
+        self.assertGreater(len(lien), 0)
+        other = t["vendor"].loc[(t["vendor"]["vendor_type"] == "Lienholder") & (t["vendor"]["vendor_id"] != lien["vendor_id"].iloc[0]), "vendor_id"].iloc[0]
+        bad = pay.copy()
+        bad.loc[lien.index[0], "vendor_id"] = other
+        self.assertEqual(failed(claim_payment=bad), ["a payment to a lienholder goes to the li"])
+        # a payoff above what the loan owed: more than the settlement, or (the same dollars moved from the owner's
+        # check) more than the balance
+        part = lien[lien["transaction_type"] == "Partial Payment"]
+        self.assertGreater(len(part), 0)                                # a lender paid its balance, the owner the rest
+        owner = pay[(pay["claim_feature_id"] == part["claim_feature_id"].iloc[0]) & (pay["payee_type"] == "Insured")
+                    & (pay["transaction_type"] == "Final Payment")]
+        bad = pay.copy()
+        bad.loc[part.index[0], "amount"] += 500.0
+        bad.loc[owner.index[0], "amount"] -= 500.0
+        self.assertEqual(failed(claim_payment=bad), ["a total loss pays the lender the loan's "])
+        # gap cover on a row without collision; a gap premium that is not the filed share
+        bad = risk.copy()
+        i = bad.index[bad["collision_premium"] == 0][0]
+        bad.loc[i, ["gap_coverage", "gap_premium"]] = ["Y", 12.0]
+        self.assertEqual(failed(exposure=bad), ["gap cover is carried only with collision"])
+        carried = risk.index[risk["gap_premium"] > 0]
+        self.assertGreater(len(carried), 0)
+        bad = risk.copy()
+        bad.loc[carried[0], "gap_premium"] += 1.0
+        self.assertEqual(failed(exposure=bad), ["gap cover is carried only with collision"])
+        bad = veh.copy()
+        bad.loc[0, "odometer_at_inception"] = 2_000_000
+        self.assertEqual(failed(insured_vehicle=bad), ["a vehicle's odometer when it joined fits"])
+        bad = pol.copy()
+        bad.loc[0, "mailing_zip_code"] = "99999"
+        self.assertEqual(failed(policy=bad), ["every mailing ZIP code is one of the are"])
+        # the loan the answer key holds: one begun before the car's model year was on sale
+        loans = key.index[key["loan_start_date"].notna()]
+        bad = key.copy()
+        bad.loc[loans[0], "loan_start_date"] = "1975-01-01"
+        self.assertIn("the answer key holds a loan or lease for", failed(key=bad))
+        # and the data: two cars of one model year are not worth the same, a lender is paid, the plate is published
+        month = risk["coverage_start_date"].str[:7].rename("month")          # (validate.rebuild gives each row its car's model year)
+        spread = risk.groupby(["vehicle_model_year_id", month])["vehicle_value"].agg(["nunique", "size"])
+        self.assertGreater((spread.loc[spread["size"] >= 3, "nunique"] > 1).mean(), 0.95)
+        self.assertTrue((veh["gap_coverage"] == "Y").any() and (veh["lienholder_vendor_id"].notna()).any())
+
     def test_month_end_anniversaries(self) -> None:
         term = self.read("policy_term")
         day = pd.to_datetime(term["effective_date"]).dt.day
@@ -1042,7 +1113,8 @@ class ExperienceRatingTest(unittest.TestCase):
     def test_experience_is_unbiased_and_credibility_grows_with_claims(self) -> None:
         y = {k: np.full(200_000, 50.0) for k in C.COVERAGES}
         loss, count = rating.experience(y, np.random.default_rng(8))
-        for k in C.COVERAGES:
+        self.assertEqual(set(loss), set(C.COVERAGES) - set(C.LOADED_COVERAGES))      # gap cover is a load, not fitted
+        for k in rating.FITTED_COVERAGES:
             self.assertAlmostEqual(loss[k].sum() / (y[k].sum() * C.EXPERIENCE_YEARS), 1.0, delta=0.05)
             self.assertTrue(((loss[k] > 0) == (count[k] > 0)).all())
         z = rating.credibility(np.array([0, 100, 1_082 * 2, 10 ** 6]), 1.0)

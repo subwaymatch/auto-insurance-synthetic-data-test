@@ -229,6 +229,8 @@ def _prospects(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generat
     for c in telematics.DISCOUNTED_COVERAGES:
         prem[c] = np.round(prem[c] * np.where(opt_in[vp], 1 - telematics.PARTICIPATION_DISCOUNT, 1.0), 2)
         fair[c] = fair[c] * np.where(opt_in[vp], 1 - telematics.PARTICIPATION_DISCOUNT, 1.0)
+    rating.load(prem, lim)
+    rating.load(fair, lim)
     annual = np.bincount(vp, sum(prem.values()), len(first)) / ty
     misprice = np.log(np.maximum(annual, 1) / np.maximum(np.bincount(vp, sum(fair.values()), len(first)) / ty, 1))
     log_ratio = (market.gap(cal, quote_day) + C.COMPETITOR_ACCURACY * (misprice - level)
@@ -316,8 +318,8 @@ def _price(plan, cars: pd.DataFrame, final: pd.DataFrame, bi, tele, term, level,
     multi, was_multi = (n_cars > 1)[cq], cars.multi_car.to_numpy() == 1
     occasional = no_occasional[cq] & (cars.occasional.to_numpy() == 1)
     has = np.flatnonzero(extra >= 0)
-    total = np.zeros(n)
-    for c in C.COVERAGES:
+    total, parts = np.zeros(n), {}
+    for c in rating.FITTED_COVERAGES:
         f = plan.factors[c]
         x = cars[c].to_numpy().astype(float)
         multi_car = f["multi_car"][1] / f["multi_car"][0]
@@ -330,9 +332,15 @@ def _price(plan, cars: pd.DataFrame, final: pd.DataFrame, bi, tele, term, level,
         if c in telematics.DISCOUNTED_COVERAGES:
             x = x * np.where(tele[cq] & ~last_tele[cq], 1 - telematics.PARTICIPATION_DISCOUNT,
                              np.where(~tele[cq] & last_tele[cq], 1 / cars.keep.to_numpy(), 1.0))
-        x = np.round(x * (level * term / last_term)[cq], 2)
+        x = parts[c] = np.round(x * (level * term / last_term)[cq], 2)
         total += np.bincount(cq, x * kept, n)
         total[has] += np.round(x[extra[has]] * extra_factor[has], 2)
+    # a coverage charged as a percentage load (gap cover: rating.load) follows the premiums it is a share of
+    for c in C.LOADED_COVERAGES:
+        if c in cars:
+            x = np.round(C.GAP_PREMIUM_LOAD * (parts["COLL"] + parts["COMP"]) * (cars[c].to_numpy() > 0), 2)
+            total += np.bincount(cq, x * kept, n)
+            total[has] += np.round(x[extra[has]] * extra_factor[has], 2)
     return total / (term / 12)
 
 

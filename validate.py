@@ -78,6 +78,15 @@ UMPD_LIMIT, UMPD_DEDUCTIBLE = 15_000, 250           # uninsured motorist propert
 ROADSIDE_BAND = (6.5, 9.5)
 UMPD_TAKE_UP_BAND = (0.25, 0.45)
 EXCLUDED_SHARE_BAND = (0.012, 0.030)
+# Loan/lease gap cover (config.GAP_*): it pays the lender what the loan or lease balance exceeds the car's value by, up
+# to this share of the value, and costs this share of the car's collision and comprehensive premiums
+GAP_MAX_SHARE, GAP_PREMIUM_LOAD = 0.25, 0.06
+PLATE_FORMAT = r"[A-Z]{2} \d{5}|[A-Z]\d{2} \d{4}"     # Illinois passenger plates: AB 12345, and the older A12 3456
+LOAN_TERMS = {"Financed": [36, 48, 60, 72, 84], "Leased": [24, 36, 39, 48]}      # months (config.LOAN_TERM_P, LEASE_TERM_P)
+LOAN_APR_PCT = (1.9, 24.0)                          # config.LOAN_APR: the lowest and highest annual rate
+ODOMETER_MOST_PER_YEAR = 20_000                     # no car joins with more miles for each year since its model year went on
+                                                    # sale (twice config.MILEAGE_NORM, rounded up)
+MAILED_ELSEWHERE_BAND = (0.015, 0.045)              # share of policies whose mailing ZIP is not the garaging one (3% assumed)
 WAIVER_UNDER = 5.00                                 # an additional or return premium under this is waived (config.PREMIUM_WAIVER_UNDER)
 
 # Each full accident year's actual loss ratio against its expected one (answer key): the claims simulated are
@@ -131,7 +140,7 @@ CLASS_AGES = {"16-17": (16, 17), "18-20": (18, 20), "21-24": (21, 24), "25-29": 
 
 def load(out: Path) -> dict:
     """Every table of an output folder, read exactly as a user of the data would read the CSV files."""
-    read = lambda f: pd.read_csv(f, keep_default_na=False, na_values=[""], low_memory=False, dtype={"zip_code": str, "change_reason": str})
+    read = lambda f: pd.read_csv(f, keep_default_na=False, na_values=[""], low_memory=False, dtype={"zip_code": str, "mailing_zip_code": str, "change_reason": str})
     return {f.stem: read(f) for f in sorted(Path(out).glob("*.csv"))}
 
 
@@ -588,7 +597,9 @@ def integrity_payees(rep, pay, clm, feat, veh, drv) -> None:
     owed = tl[v["ownership"].reindex(tl_car).isin(["Financed", "Leased"]).to_numpy()]
     rep.check("a lienholder or lessor is paid only on a total loss of a financed or leased car, never more than the "
               "settlement and one lender per car; every closed, paid total loss of a financed or leased car pays one",
-              (fl["total_loss"] == "Y").all() and (financed | (fl["owner_retained_salvage"] == "Y").to_numpy()).all()
+              # (on the total loss itself, or under the car's gap cover, which is the lender's)
+              ((fl["total_loss"] == "Y") | (fl["coverage_code"] == "GAP")).all()
+              and (financed | (fl["owner_retained_salvage"] == "Y").to_numpy()).all()
               and (lien["amount"].to_numpy() <= loss.reindex(lien["claim_feature_id"]).to_numpy() + 0.005).all()
               and (pd.Series(lien["vendor_id"].to_numpy()).groupby(car).nunique() == 1).all()
               and owed["claim_feature_id"].isin(lien["claim_feature_id"]).all(),
@@ -1112,6 +1123,9 @@ def integrity_limits(rep, f) -> None:
     rep.check("rental and towing payments stay within the per-claim maximum",
               (paid[rent] <= f.loc[rent, "rental_reimbursement"].str.split("/").str[1].astype(float) + cent).all()
               and (paid[code == "TOW"] <= TOWING_LIMIT + cent).all())
+    gap = code == "GAP"
+    rep.check("gap cover pays no more than a quarter of the vehicle's value",
+              (paid[gap] <= GAP_MAX_SHARE * value[gap] + cent).all(), f"{int((gap & (paid > 0)).sum()):,} paid gap features")
     # case reserves too: an adjuster reserves within the limits, so paid plus case reserve obeys every limit above
     inc = f["paid_loss"] + f["case_reserve"] - tax - passed_on
     lim = pd.Series(np.inf, index=f.index)
@@ -1126,6 +1140,7 @@ def integrity_limits(rep, f) -> None:
     lim[waits] = lim[waits] + value[waits] * MAX_SALES_TAX_RATE + TITLE_FEES
     lim[rent] = f.loc[rent, "rental_reimbursement"].str.split("/").str[1].astype(float)
     lim[code == "TOW"] = TOWING_LIMIT
+    lim[gap] = GAP_MAX_SHARE * value[gap]
     rep.check("paid loss plus case reserve stays within every per-person, per-accident and per-claim limit",
               (inc <= lim + cent).all() and (by_accident(bi, inc) <= first(bi, split("bi_limit", 1)) + cent).all()
               and (by_accident(um, inc) <= first(um, split("um_limit", 1)) - by_accident(um, offset) + cent).all(),
@@ -1135,6 +1150,7 @@ def integrity_limits(rep, f) -> None:
               ((f["rental_premium"] > 0) == f["rental_reimbursement"].notna()).all()
               and ((f["towing_premium"] > 0) == (f["towing_and_labor"] == "Y")).all()
               and ((f["umpd_premium"] > 0) == (f["umpd_coverage"] == "Y")).all()
+              and ((f["gap_premium"] > 0) == (f["gap_coverage"] == "Y")).all()
               and on("COLL", "collision_deductible") and on("COMP", "comprehensive_deductible"))
 
 
@@ -2985,6 +3001,166 @@ def integrity_new_coverages(rep, t: dict, valuation) -> None:
              EXCLUDED_SHARE_BAND, "{:.1%}")
 
 
+def amortized_balance(amount, apr_pct, term_months, months_paid, balloon) -> np.ndarray:
+    """What a loan of `amount` at `apr_pct` percent a year, repaid in `term_months` equal monthly instalments, still
+    owes after `months_paid` of them, with `balloon` left owing after the last (a lease's residual value): the
+    standard amortization formula, to the cent. Worked out here independently of the generator."""
+    amount, n, balloon = (np.asarray(x, dtype=float) for x in (amount, term_months, balloon))
+    i = np.asarray(apr_pct, dtype=float) / 1200
+    k = np.clip(np.asarray(months_paid, dtype=float), 0, n)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        payment = (amount - balloon * (1 + i) ** -n) * i / (1 - (1 + i) ** -n)
+        owed = np.where(i > 0, amount * (1 + i) ** k - payment * ((1 + i) ** k - 1) / i, amount - (amount - balloon) * k / n)
+    return np.round(np.maximum(owed, 0.0), 2)
+
+
+def integrity_vehicle_finance(rep, t: dict, valuation, vtruth=None) -> None:
+    """A vehicle's plate, odometer, lienholder and gap cover, and the policy's mailing ZIP code: every car has an
+    Illinois plate of its own; the mailing ZIP is one of the area's and nearly always the garaging one; a car names a
+    lienholder exactly while it is financed or leased; a total loss pays that lienholder the loan's balance, never
+    more than the settlement; gap cover is carried only with collision on a financed or leased car, costs its filed
+    share of the collision and comprehensive premiums, and pays the lender only what the balance exceeds the car's
+    value by; the odometer when a car joined fits its age. `vtruth`: the answer key's insured_vehicle_truth, which
+    holds each loan (start, term, rate, amount), for the checks that work the balance out again."""
+    dt = pd.to_datetime
+    pol, veh, risk, loc, vend, vmy = t["policy"], t["insured_vehicle"], t["exposure"], t["location"], t["vendor"], t["vehicle_model_year"]
+    clm, feat, pay = t["claim"], t["claim_feature"], t["claim_payment"]
+    val = pd.Timestamp(valuation)
+    cent = 0.005
+
+    # ---- plates and the mailing address
+    plate = veh["license_plate"].astype(str)
+    older = plate.str.fullmatch(r"[A-Z]\d{2} \d{4}")
+    rep.check("every vehicle has an Illinois passenger plate (AB 12345, or the older A12 3456), and no two share one",
+              bool(plate.str.fullmatch(PLATE_FORMAT).all()) and plate.is_unique,
+              f"{len(plate):,} plates, {int(older.sum()):,} of the older series")
+    garage = loc.set_index("location_id")["zip_code"].reindex(pol["location_id"]).to_numpy()
+    mail = pol["mailing_zip_code"].astype(str)
+    rep.check("every mailing ZIP code is one of the area's ZIP codes", bool(mail.isin(loc["zip_code"]).all()))
+    rep.band("share of policies mailed to another ZIP code than the garaging one", float((mail.to_numpy() != garage).mean()),
+             MAILED_ELSEWHERE_BAND, "{:.1%}")
+
+    # ---- the lienholder: named exactly while the car is financed or leased, and paid on its total loss
+    car = veh.set_index("insured_vehicle_id")
+    fin = veh["ownership"].isin(["Financed", "Leased"]).to_numpy()
+    kind = vend.set_index("vendor_id")["vendor_type"].reindex(veh["lienholder_vendor_id"]).to_numpy()
+    rep.check("a vehicle names a lienholder exactly while it is financed or leased, and it is a vendor of that type",
+              bool((veh["lienholder_vendor_id"].notna().to_numpy() == fin).all()) and bool((kind[fin] == "Lienholder").all()),
+              f"{int(fin.sum()):,} of {len(veh):,} vehicles financed or leased at their latest status, with "
+              f"{veh['lienholder_vendor_id'].nunique():,} lienholders")
+    loss = pay[pay["payment_type"] == "Loss"]
+    lien = loss[loss["payee_type"] == "Lienholder"].merge(clm[["claim_id", "insured_vehicle_id"]], on="claim_id")
+    named = car["lienholder_vendor_id"].reindex(lien["insured_vehicle_id"]).to_numpy(dtype=float)
+    rep.check("a payment to a lienholder goes to the lienholder named on the vehicle",
+              bool((lien["vendor_id"].to_numpy(dtype=float) == named).all()), f"{len(lien):,} payments")
+
+    # ---- gap cover: where it is carried and what it costs
+    carried = risk["gap_coverage"] == "Y"
+    load = (GAP_PREMIUM_LOAD * (risk["collision_premium"] + risk["comprehensive_premium"])).round(2)
+    held = veh["gap_coverage"] == "Y"
+    rep.check("gap cover is carried only with collision cover, on a car financed or leased, and its premium is "
+              f"{GAP_PREMIUM_LOAD:.0%} of the row's collision and comprehensive premiums",
+              bool(((risk["gap_premium"] > 0) == carried).all()) and bool((risk.loc[carried, "collision_premium"] > 0).all())
+              and bool(((risk["gap_premium"] - load)[carried].abs() <= 0.011).all())
+              and bool((veh.loc[held, "collision_coverage"] == "Y").all()) and bool(fin[held.to_numpy()].all()),
+              f"{int(held.sum()):,} vehicles carry it at their latest status ({held[fin].mean():.1%} of those financed or "
+              f"leased); {risk.loc[carried, 'earned_exposure'].sum():,.0f} car-years")
+
+    # ---- a total loss: the lender is paid the loan's balance on the loss date, never more than the settlement, and
+    # gap cover the rest of it, up to its limit
+    f = feat.merge(clm[["claim_id", "insured_vehicle_id", "loss_date", "exposure_id"]], on="claim_id").merge(
+        risk[["exposure_id", "vehicle_value", "gap_premium"]], on="exposure_id")
+    to_lender = lien.groupby("claim_feature_id")["amount"].sum()
+    settled = set(loss.loc[loss["transaction_type"] == "Final Payment", "claim_feature_id"])
+    tl = f[(f["total_loss"] == "Y") & (f["owner_retained_salvage"] == "N") & (f["paid_loss"] > 0) & f["claim_feature_id"].isin(settled)]
+    # (the settlement of the car itself: not the tax and fees reimbursed on top of it, nor a deductible passed on to the
+    # insured out of a subrogation recovery)
+    passed_on = tl["paid_deductible_reimbursement"] if "paid_deductible_reimbursement" in tl else 0.0
+    tl = tl.assign(settlement=tl["paid_loss"] - tl["paid_tax_and_fees"] - passed_on,
+                   lender=to_lender.reindex(tl["claim_feature_id"]).fillna(0.0).to_numpy(),
+                   ownership=car["ownership"].reindex(tl["insured_vehicle_id"]).to_numpy())
+    gapf = f[f["coverage_code"] == "GAP"]
+    gap_paid = gapf[gapf["paid_loss"] > 0]
+    own = tl.drop_duplicates("claim_id").set_index("claim_id")
+    car_claim = own.reindex(gap_paid["claim_id"])
+    gap_lien = to_lender.reindex(gap_paid["claim_feature_id"]).fillna(0.0).to_numpy()
+    rep.check("gap cover pays only the lender, on a total loss the company paid whose settlement all went to the lender",
+              bool(car_claim["settlement"].notna().all()) and bool(np.allclose(gap_lien, gap_paid["paid_loss"], atol=0.01))
+              and bool((car_claim["lender"] >= car_claim["settlement"] - cent).all()),
+              f"{len(gapf):,} gap features, {len(gap_paid):,} paid, ${gap_paid['paid_loss'].sum():,.0f}")
+    if vtruth is None:
+        rep.check("a total loss pays the lender no more than the settlement (no answer key: the balance is not checked)",
+                  bool((tl["lender"] <= tl["settlement"] + cent).all()), f"{len(tl):,} settled total losses")
+    else:
+        k = vtruth.set_index("insured_vehicle_id")
+        loan = k.reindex(tl["insured_vehicle_id"])
+        paid_months = completed_months(loan["loan_start_date"], tl["loss_date"].to_numpy())
+        owed = amortized_balance(loan["loan_original_amount"], loan["loan_apr_pct"], loan["loan_term_months"], paid_months,
+                                 loan["loan_balloon_amount"])
+        owed = np.where(tl["ownership"].isin(["Financed", "Leased"]), np.nan_to_num(owed), 0.0)
+        # (a lessor owns the car and takes the settlement whatever is owed; a balance or a remainder under the least
+        # a claim pays goes with the other payee's part, so the lender's payment can differ by that much)
+        due = np.where(tl["ownership"] == "Leased", tl["settlement"], np.minimum(owed, tl["settlement"]))
+        off = (tl["lender"] - due).abs()
+        fl = tl["ownership"].isin(["Financed", "Leased"]).to_numpy()
+        share = (tl["lender"] / tl["settlement"])[tl["ownership"].to_numpy() == "Financed"]
+        rep.check("a total loss pays the lender the loan's amortized balance on the loss date (worked out again from the "
+                  "answer key's loan), never more than the settlement, and the owner the rest; a lessor takes all of it",
+                  bool((off <= MIN_CLAIM_PAYMENT + cent).all()) and bool((tl["lender"] <= tl["settlement"] + cent).all())
+                  and bool((tl["lender"] <= owed + MIN_CLAIM_PAYMENT + cent)[tl["ownership"].to_numpy() == "Financed"].all()),
+                  f"{int(fl.sum()):,} settled total losses of financed or leased cars; of the financed ones the lender took "
+                  f"{share.median():.0%} of the settlement at the median and all of it on {(share > 0.999).mean():.0%}"
+                  if len(share) else f"{len(tl):,} settled total losses, none financed")
+        # gap cover: the balance on the loss date less the car's value (as on the exposure row, rounded to $10), up to
+        # a quarter of the value; and no total loss with such a shortfall on a car carrying it goes without a gap feature
+        g = gap_paid.assign(owed=pd.Series(owed, index=tl["claim_id"].to_numpy()).groupby(level=0).first().reindex(gap_paid["claim_id"]).to_numpy())
+        short = np.minimum(g["owed"] - g["vehicle_value"], GAP_MAX_SHARE * g["vehicle_value"])
+        due_gap = tl.assign(short=np.minimum(owed - tl["vehicle_value"], GAP_MAX_SHARE * tl["vehicle_value"]))
+        due_gap = due_gap[(due_gap["gap_premium"] > 0) & (due_gap["short"] >= MIN_CLAIM_PAYMENT + 7.5)
+                          & (dt(due_gap["open_date"]) <= val - pd.Timedelta(days=120))]
+        rep.check("gap cover pays what the loan or lease balance on the loss date exceeds the car's value by, up to a "
+                  "quarter of that value, and nothing without such a shortfall; a total loss with one on a car that "
+                  "carries it has a gap feature",
+                  bool(((g["paid_loss"] - short).abs() <= 6.5).all()) and bool(due_gap["claim_id"].isin(gapf["claim_id"]).all()),
+                  f"{len(g):,} paid, average ${g['paid_loss'].mean():,.0f}, {int((g['paid_loss'] >= GAP_MAX_SHARE * g['vehicle_value'] - 1.5).sum()):,} "
+                  f"at the limit; {len(due_gap):,} total losses with a shortfall on cars carrying it" if len(g) else
+                  f"no paid gap feature; {len(due_gap):,} total losses with a shortfall on cars carrying it")
+        # the loans themselves: one for each car financed or leased at its latest status, begun once its model year
+        # was on sale and the day the car joined the policy (or before the policy began), on terms lenders write
+        v = veh.merge(k.reset_index(), on="insured_vehicle_id").merge(vmy[["vehicle_model_year_id", "model_year"]], on="vehicle_model_year_id") \
+            .merge(pol[["policy_id", "original_inception_date"]], on="policy_id")
+        has = v["loan_start_date"].notna()
+        ln = v[has]
+        on_sale = (ln["model_year"] - 1).astype(str) + "-10-01"
+        joined = np.maximum(dt(ln["original_inception_date"]).to_numpy(), dt(ln["loan_start_date"]).to_numpy())
+        lease = (ln["ownership"] == "Leased").to_numpy()
+        terms_ok = np.where(lease, ln["loan_term_months"].isin(LOAN_TERMS["Leased"]), ln["loan_term_months"].isin(LOAN_TERMS["Financed"]))
+        rep.check("the answer key holds a loan or lease for exactly the cars financed or leased at their latest status: "
+                  "begun once the model year was on sale, on the day the car joined the policy (or before the policy "
+                  "began), with a term, rate and amount lenders write, and a residual value only on a lease",
+                  bool((has.to_numpy() == v["ownership"].isin(["Financed", "Leased"]).to_numpy()).all())
+                  and bool((ln["loan_start_date"] >= on_sale).all()) and bool((dt(ln["added_date"]).to_numpy() == joined).all())
+                  and bool(terms_ok.all()) and bool(ln["loan_apr_pct"].between(*LOAN_APR_PCT).all())
+                  and bool((ln["loan_original_amount"] > 0).all())
+                  and bool(((ln["loan_balloon_amount"] > 0).to_numpy() == lease).all())
+                  and bool((ln["loan_balloon_amount"] < ln["loan_original_amount"]).all()),
+                  f"{len(ln):,} loans and leases; average loan term {ln.loc[~lease, 'loan_term_months'].mean():.1f} months, "
+                  f"average rate {ln['loan_apr_pct'].mean():.1f}%")
+
+    # ---- the odometer when the car joined: none over what its age allows, more on older cars, a new car's near nothing
+    v = veh.merge(vmy[["vehicle_model_year_id", "model_year"]], on="vehicle_model_year_id")
+    years = (dt(v["added_date"]) - dt((v["model_year"] - 1).astype(str) + "-10-01")).dt.days / 365.25
+    odo = v["odometer_at_inception"]
+    corr = float(np.corrcoef(odo.rank(), years.rank())[0, 1])
+    rep.check("a vehicle's odometer when it joined fits its age: a whole number of miles, never more than "
+              f"{ODOMETER_MOST_PER_YEAR:,} for each year since its model year went on sale, and higher on older cars",
+              bool((odo >= 0).all()) and bool((odo <= ODOMETER_MOST_PER_YEAR * years + 1_000).all()) and corr > 0.6,
+              f"median {odo.median():,.0f} miles, highest {odo.max():,.0f}; rank correlation with age {corr:.2f}; "
+              f"{(odo < 500).mean():.1%} joined new (under 500 miles)")
+    rep.band("median miles per year of age on the odometer of cars three or more years old when they joined",
+             float((odo / years)[years >= 3].median()), (6_000, 11_000), "{:,.0f}", key="odometer miles per year of age")
+
+
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
     """A collision with an animal happens while someone drives the car: its claim names one of the car's drivers, drawn
     as for other crashes, not the named insured by default."""
@@ -3435,11 +3611,11 @@ def main() -> None:
     rep.check("report date is on or after loss date", (clm["report_date"] >= clm["loss_date"]).all())
     rep.check("no negative premiums", (risk[[x for x in risk.columns if x.endswith("_premium")]] >= 0).all().all())
     cov_ok = feat.merge(clm[["claim_id", "exposure_id", "cause_of_loss"]], on="claim_id").merge(risk, on="exposure_id")
-    rep.check("physical damage, rental, towing and uninsured motorist property damage claims only on risk rows carrying "
-              "that coverage",
+    rep.check("physical damage, rental, towing, uninsured motorist property damage and gap claims only on risk rows "
+              "carrying that coverage",
               all((cov_ok.loc[cov_ok["coverage_code"] == k, col] > 0).all() for k, col in
                   (("COLL", "collision_premium"), ("COMP", "comprehensive_premium"), ("RENT", "rental_premium"),
-                   ("TOW", "towing_premium"), ("UMPD", "umpd_premium"))))
+                   ("TOW", "towing_premium"), ("UMPD", "umpd_premium"), ("GAP", "gap_premium"))))
     integrity_limits(rep, cov_ok)
     integrity_reserve_sharing(rep, cov_ok, pay, reserves)
     integrity_records(rep, risk, veh, pay, stmt, quotes, inv, rec, vend, feat, reserves, offers, term)
@@ -3541,6 +3717,7 @@ def main() -> None:
     integrity_claim_files(rep, t, valuation)
     integrity_claim_economics(rep, t, valuation)
     integrity_new_coverages(rep, t, valuation)
+    integrity_vehicle_finance(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     integrity_ledger_extension(rep, t, valuation)
     filed = plan["filed_discounts"]
@@ -3571,21 +3748,25 @@ def main() -> None:
     f = f_all[pd.to_datetime(f_all["loss_date"]).to_numpy() >= start]
     has = {"BI": risk["bi_premium"] > 0, "PD": risk["pd_premium"] > 0, "UM": risk["um_premium"] > 0,
            "MED": risk["med_pay_premium"] > 0, "COLL": risk["collision_premium"] > 0, "COMP": risk["comprehensive_premium"] > 0,
-           "RENT": risk["rental_premium"] > 0, "TOW": risk["towing_premium"] > 0, "UMPD": risk["umpd_premium"] > 0}
+           "RENT": risk["rental_premium"] > 0, "TOW": risk["towing_premium"] > 0, "UMPD": risk["umpd_premium"] > 0,
+           "GAP": risk["gap_premium"] > 0}
     prem_col = {"BI": "bi_premium", "PD": "pd_premium", "UM": "um_premium", "MED": "med_pay_premium",
-                "RENT": "rental_premium", "TOW": "towing_premium", "UMPD": "umpd_premium",
+                "RENT": "rental_premium", "TOW": "towing_premium", "UMPD": "umpd_premium", "GAP": "gap_premium",
                 "COLL": "collision_premium", "COMP": "comprehensive_premium"}
     share = risk["earned_premium"] / risk["total_premium"]
     exp_total = 0.0
     print(f"  {'coverage':9s}{'car-years':>11s}{'claims/100':>12s}{'avg paid':>10s}{'loss ratio':>12s}{'actual/expected':>17s}")
-    for k in ["BI", "PD", "UM", "MED", "COLL", "COMP", "RENT", "TOW", "UMPD"]:
+    for k in ["BI", "PD", "UM", "MED", "COLL", "COMP", "RENT", "TOW", "UMPD", "GAP"]:
         g = f[f["coverage_code"] == k]
         gp = g[g["paid_loss"] > 0]
         years = risk.loc[has[k], "earned_exposure"].sum()
         e_prem = (risk[prem_col[k]] * share).sum()
         expected = truth[f"expected_loss_{k.lower()}"].sum()
         noncat = g[g["catastrophe_id"].isna()]["net_incurred_loss"].sum()
-        print(f"  {k:9s}{years:11,.0f}{len(gp) / years * 100:12.2f}{gp['paid_loss'].mean():10,.0f}"
+        if not (years > 0 and e_prem > 0 and expected > 0):       # a coverage no one carries in a very small book
+            print(f"  {k:9s}{years:11,.0f}")
+            continue
+        print(f"  {k:9s}{years:11,.0f}{len(gp) / years * 100:12.2f}{gp['paid_loss'].mean() if len(gp) else 0.0:10,.0f}"
               f"{g['net_incurred_loss'].sum() / e_prem:12.1%}{noncat / expected:17.3f}")
         if k in TARGETS:
             rep.band(f"{k} frequency per 100 car-years (tuning band)", len(gp) / years * 100, TARGETS[k]["freq"])
