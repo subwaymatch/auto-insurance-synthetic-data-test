@@ -122,6 +122,16 @@ P_REPLACE_AFTER_TOTAL_LOSS = {"single": 0.93, "multi": 0.80}   # by vehicles on 
 # total loss ~20 (CCC Crash Course 2020; Hi Marley 2023); buying follows the settlement (ASSUMED).
 TOTAL_LOSS_REPLACEMENT_DELAY = dict(min_days=7, shape=2.0, scale=15.0)
 
+# Sales tax and title fees on a total loss. An insurer that settles a total loss in cash reimburses the applicable
+# sales tax and the title and transfer fees when the insured buys or leases another vehicle within 30 days of the
+# settlement, up to the tax on the value of the car lost (ANCHORED: 215 ILCS 5/154.9; 50 Ill. Adm. Code 919.80).
+# The rates are ASSUMED (the 6.25% state rate plus regional taxes on titled vehicles; local rates vary), as are the
+# title and registration transfer fees and how often the replacement costs less than the car lost. `takeup` is the
+# share of paid total losses that earn it in the simulation (TUNED to the simulated share: the replacement rates and
+# delays above against the settlement dates), used only for the expected losses.
+TOTAL_LOSS_TAX = dict(window_days=30, rates={"City of Chicago": 0.0725, "Suburban Cook": 0.0725}, rate_default=0.07,
+                      fees=190.0, p_costs_less=0.30, costs_less=(0.60, 1.00), takeup=0.58)
+
 # A few owners keep a car the company paid as a total loss (the salvage value comes off the settlement);
 # it stays on the policy, without physical damage cover from the next renewal. Illinois allows this only
 # for hail damage or a vehicle 9 or more model years old (625 ILCS 5/3-117.1(b)(1)); the share of eligible

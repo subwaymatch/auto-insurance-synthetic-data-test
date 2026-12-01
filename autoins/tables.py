@@ -365,8 +365,11 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     drv_pay = claims.drv.to_numpy()[pays.claim_id.to_numpy() - 1]
     inj_pay = pd.Series(injured, index=f.feature_id.to_numpy()).reindex(pays.feature_id.to_numpy()).fillna(-1).to_numpy().astype(np.int64)
     party = name_on(np.where(inj_pay >= 0, inj_pay, np.where(drv_pay >= 0, drv_pay, ni_pay)), pays.day.to_numpy())
-    detail, adjuster = payments.details(cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
-                                        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend)
+    # (a cheque never cashed is in the end voided and reissued, or remitted to the State Treasurer: rows details adds,
+    # so the payments come back renumbered in date order; `unclaimed`: the notices sent to insureds before a remittance)
+    pays, detail, adjuster, unclaimed = payments.details(
+        cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
+        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend)
     T["employee"], T["vendor"] = _employee_table(emp, desks, V, D), _vendor_table(vend)
     # a crash whose driver died by the next day had the police there, whatever the death is put down to
     crash = np.isin(claims.peril.to_numpy(), ["AF_MV", "AF_SV", "NAF"])
@@ -407,7 +410,8 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     T["premium_transaction"], ledger = _transactions(cfg, cal, pol, ag, terms, rows, known_veh, D, polno)
     inv, rec, notices = billing.build(cfg, cal, pol, terms, ledger)
     T["billing_invoice"], T["billing_receipt"] = _billing_tables(inv, rec, terms, D, polno)
-    T["customer_contact"] = _communications(cfg, cal, pol, terms, rows, claims, cg, known_veh, of, notices, D, polno, ledger)
+    T["customer_contact"] = _communications(cfg, cal, pol, terms, rows, claims, cg, known_veh, of, notices, D, polno, ledger,
+                                            unclaimed)
 
     # ---- answer key ---------------------------------------------------------------------------------
     exp_cols = [f"exp_{c}" for c in C.COVERAGES]
@@ -675,10 +679,12 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> t
     return table, tx[["term", "kind", "day", "processed", "amount"]]
 
 
-def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None) -> pd.DataFrame:
+def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None, unclaimed=None) -> pd.DataFrame:
     """Customer contacts tied to real events in the data (welcome kits, renewals, billing, claims). `notices` are
     the notices billing sent (billing._notices: term, day, purpose); `ledger` the premium transactions as booked
-    (term, kind, day, processed): a change is confirmed, and a cancellation, when it is booked."""
+    (term, kind, day, processed): a change is confirmed, and a cancellation, when it is booked. `unclaimed`: the
+    notices to insureds whose claim cheque is about to be reported as unclaimed property (payments.details: claim_id,
+    day)."""
     R = stream(cfg.seed, "communications")
     V = cal.valuation_day
     paperless = R.random(len(pol)) < 0.62
@@ -728,6 +734,8 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     add(claims.pol, claims.report_day, "Claim Acknowledgment", phone=0.45)
     closed = ~cg.open.to_numpy()
     add(claims.pol[closed], cg.close_day.to_numpy()[closed], "Claim Closure Notice", phone=0.10)
+    if unclaimed is not None and len(unclaimed):
+        add(claims.pol.to_numpy()[unclaimed.claim_id.to_numpy() - 1], unclaimed.day.to_numpy(), "Unclaimed Property Notice", digital_ok=False)
 
     c = pd.concat(parts, ignore_index=True)
     # a policy that ended with its insured's death writes to the estate: from the cancellation on, every contact

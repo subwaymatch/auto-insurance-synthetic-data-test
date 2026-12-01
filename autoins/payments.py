@@ -58,6 +58,7 @@ VENDOR_TYPES = {
     "Lienholder": (30, False, 1.6, ["{w} Federal Credit Union", "{w} Bank & Trust", "{w} Auto Finance", "First {w} Savings Bank"]),
     "Other Insurer": (25, False, 1.7, ["{w} Mutual Insurance Company", "{w} Casualty Company", "{w} Fire & Casualty", "{w} Indemnity Insurance"]),
 }
+GOVERNMENT = "Government Agency"          # the State Treasurer, to whom unclaimed cheques are remitted (vendors)
 NETWORK_SHARE = {"Body Shop": 0.35, "Glass Vendor": 0.6}             # vendors in the company's repair network
 OUT_OF_AREA = [("Columbus", "OH"), ("Indianapolis", "IN"), ("Milwaukee", "WI"), ("Des Moines", "IA"), ("St. Louis", "MO"),
                ("Springfield", "IL"), ("Chicago", "IL"), ("Chicago", "IL")]
@@ -72,7 +73,23 @@ EFT_SHARE = {"Vendor": 0.80, "Lienholder": 0.70, "Other Insurer": 0.60, "Insured
              "Claimant and Attorney": 0.05}                         # insureds: rising from the first to the last year
 CLEARING_DAYS = {"EFT": (1, 2), "Vendor": (3, 8), "Lienholder": (3, 9), "Other Insurer": (4, 12), "Insured": (4, 20),
                  "Claimant": (4, 25), "Claimant and Attorney": (3, 12), "Insured and Attorney": (3, 12)}   # business days, low to high (cheques)
-NEVER_CASHED_P = 0.004                                              # cheques to people that are simply never cashed
+# Cheques to people that are never cashed (ASSUMED). People lose a small cheque far more often than a settlement: the
+# chance is `base` up to `at` dollars and falls with the amount above it (about 1 in 500 at $1,000, 1 in 2,000 at
+# $5,000).
+NEVER_CASHED = dict(base=0.012, at=100.0, power=0.8)
+# What the company does about one (ASSUMED practice). A cheque uncashed after about six months is stale-dated (a bank
+# need not pay a cheque more than six months old); if it is for STALE_REISSUE_MIN or more the company traces the payee,
+# voids it and issues another, which is then cashed. A smaller one stays outstanding until it is unclaimed property.
+STALE_DAYS, STALE_SPREAD_DAYS, STALE_REISSUE_MIN = 180, 21, 250.0
+# Unclaimed property (ANCHORED: Illinois Revised Uniform Unclaimed Property Act, 765 ILCS 1026). An instrument a
+# business is liable on is presumed abandoned three years after it was issued (15-201(3)); an insurer other than a
+# life insurer reports before November 1 what became abandoned in the 12 months before July 1 (15-403(a)), mails the
+# owner a notice 60 days to a year before filing when the value is $50 or more (15-501(a)), and pays the property to
+# the State Treasurer with the report (15-603(a)). Here the report is filed, and the money remitted, on the last
+# business day of October, and the notice mailed 75 to 110 days before (ASSUMED within the statute's window).
+UNCLAIMED = dict(years=3, cutoff_month=6, report_month=10, notice_min=50.0, notice_days=(75, 110))
+TREASURER = "Illinois State Treasurer"
+REMITTANCE = "Unclaimed Property Remittance"
 FIRST_CHECK_NUMBER = 3_418_207
 
 
@@ -190,6 +207,7 @@ def vendors(cfg: C.Config, ref) -> pd.DataFrame:
             where = (z.city.iloc[zi[i]], "IL", z.zip.iloc[zi[i]]) if local else (*OUT_OF_AREA[int(R.integers(len(OUT_OF_AREA)))], "")
             rows.append(dict(vendor_type=vtype, name=name, zi=int(zi[i]), city=where[0], state=where[1], zip=where[2],
                              size=float(size[i]), network=bool(R.random() < NETWORK_SHARE.get(vtype, 0.0))))
+    rows.append(dict(vendor_type=GOVERNMENT, name=TREASURER, zi=-1, city="Springfield", state="IL", zip="", size=1.0, network=False))
     v = pd.DataFrame(rows)
     v["size"] = v["size"] * np.where(v.network, 3.0, 1.0)             # network shops get the steered work
     v["vendor"] = np.arange(len(v))
@@ -369,27 +387,87 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     estate = pd.Series(name, dtype=object).astype(str).str.startswith("Estate of ").to_numpy()
     method = np.where(incoming, "Deposit", np.where((per_feature < p_eft) & ~in_void & ~estate, "EFT", "Check"))
 
-    # cheque numbers: one unbroken sequence in the order the cheques were cut; a void carries its cheque's number
-    cut = (method == "Check") & ~is_void
-    order = np.flatnonzero(cut)                                     # payments are already in date order
-    check = np.full(n, -1, dtype=np.int64)
-    check[order] = FIRST_CHECK_NUMBER + np.arange(len(order))
-    original = cut & in_void & ~is_reissue
-    orig_no = pd.Series(check[original], index=voided_pair[original])
-    check[is_void] = orig_no.reindex(voided_pair[is_void]).to_numpy()
-
     # clearing: electronic payments in a day or two, cheques when the payee banks them (a few never do)
     key = np.where(method == "EFT", "EFT", payee)
     lo_d = np.array([CLEARING_DAYS.get(k, (1, 2))[0] for k in key])
     hi_d = np.array([CLEARING_DAYS.get(k, (1, 2))[1] for k in key])
     wait = lo_d + np.floor(R.random(n) ** 2 * (hi_d - lo_d + 1)).astype(np.int64)       # most clear quickly
     cleared = cal._offset(p.day.to_numpy(), wait)
-    never = (method == "Check") & np.isin(payee, ["Insured", "Claimant"]) & (R.random(n) < NEVER_CASHED_P)
-    voided = original | is_void
-    cleared = np.where(incoming, p.day.to_numpy(), cleared)
-    is_cleared = ~voided & ~never & (cleared <= V)
+    day, amount = p.day.to_numpy().astype(np.int64), p.amount.to_numpy()
+    original = (method == "Check") & in_void & ~is_void & ~is_reissue
+    p_never = NEVER_CASHED["base"] * np.minimum(1.0, (NEVER_CASHED["at"] / np.maximum(amount, 1.0)) ** NEVER_CASHED["power"])
+    never = (method == "Check") & np.isin(payee, ["Insured", "Claimant"]) & ~original & ~is_void & (R.random(n) < p_never)
+    cleared = np.where(incoming, day, cleared)
+
+    # ---- cheques never cashed: stale-dated and reissued, or in the end remitted to the State Treasurer
+    R2 = stream(cfg.seed, "stale checks")
+    stale_day = cal.next_business(day + STALE_DAYS + R2.integers(0, STALE_SPREAD_DAYS + 1, n))
+    reissue = never & (amount >= STALE_REISSUE_MIN) & (stale_day <= V)
+    report_day = unclaimed_report_day(cal, day)
+    remit = never & ~reissue & (amount < STALE_REISSUE_MIN) & (report_day <= V)
+    notice_day = cal.prev_business(report_day - R2.integers(UNCLAIMED["notice_days"][0], UNCLAIMED["notice_days"][1] + 1, n))
+    wait2 = 4 + np.floor(R2.random(n) ** 2 * 12).astype(np.int64)
+    again = np.flatnonzero(reissue | remit)
+    pair = pd.Series(voided_pair.factorize()[0]).where(in_void, -1).to_numpy().astype(np.int64)   # a cheque, its void and its reissue
+    pair[again] = pair.max() + 1 + np.arange(len(again))
+    base = dict(kind=pk, txn=txn, amount=amount, day=day, payee=payee, name=name, pv=pv, method=method, cleared=cleared,
+                never=never, pair=pair, src=np.arange(n), late=np.zeros(n, dtype=np.int64))
+    back = {k: v[again] for k, v in base.items()}                    # the void: the cheque's own payee, number and amount
+    back.update(txn=np.full(len(again), "Void", dtype=object), amount=-amount[again],
+                day=np.where(reissue[again], stale_day[again], report_day[again]), method=np.full(len(again), "Check", dtype=object),
+                never=np.zeros(len(again), dtype=bool), late=np.full(len(again), 1))
+    forth = {k: v[again] for k, v in base.items()}                   # the new cheque, or the remittance to the Treasurer
+    to_state = remit[again]
+    forth.update(txn=np.where(to_state, REMITTANCE, "Reissue").astype(object), day=back["day"],
+                 payee=np.where(to_state, "State Treasurer", payee[again]).astype(object),
+                 name=np.where(to_state, TREASURER, name[again]).astype(object),
+                 pv=np.where(to_state, int(vend.vendor[vend.vendor_type == GOVERNMENT].iloc[0]), pv[again]),
+                 method=np.where(to_state, "EFT", "Check").astype(object),
+                 cleared=cal._offset(back["day"], np.where(to_state, 1, wait2[again])),
+                 never=np.zeros(len(again), dtype=bool), late=np.full(len(again), 2))
+    q = pd.concat([pd.DataFrame(base), pd.DataFrame(back), pd.DataFrame(forth)], ignore_index=True)
+    # in date order, as the payment table is; on a day, a stale cheque's void and what replaces it come last
+    kind_order = q.kind.map({"Loss": 0, "Expense": 1, "Salvage Recovery": 2, "Subrogation Recovery": 3}).to_numpy()
+    fid_of = p.feature_id.to_numpy()[q.src.to_numpy()]
+    order = np.lexsort((q.late.to_numpy(), q.src.to_numpy() * (q.late.to_numpy() == 0), kind_order * (q.late.to_numpy() == 0),
+                        fid_of * (q.late.to_numpy() == 0), q.late.to_numpy() > 0, q.day.to_numpy()))
+    q = q.iloc[order].reset_index(drop=True)
+    src = q.src.to_numpy()
+    m = len(q)
+    q_void = (q.txn == "Void").to_numpy()
+    voided_cheque = (q.pair.to_numpy() >= 0) & ~q_void & ~np.isin(q.txn.to_numpy(), ["Reissue", REMITTANCE])
+
+    # cheque numbers: one unbroken sequence in the order the cheques were cut; a void carries its cheque's number
+    cut = (q.method.to_numpy() == "Check") & ~q_void
+    check = np.full(m, -1, dtype=np.int64)
+    check[np.flatnonzero(cut)] = FIRST_CHECK_NUMBER + np.arange(int(cut.sum()))
+    orig_no = pd.Series(check[voided_cheque], index=q.pair.to_numpy()[voided_cheque])
+    check[q_void] = orig_no.reindex(q.pair.to_numpy()[q_void]).to_numpy()
+
+    voided = voided_cheque | q_void
+    is_cleared = ~voided & ~q.never.to_numpy() & (q.cleared.to_numpy() <= V)
+    incoming = np.isin(q.kind.to_numpy(), ["Salvage Recovery", "Subrogation Recovery"])
     status = np.where(voided, "Voided", np.where(incoming, "Deposited", np.where(is_cleared, "Cleared", "Outstanding")))
-    approver = roster.approver(desk[pc], office[pc], p.day.to_numpy(), p.amount.to_numpy())
-    cols = dict(payee_type=payee, payee_name=name, vendor=pv, method=method, check=check,
-                cleared=np.where(is_cleared, cleared, NO_DAY), status=status, approver=approver)
-    return cols, adjuster
+    approver = roster.approver(desk[pc][src], office[pc][src], q.day.to_numpy(), q.amount.to_numpy())
+    out = p.iloc[src].reset_index(drop=True).assign(day=q.day.to_numpy(), txn=q.txn.to_numpy(), amount=q.amount.to_numpy(),
+                                                    payment_id=np.arange(1, m + 1))
+    cols = dict(payee_type=q.payee.to_numpy(), payee_name=q.name.to_numpy(), vendor=q.pv.to_numpy(), method=q.method.to_numpy(),
+                check=check, cleared=np.where(is_cleared, q.cleared.to_numpy(), NO_DAY), status=status, approver=approver)
+    # the notice to the owner before a cheque is reported as unclaimed: to an insured (a policy contact); a claimant
+    # has no contact record here
+    told = remit & (payee == "Insured") & (amount >= UNCLAIMED["notice_min"]) & (notice_day <= V)
+    notices = pd.DataFrame(dict(claim_id=p.claim_id.to_numpy()[told], day=notice_day[told]))
+    return out, cols, adjuster, notices
+
+
+def unclaimed_report_day(cal, issued) -> np.ndarray:
+    """The day a cheque issued on `issued` and never cashed is reported and remitted as unclaimed property: presumed
+    abandoned three years after issue, in the report filed before November 1 for what became abandoned by June 30 of
+    that year (UNCLAIMED). The last business day of October."""
+    issued = np.asarray(issued, dtype=np.int64)
+    d = cal.date(issued).astype("M8[D]")
+    year = d.astype("M8[Y]").astype(int) + 1970
+    month = d.astype("M8[M]").astype(int) % 12 + 1
+    report_year = year + UNCLAIMED["years"] + (month > UNCLAIMED["cutoff_month"])
+    last = np.array([f"{y}-{UNCLAIMED['report_month']:02d}-31" for y in report_year], dtype="M8[D]")
+    return cal.prev_business((last - cal.start.astype("M8[D]")).astype(np.int64))

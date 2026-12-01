@@ -779,11 +779,23 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
     occ, feat, stop_day, how, stop_occ = _stop_at_total_loss(occ, feat, wrecks, len(V))
     # when the company knows a car has gone: from the claim's first notice when the loss is claimed here (a total
     # loss, or a wreck with any claim on the policy), otherwise from the day after it (the customer takes it off)
-    notice = pd.Series(occ.notice.to_numpy(), index=occ.occ.to_numpy())
     # (claimed here: a total loss, or a wreck with a physical damage, rental or towing claim, all opened at first
-    # notice; a wreck with only liability claims, presented later, is the customer taking the car off)
+    # notice; a wreck with only liability claims is the customer taking the car off)
     pd_feat = feat.occ.to_numpy()[np.isin(feat.cvg.to_numpy(), ["COLL", "COMP", "RENT", "TOW"])]
     claimed = (how == 1) | ((how == 2) & np.isin(stop_occ, pd_feat))
+    # A customer who takes a wrecked car off the policy says what happened to it, and a family reports a death in a
+    # crash: when the crash has a claim on the policy, that call is the company's first notice of it, however much
+    # later the other party presents a claim (claims.Development.add opens a coverage that day: `told`)
+    told = (how == 2) & (stop_occ >= 0) & ~claimed
+    calls = [pd.Series(stop_day[told] + 1, index=stop_occ[told])]
+    if len(deaths):
+        calls.append(pd.Series((deaths.day.to_numpy() + 1 + deaths.death_delay.to_numpy()).astype(np.int64), index=deaths.occ.to_numpy()))
+    call = pd.concat(calls).groupby(level=0).min()
+    if len(occ):
+        by = occ.occ.map(call)
+        occ["told"] = by.notna().to_numpy()
+        occ["notice"] = np.where(occ.told.to_numpy(), np.minimum(occ.notice.to_numpy(), by.fillna(0).to_numpy()), occ.notice.to_numpy()).astype(np.int64)
+    notice = pd.Series(occ.notice.to_numpy(), index=occ.occ.to_numpy())
     known = np.where(claimed, np.maximum(notice.reindex(stop_occ).fillna(-1).to_numpy().astype(np.int64), stop_day + 1),
                      stop_day + 1)
     fresh = np.ones(len(V), dtype=bool) if fresh is None else fresh
@@ -819,7 +831,37 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         tele_on=v["tele_on"][V], tele_disc=v["tele_disc"][V],
         **{f"prem_{c}": prem[c] for c in C.COVERAGES}, **{f"exp_{c}": exp_loss[c] for c in C.COVERAGES}, fair=fair)))
 
+    # cars destroyed or stolen leave the policy; most households replace them. Decided before the claims are developed:
+    # a total loss settled in cash pays the sales tax and title fees on a replacement bought within 30 days
+    # (claims._schedule), so the claim needs the day the replacement is bought
+    old, left = V[gone], x[gone]
+    op = vp[gone]
+    seen = known[gone]                          # the day the company knew (its removal is backdated to `left`)
+    replace, buy = np.zeros(0, dtype=bool), np.zeros(0, dtype=np.int64)
+    if len(old):
+        st.retire(old, left, np.where(how[gone] == 1, REMOVAL_REASONS.index("Total Loss"), REMOVAL_REASONS.index("Destroyed or Stolen")),
+                  known=seen)
+        np.maximum.at(T.last_gone, op, left)
+        np.maximum.at(T.last_known, op, seen)
+        # the policy's next rows are rated no earlier than the removal is known (a car added the same day, say)
+        np.maximum.at(T.rate_from, op, np.where(seen > left, seen, -10 ** 9))
+        # a pending renewal is revised once the removal is known; one not known before the renewal takes effect does
+        # not revise it (nor hide an earlier change that does)
+        np.maximum.at(sim.last_change, op, np.where(seen <= T.e[op], np.maximum(left, seen), -10 ** 9))
+        replace = R.random(len(old)) < np.where(p["n_veh"][op] > 1, C.P_REPLACE_AFTER_TOTAL_LOSS["multi"],
+                                                 C.P_REPLACE_AFTER_TOTAL_LOSS["single"])
+        # (a replacement is put on the policy once the loss has been reported)
+        buy = np.maximum(left + population.draw_lag(R, len(old), **C.TOTAL_LOSS_REPLACEMENT_DELAY), seen)
+        # a household left with no car that will not have its replacement before the renewal is offered cancels the
+        # policy instead (and insures the next car when it buys it): there is nothing on the policy to renew
+        no_car = np.bincount(v["pol"][v["active"]], minlength=len(p["zi"]))[op] == 0
+        replace &= ~(no_car & (buy >= T.e[op] - C.RENEWAL_OFFER_LEAD_DAYS[1]))
+
     if len(occ):
+        bought = np.full(len(V), claims.NO_DAY, dtype=np.int64)
+        bought[np.flatnonzero(gone)[replace]] = buy[replace]
+        occ["replaced_day"] = bought[occ.vrow.to_numpy().astype(int)]
+        occ["tax_rate"] = truth.sales_tax_rate(sim.ref.zips.region.to_numpy()[v["zi"][occ.veh.to_numpy()]])
         occ["ownership"] = v["ownership"][occ.veh.to_numpy()]         # at the loss: a lender is paid off on a total loss
         kept = occ.occ.isin(feat.occ[feat.retained.to_numpy().astype(bool)])
         v["salvage_title"][V[occ.vrow[kept].to_numpy()]] = True      # owner kept a paid total loss
@@ -844,30 +886,9 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
     if sim.warm is not None:
         _warm_up(sim, T, V, a, x, row_ids, watched)
 
-    # cars destroyed or stolen leave the policy; most households replace them
-    old, left = V[gone], x[gone]
     none = np.zeros(0, dtype=int)
     if len(old) == 0:
         return none, none, np.zeros(0, dtype=object), died
-    seen = known[gone]                          # the day the company knew (its removal is backdated to `left`)
-    st.retire(old, left, np.where(how[gone] == 1, REMOVAL_REASONS.index("Total Loss"), REMOVAL_REASONS.index("Destroyed or Stolen")),
-              known=seen)
-    op = vp[gone]
-    np.maximum.at(T.last_gone, op, left)
-    np.maximum.at(T.last_known, op, seen)
-    # the policy's next rows are rated no earlier than the removal is known (a car added the same day, say)
-    np.maximum.at(T.rate_from, op, np.where(seen > left, seen, -10 ** 9))
-    # a pending renewal is revised once the removal is known; one not known before the renewal takes effect does
-    # not revise it (nor hide an earlier change that does)
-    np.maximum.at(sim.last_change, op, np.where(seen <= T.e[op], np.maximum(left, seen), -10 ** 9))
-    replace = R.random(len(old)) < np.where(p["n_veh"][op] > 1, C.P_REPLACE_AFTER_TOTAL_LOSS["multi"],
-                                             C.P_REPLACE_AFTER_TOTAL_LOSS["single"])
-    # (a replacement is put on the policy once the loss has been reported)
-    buy = np.maximum(left + population.draw_lag(R, len(old), **C.TOTAL_LOSS_REPLACEMENT_DELAY), seen)
-    # a household left with no car that will not have its replacement before the renewal is offered cancels the
-    # policy instead (and insures the next car when it buys it): there is nothing on the policy to renew
-    no_car = np.bincount(v["pol"][v["active"]], minlength=len(p["zi"]))[op] == 0
-    replace &= ~(no_car & (buy >= T.e[op] - C.RENEWAL_OFFER_LEAD_DAYS[1]))
     now = replace & (buy < b[gone])
     later = replace & ~now & (buy < T.x_pol[op])
     after = replace & ~now & ~later & (T.cancel_day[op] < 0) & (T.x_pol[op] == T.e[op])

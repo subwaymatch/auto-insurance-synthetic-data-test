@@ -61,6 +61,8 @@ WIND_AND_WATER = ["WEATHER", "FLOOD", "HAIL_CAT", "WIND_CAT", "FLOOD_CAT"]
 BENCHMARK_FREQ_BAND = (0.85, 1.45)
 BENCHMARK_SEV_BAND = (0.85, 1.15)
 TOWING_LIMIT = 100                      # towing and labor pays up to this per claim
+MAX_SALES_TAX_RATE, TITLE_FEES = 0.0725, 190.0   # sales tax and title fees reimbursed on a total loss (config.TOTAL_LOSS_TAX)
+STALE_CHECK_ROWS = ["Void", "Reissue", "Unclaimed Property Remittance"]   # what a stale check's follow-up adds (payments.py)
 
 # Each full accident year's actual loss ratio against its expected one (answer key): the claims simulated are
 # consistent with their expectation, give or take claim luck. Calibration itself is held by the expected loss
@@ -127,6 +129,7 @@ def rebuild(t: dict, start, valuation) -> dict:
     total = lambda m: pay[m].groupby("claim_feature_id")["amount"].sum().reindex(fid).fillna(0).round(2).to_numpy()
     kind, txn = pay["payment_type"], pay["transaction_type"]
     feat["paid_loss"] = total(kind == "Loss")
+    feat["paid_tax_and_fees"] = total(txn == "Tax and Fees")
     feat["salvage_recovery"] = -total(kind == "Salvage Recovery") + 0.0
     feat["subrogation_recovery"] = -total(kind == "Subrogation Recovery") + 0.0
     feat["paid_dcc_expense"], feat["paid_ao_expense"] = total(txn == "DCC Expense"), total(txn == "A&O Expense")
@@ -460,10 +463,11 @@ def integrity_payees(rep, pay, clm, feat, veh, drv) -> None:
     kept = f.loc[f["owner_retained_salvage"] == "Y"].index
     leased_tl = feat[(feat["total_loss"] == "Y")
                      & (v["ownership"].reindex(c["insured_vehicle_id"].reindex(feat["claim_id"])).to_numpy() == "Leased")]
+    # (the sales tax and title fees on the replacement are the lessee's own cost, reimbursed to them)
     to_lessee = pay[pay["claim_feature_id"].isin(leased_tl["claim_feature_id"]) & (pay["payment_type"] == "Loss")
-                    & (pay["payee_type"] != "Lienholder")]
+                    & (pay["payee_type"] != "Lienholder") & (pay["transaction_type"] != "Tax and Fees")]
     rep.check("an owner keeps the salvage only of a car owned outright (no lender is paid on it), and a leased car's "
-              "settlement, fees and supplements all go to the leasing company",
+              "settlement and supplements all go to the leasing company",
               not lien["claim_feature_id"].isin(kept).any() and len(to_lessee) == 0,
               f"{len(kept):,} owner-retained total losses, {len(leased_tl):,} leased total losses")
     # an injury claimant is paid jointly with an attorney only from the day the attorney is retained, and from then
@@ -850,21 +854,37 @@ def integrity_limits(rep, f) -> None:
     value = f["vehicle_value"] + 5
     glass_free = (f["cause_of_loss"] == "GLASS") & (f["full_glass_coverage"] == "Y")
     comp_ded = np.where(glass_free, 0, f["comprehensive_deductible"])
-    rep.check("collision and comprehensive payments stay within the vehicle's value less the deductible",
-              (paid[code == "COLL"] <= (value - f["collision_deductible"]).clip(lower=0)[code == "COLL"]).all()
-              and (paid[code == "COMP"] <= (value - comp_ded).clip(lower=0)[code == "COMP"]).all())
+    # (the sales tax and title fees reimbursed on a total loss come on top: 215 ILCS 5/154.9)
+    tax = f["paid_tax_and_fees"] if "paid_tax_and_fees" in f else pd.Series(0.0, index=f.index)
+    car = paid - tax
+    rep.check("collision and comprehensive payments stay within the vehicle's value less the deductible (the tax and "
+              "fees on a total loss aside)",
+              (car[code == "COLL"] <= (value - f["collision_deductible"]).clip(lower=0)[code == "COLL"]).all()
+              and (car[code == "COMP"] <= (value - comp_ded).clip(lower=0)[code == "COMP"]).all())
+    taxed = tax > 0
+    rep.check("tax and fees are reimbursed only on a total loss whose owner did not keep the wreck, for no more than "
+              "the sales tax on the car's value and the title fees",
+              (code[taxed].isin(["COLL", "COMP"]) & (f.loc[taxed, "total_loss"] == "Y")
+               & (f.loc[taxed, "owner_retained_salvage"] == "N")).all()
+              and (tax[taxed] <= value[taxed] * MAX_SALES_TAX_RATE + TITLE_FEES + cent).all()
+              and (tax[taxed] >= TITLE_FEES - cent).all(),
+              f"{int(taxed.sum()):,} of {int(((f['total_loss'] == 'Y') & (f['owner_retained_salvage'] == 'N') & (paid > 0)).sum()):,} "
+              f"paid total losses; ${tax.sum():,.0f}")
     rent = code == "RENT"
     rep.check("rental and towing payments stay within the per-claim maximum",
               (paid[rent] <= f.loc[rent, "rental_reimbursement"].str.split("/").str[1].astype(float) + cent).all()
               and (paid[code == "TOW"] <= TOWING_LIMIT + cent).all())
     # case reserves too: an adjuster reserves within the limits, so paid plus case reserve obeys every limit above
-    inc = f["paid_loss"] + f["case_reserve"]
+    inc = f["paid_loss"] + f["case_reserve"] - tax
     lim = pd.Series(np.inf, index=f.index)
     lim[bi] = split("bi_limit", 0)[bi]
     lim[um] = split("um_limit", 0)[um] - offset[um]
     lim[code == "PD"], lim[code == "MED"] = f.loc[code == "PD", "pd_limit"], f.loc[code == "MED", "med_pay_limit"]
     lim[code == "COLL"] = (value - f["collision_deductible"]).clip(lower=0)[code == "COLL"]
     lim[code == "COMP"] = pd.Series((value - comp_ded).clip(lower=0), index=f.index)[code == "COMP"]
+    # (a total loss's reserve can hold the tax and fees still to be reimbursed)
+    waits = code.isin(["COLL", "COMP"]) & (f["total_loss"] == "Y") & (tax == 0)
+    lim[waits] = lim[waits] + value[waits] * MAX_SALES_TAX_RATE + TITLE_FEES
     lim[rent] = f.loc[rent, "rental_reimbursement"].str.split("/").str[1].astype(float)
     lim[code == "TOW"] = TOWING_LIMIT
     rep.check("paid loss plus case reserve stays within every per-person, per-accident and per-claim limit",
@@ -938,12 +958,17 @@ def integrity_records(rep, risk, veh, pay, stmt, quotes, inv, rec, vend, feat, r
     rep.check("a quote's number says nothing about whether it bound: within a day bound and lost quotes are mixed",
               abs(gap) < 0.05, f"mean within-day rank of bound quotes less lost ones {gap:+.3f}")
     claims_open = feat[feat["feature_status"] == "Open"]
-    fin = pay[pay["transaction_type"] == "Final Payment"].groupby("claim_feature_id")["payment_date"].min()
-    settled = claims_open[claims_open["claim_feature_id"].isin(fin.index) & claims_open["reopen_date"].isna()]
+    # (a total loss is settled by the tax and fees it goes on to reimburse, if any; one still open after the payment
+    # for the car may be waiting to reimburse them and holds a reserve for it)
+    fin = pay[pay["transaction_type"].isin(["Final Payment", "Tax and Fees"])].groupby("claim_feature_id")["payment_date"].max()
+    taxed = set(pay.loc[pay["transaction_type"] == "Tax and Fees", "claim_feature_id"])
+    waiting = (claims_open["total_loss"] == "Y") & ~claims_open["claim_feature_id"].isin(taxed)
+    settled = claims_open[claims_open["claim_feature_id"].isin(fin.index) & claims_open["reopen_date"].isna() & ~waiting]
     rev = reserves[(reserves["transaction_type"] == "Reserve Review") & (reserves["reserve_type"] == "Loss")]
     rev = rev.assign(fin=fin.reindex(rev["claim_feature_id"]).to_numpy(),
                      reo=feat.set_index("claim_feature_id")["reopen_date"].reindex(rev["claim_feature_id"]).to_numpy())
-    after = (rev["transaction_date"] > rev["fin"]) & ~(rev["transaction_date"] >= rev["reo"])
+    after = (rev["transaction_date"] > rev["fin"]) & ~(rev["transaction_date"] >= rev["reo"]) \
+        & ~rev["claim_feature_id"].isin(claims_open.loc[waiting, "claim_feature_id"])
     rep.check("a final payment settles a feature: no loss reserve is held, or reviewed, after it (until a reopening)",
               (settled["case_reserve"] == 0).all() and not after.any(),
               f"{len(settled):,} open features awaiting closure after their final payment")
@@ -1199,8 +1224,11 @@ def integrity_lifecycle(rep, risk, term, pol, veh, drv, clm, feat, pay, inc, r_s
     rep.check("no payment before its feature opened", (pd_ >= dt(f["open_date"]).reindex(pay["claim_feature_id"]).to_numpy()).all())
     lp = pay[pay["payment_type"] == "Loss"]
     closed = f["feature_status"] == "Closed"
-    last = dt(lp.groupby("claim_feature_id")["payment_date"].max()).reindex(f.index[closed])
-    rep.check("closed features have no loss payment after their close date", (last.isna() | (last <= dt(f.loc[closed, "close_date"]))).all())
+    # (a check never cashed is voided and reissued, or remitted to the State Treasurer, long after: not a payment on the file)
+    live = lp[~lp["transaction_type"].isin(STALE_CHECK_ROWS)]
+    last = dt(live.groupby("claim_feature_id")["payment_date"].max()).reindex(f.index[closed])
+    rep.check("closed features have no loss payment after their close date (a stale check's void and reissue aside)",
+              (last.isna() | (last <= dt(f.loc[closed, "close_date"]))).all())
     n = lp.groupby("claim_feature_id").size()
     print(f"  loss payments per paid feature: {n.value_counts().sort_index().to_dict()}; "
           f"{(lp['transaction_type'] == 'Void').sum():,} voids; {f['reopen_date'].notna().sum():,} features reopened")

@@ -84,6 +84,20 @@ def actual_cash_value(msrp, model_year, day, cal: Calendar, level_day=None) -> n
     return np.maximum(np.asarray(msrp) * np.minimum(resid * level, C.NEW_VALUE_CAP), C.MIN_VEHICLE_VALUE)
 
 
+def sales_tax_rate(region) -> np.ndarray:
+    """The sales tax rate on a replacement vehicle for a household garaged in `region` (config.TOTAL_LOSS_TAX)."""
+    t = C.TOTAL_LOSS_TAX
+    return pd.Series(np.asarray(region, dtype=object)).map(t["rates"]).fillna(t["rate_default"]).to_numpy(dtype=float)
+
+
+def expected_tax(total_paid, acv, rate) -> np.ndarray:
+    """Expected sales tax and title fees reimbursed on paid total losses (`total_paid`: which draws are one): the tax
+    on the car's value, less when the replacement costs less, and the fees, for the share that replace in time."""
+    t = C.TOTAL_LOSS_TAX
+    factor = 1 - t["p_costs_less"] * (1 - sum(t["costs_less"]) / 2)
+    return total_paid * (acv * rate * factor + t["fees"]) * t["takeup"]
+
+
 # ---------------------------------------------------------------------------- severity kernels
 def pd_paid(z, limit, factor, trend):
     return np.minimum(C.PD_SEV["median"] * factor * trend * np.exp(C.PD_SEV["sigma"] * z), limit)
@@ -265,6 +279,7 @@ class Static:
     u_drv: np.ndarray
     u_w: np.ndarray
     cat_p: np.ndarray       # [event, zip] hit probability
+    region: np.ndarray = None   # each ZIP's reporting area (sales tax on a replacement car: sales_tax_rate)
 
     @classmethod
     def build(cls, pop, ref) -> "Static":
@@ -276,7 +291,7 @@ class Static:
             d = (69.0 * np.hypot(z.lat - lat, (z.lon - lon) * np.cos(np.radians(lat)))).to_numpy()
             cat[i] = peak * np.exp(-1.5 * (d / radius) ** 2) * (d < 1.6 * radius)
         st = cls(pop=pop, v={}, p=p, zt=zt, u_veh=pop.usage.veh.to_numpy(), u_drv=pop.usage.drv.to_numpy(),
-                 u_w=pop.usage.weight.to_numpy(), cat_p=cat)
+                 u_w=pop.usage.weight.to_numpy(), cat_p=cat, region=z.region.to_numpy())
         st.v = st._columns(pop.veh)
         return st
 
@@ -439,6 +454,7 @@ def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarr
     c["p_bi"] = np.clip(C.P_BI_GIVEN_AF_MV * crash ** C.BI_TERRITORY_EXPONENT, 0, 0.6)
     c["p_un"] = zt["p_other_driver_uninsured"][zi]
     c["cost"] = cost
+    c["tax_rate"] = sales_tax_rate(st.region[zi])
     return c
 
 
@@ -473,7 +489,8 @@ def expected(c: dict, cal: Calendar) -> dict:
     acv, ded, rep = col(c["acv"]), col(c["coll_ded"]), col(c["repair"])
     for k in DRIVING_PERILS:
         _, paid, total = collision(ZG, C.COLL_PERIL_SEV[k], rep, t["COLL"], acv, ded)
-        net = (paid - np.minimum(total * acv * MEAN_SALVAGE, paid)).mean(1) * (1 - C.CWP["COLL"])
+        tax = expected_tax(total & (paid > 0), acv, col(c["tax_rate"]))
+        net = (paid + tax - np.minimum(total * acv * MEAN_SALVAGE, paid)).mean(1) * (1 - C.CWP["COLL"])
         if k == "NAF":
             insured_other = C.P_FILE_COLL["NAF"] * (1 - C.P_SUBROGATION["NAF"] * MEAN_SUBRO)
             coll += n[k] * net * (c["p_un"] * C.P_FILE_COLL["NAF_UNINSURED"] + (1 - c["p_un"]) * insured_other)
@@ -494,7 +511,8 @@ def expected(c: dict, cal: Calendar) -> dict:
         gross, total = comp_gross(k, ZG, UG, rep, col(c["adas"]).astype(bool), t["COMP"], acv)
         paid = np.maximum(gross - col(c["glass_ded"] if k == "GLASS" else c["comp_ded"]), 0)
         salvage = np.minimum(salvageable(k, total, UG) * acv * MEAN_SALVAGE, paid)
-        comp += n[k] * (paid - salvage).mean(1) * (1 - C.CWP["COMP"])
+        tax = expected_tax(total & (paid > 0), acv, col(c["tax_rate"]))
+        comp += n[k] * (paid + tax - salvage).mean(1) * (1 - C.CWP["COMP"])
         if k != "GLASS":
             rentals += (n[k] * (1 - C.CWP["COMP"]))[:, None] * np.stack(
                 [((paid > 0) & ~total).mean(1), ((paid > 0) & total).mean(1)], axis=1)
