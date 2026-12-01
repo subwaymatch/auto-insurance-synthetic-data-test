@@ -65,6 +65,9 @@ KEY_SYSTEMS = {
     "claim_payment": ("payment_date", "2012-10-01"), "claim_reserve_transaction": ("transaction_date", "2012-10-01"),
     "vendor": (None, "2012-10-01"), "quote": ("quote_date", "2014-03-01"), "customer_contact": ("contact_date", "2016-01-01"),
     "telematics_enrollment": ("enrollment_date", "2018-04-01"), "telematics_score": ("period_end_date", "2018-04-01"),
+    # (last, so that the counters of the tables above draw what they drew before this table existed; a policy's first
+    # row is made the day the policy is written, not on from_date: _assigned)
+    "policy_producer_history": ("from_date", C.FOUNDED),
 }
 
 
@@ -160,6 +163,13 @@ def _remap(tables: dict, table: str, new_id: np.ndarray) -> None:
             tables[t] = tables[t].sort_values(pk, kind="stable").reset_index(drop=True)
 
 
+def _assigned(hist: pd.DataFrame, policy_id, written: np.ndarray, day) -> np.ndarray:
+    """The day each row of policy_producer_history was made: a policy's first producer is recorded the day the policy
+    is written (`written`, for the policies `policy_id`), before it takes effect; a book transfer on its day."""
+    first = pd.Series(written, index=np.asarray(policy_id)).reindex(hist.policy_id).to_numpy()
+    return np.where(hist.reason == "Wrote the Policy", first, day(hist.from_date))
+
+
 def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
     """Add the business keys and renumber the surrogate keys (see the module docstring). T and K are the data
     tables and the answer key; both are changed in place."""
@@ -183,6 +193,9 @@ def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
     number = [f"{s:07d}-{c}-{k:02d}" for s, c, k in zip(serial, code, check)]
     pol.insert(1, "policy_number", number)
     _remap(both, "policy", 1_000_000 + _rank(serial))
+    h = both.get("policy_producer_history")             # a policy's producers, in the order they were recorded
+    if h is not None:                                   # (`pol` is still in the order of `written`, with its new keys)
+        _remap(both, "policy_producer_history", _rank(_assigned(h, pol.policy_id, written, day), h.policy_id.to_numpy()))
     pol = both["policy"]
 
     # ---- terms, drivers, vehicles, exposure rows: in the order they were created
@@ -260,6 +273,8 @@ def surrogate_keys(cfg: C.Config, cal, T: dict, K: dict) -> None:
     written = np.where(first.business_type.reindex(pol.policy_id).to_numpy() == "New",
                        day(first.offer_date.reindex(pol.policy_id)), day(pol.original_inception_date))
     share = min(((written >= 0) & (written <= V)).sum() / (V + 1) / SERIALS_PER_DAY, 1.0)
+    hist = both.get("policy_producer_history")
+    assigned = _assigned(hist, pol.policy_id, written, day) if hist is not None else None
     for table, (col, live) in KEY_SYSTEMS.items():
         if table not in both:
             continue
@@ -268,6 +283,8 @@ def surrogate_keys(cfg: C.Config, cal, T: dict, K: dict) -> None:
         n = len(t)
         if table == "policy":
             created = written
+        elif table == "policy_producer_history":
+            created = assigned
         elif table == "agency_statement":                       # a statement is drawn up when its month closes
             created = day(pd.to_datetime(t[col] + "-01") + pd.offsets.MonthEnd(0))
         elif col:

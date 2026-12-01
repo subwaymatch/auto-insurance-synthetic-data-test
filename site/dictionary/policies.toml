@@ -7,7 +7,7 @@ policy_id = "Primary key."
 policy_number = "The policy number printed on documents: a seven-digit serial issued in the order policies were written, the underwriting company's code (`LFP`, `LFM` or `PPC`) and two check digits, for example `0830512-LFM-47`. Serials have gaps."
 location_id = "The garaging ZIP code at the latest status. A household that moved shows only its latest address; `exposure.location_id` has the address in force on each date."
 agency_id = "The agency that wrote the policy. Direct business points to one of the company's two direct units, `Direct - Online` or `Direct - Contact Center`."
-producer_id = "The licensed agent at the agency who wrote and services the policy, working there by the policy's original inception. Blank for direct business."
+producer_id = "The licensed agent at the agency who services the policy: on the valuation date for a policy in force, on its last day of cover for one that has ended. That is the producer who wrote it, unless that producer left the agency while the policy was in force and it passed to a colleague; `policy_producer_history` has every producer the policy has had, the one who wrote it first. Blank for direct business."
 company_id = "The underwriting company the policy is placed with: Lakefront Preferred, Lakefront Mutual (standard) or Prairie Path Casualty (non-standard). Set when the policy is written, from its insurance score, driving record and prior insurance, as known on the quote day (`quote.quote_date`): a violation that reaches the record between the quote and the effective date does not count. For policies already in force on January 1, 2022 the record when first written is not retained, so their company reflects their record as they entered the extract."
 distribution_channel = "How the policy was sold: `Independent Agent`, `Exclusive Agent` or `Direct`."
 original_inception_date = "The date the policy was first written. For policies in force on January 1, 2022 it can be decades earlier; for new business it equals its first term's `effective_date`."
@@ -19,6 +19,18 @@ multi_policy = "`Y` if the household also holds another policy with the company 
 prior_insurance = "`Y` if the household had continuous insurance before the policy was written, otherwise `N`. Without it, liability, medical and collision premiums carry an 8% surcharge. Always `Y` for policies in force on January 1, 2022."
 insurance_score = "The household's insurance score used in rating and company placement, from 350 to 900 (higher is better). Blank for a no-hit (no score available), which is rated as its own tier. Fixed for the policy's life."
 payment_plan = "How the premium is paid: `Paid in Full`, `Monthly EFT` (monthly bank draft) or `Monthly Bill`. Fixed for the policy's life."
+
+[policy_producer_history]
+grain = "Policy and a producer who serviced it"
+summary = """Which producer serviced each agent-written policy, and from when. A policy has one row for the producer who wrote it, from its original inception, and one more each time it passed to a colleague because its producer left the agency (a book transfer). A policy's rows follow one another without a gap and the last is open: its producer is `policy.producer_id`. Only policies in force on the day a producer leaves are transferred, so a policy that had ended by then stays with that producer. Transfers made before January 1, 2022 are here for the policies still on the books that day, so a producer who left years ago appears as the writer of policies a colleague now services. Direct business has no producer and no rows. Commission is paid to the agency, not to the producer, so a transfer changes no premium transaction and no agency statement."""
+
+[policy_producer_history.columns]
+policy_producer_history_id = "Primary key. Numbered in the order the rows were made: a policy's first row on the day the policy was written, a transfer on its day."
+policy_id = "The policy."
+producer_id = "The producer who serviced the policy from `from_date`: a producer of the policy's agency (`policy.agency_id`) who worked there for the whole period."
+from_date = "First day of the period. On a policy's first row it is the policy's `original_inception_date`; on a transfer it is the day the previous producer left (that producer's `producer.end_date`), which is the previous row's `to_date`."
+to_date = "The day the policy passed to the next producer, who services it from that day on: the `producer.end_date` of this row's producer. Blank on a policy's last row, whose producer services it on the valuation date, or did on its last day of cover."
+reason = "`Wrote the Policy` on a policy's first row, `Book Transfer` on every later one."
 
 [policy_term]
 grain = "Policy term (6 or 12 months)"

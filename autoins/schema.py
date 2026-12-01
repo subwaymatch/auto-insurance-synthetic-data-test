@@ -36,6 +36,7 @@ PRIMARY_KEYS = {
     "billing_invoice": "invoice_id",
     "billing_receipt": "receipt_id",
     "agency_statement": "statement_id",
+    "policy_producer_history": "policy_producer_history_id",
     # general ledger
     "gl_account": "account_number",
     "gl_journal": "journal_line_id",
@@ -75,6 +76,7 @@ FOREIGN_KEYS = {
                "company_id": ("underwriting_company", "company_id"),
                "named_insured_driver_id": ("driver", "driver_id")},
     "policy_term": {"policy_id": ("policy", "policy_id")},
+    "policy_producer_history": {"policy_id": ("policy", "policy_id"), "producer_id": ("producer", "producer_id")},
     "premium_transaction": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id")},
     "quote": {"agency_id": ("agency", "agency_id"), "location_id": ("location", "location_id"),
               "policy_id": ("policy", "policy_id")},

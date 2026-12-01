@@ -83,10 +83,16 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "appointment_date": D(appointed),
         "new_business_commission_pct": (ag.commission_new * 100).round(1),
         "renewal_commission_pct": (ag.commission_renewal * 100).round(1)})
-    producers, policy_producer = _producers(cfg, ref, ag, appointed, pol, inception)
+    # policy_producer is the producer servicing each policy now (or when it ended); serviced has who did, and from when
+    producers, policy_producer, serviced = _producers(cfg, ref, ag, appointed, pol, inception, terms)
     T["producer"] = pd.DataFrame({
         "producer_id": producers.producer + 1, "agency_id": producers.agency_id, "first_name": producers.first_name,
-        "last_name": producers.last_name, "start_date": D(producers.start.to_numpy())})
+        "last_name": producers.last_name, "start_date": D(producers.start.to_numpy()),
+        "end_date": _any_date(producers.end.to_numpy(), D, NEVER)})
+    T["policy_producer_history"] = pd.DataFrame({
+        "policy_producer_history_id": np.arange(1, len(serviced) + 1), "policy_id": polno(serviced.pol),
+        "producer_id": serviced.producer.to_numpy() + 1, "from_date": D(serviced.day.to_numpy()),
+        "to_date": _any_date(serviced.until.to_numpy(), D, NEVER), "reason": serviced.reason})
     T["underwriting_company"] = pd.DataFrame(C.COMPANIES, columns=["company_id", "company_name",
                                                                 "tier", "city"]).assign(**{"state": "IL"})
     T["claim_office"] = pd.DataFrame(C.BRANCHES, columns=["claim_office_id", "office_name", "city"])
@@ -829,10 +835,21 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
                          "policy_id": polno(c.pol), "contact_date": D(c.day), "purpose": c.purpose})
 
 
-def _producers(cfg, ref, agencies: pd.DataFrame, appointed_day, pol: pd.DataFrame, inception) -> tuple[pd.DataFrame, np.ndarray]:
-    """The producers (licensed agents) who work at each agency, and the one who wrote and services each policy (-1
-    for direct business, which has none). Bigger agencies have more, hired over the agency's life (its principal from
-    the appointment); a few write most of an agency's business, each only policies written once they had started."""
+# Producers leave, and their books pass to colleagues (_departures). Nothing public gives producer turnover at agencies
+# of this size, and the book has too few producers to tell these figures apart from others near them.
+PRODUCER_ANNUAL_DEPARTURE = 0.05    # ASSUMED: the chance that a producer other than the agency's principal leaves in a year
+PRODUCER_MIN_TENURE_DAYS = 90       # ASSUMED: nobody leaves in their first three months at an agency
+BOOK_TO_ONE_COLLEAGUE = 0.70        # ASSUMED: the share of departures whose whole book passes to one colleague; the rest
+                                    # are split, policy by policy, among the colleagues working at the agency that day
+NEVER = np.iinfo(np.int64).max      # no such day (days before the start are negative, so -1 is a day). Compare, never add
+
+
+def _producers(cfg, ref, agencies: pd.DataFrame, appointed_day, pol: pd.DataFrame, inception,
+               terms: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame]:
+    """The producers (licensed agents) who work at each agency, the one who services each policy now (-1 for direct
+    business, which has none) and who serviced it from when (_departures). Bigger agencies have more, hired over the
+    agency's life (its principal from the appointment); a few write most of an agency's business, each only policies
+    written while they worked there."""
     R = stream(cfg.seed, "producers")
     count = pol.groupby("agency_id").size().reindex(agencies.agency_id).fillna(0).to_numpy()
     agent = (agencies.channel != "Direct").to_numpy()
@@ -862,7 +879,77 @@ def _producers(cfg, ref, agencies: pd.DataFrame, appointed_day, pol: pd.DataFram
         cw = np.cumsum(g.weight.to_numpy())
         pick = np.minimum(np.searchsorted(cw, R.random(len(m)) * cw[on - 1], side="right"), on - 1)
         out[m] = g.producer.to_numpy()[pick]
-    return prod, out
+    return _departures(cfg, ref.cal, prod, out, pol, inception, terms)
+
+
+def _departures(cfg, cal, prod: pd.DataFrame, wrote: np.ndarray, pol: pd.DataFrame, inception,
+                terms: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame]:
+    """Producers leave, and the policies they service pass to colleagues.
+
+    `prod` and `wrote` are _producers' own draws: the producers, and the one who would have written each policy had
+    nobody ever left. Each producer but the agency's principal (its first, who never leaves, so an agency always has
+    someone working) has the same chance of leaving in any year of their career, from their start and so before the
+    extract as well as in it; a departure after the valuation date is not known. A producer works from `start` up
+    to, not including, `end` (as an employee's termination date: from that day they write and service nothing). A
+    policy that would have been written by someone who had left by its inception was written by a colleague working
+    there that day instead. On the day a producer leaves, the policies they service that are in force that day go to
+    colleagues working at the agency that day: the whole book to one of them, or split policy by policy, each chosen
+    by the weight they write business with. In force is judged from the policy's terms as they stand on the valuation
+    date. A policy whose cover had ended by then stays with the producer who last serviced it.
+
+    The draws come from their own stream, after _producers', so producers' names and start dates, and the producer
+    of every policy written while that producer worked there, are what they were before producers could leave.
+
+    Returns (the producers with `end`, NEVER for those still there; the producer servicing each policy now, or when
+    its cover ended, -1 for direct business; one row per policy and producer who serviced it, in the order the
+    assignments were made: pol, producer, day (from), until (the next assignment's day, or NEVER) and reason)."""
+    R = stream(cfg.seed, "producer departures")
+    V = cal.valuation_day
+    start, weight, agency = prod.start.to_numpy().astype(np.int64), prod.weight.to_numpy(), prod.agency_id.to_numpy()
+    principal = ~prod.duplicated("agency_id").to_numpy()
+    stay = PRODUCER_MIN_TENURE_DAYS + R.exponential(-365.25 / np.log(1 - PRODUCER_ANNUAL_DEPARTURE), len(prod))
+    leave = cal.next_business(np.minimum(start + np.ceil(stay).astype(np.int64), V + 1))      # staff leave on business days
+    end = np.where(~principal & (leave <= V), leave, NEVER)
+
+    # who wrote each policy: the producer _producers drew, unless they had left by its inception
+    inception, by_agency = np.asarray(inception).astype(np.int64), pol.agency_id.to_numpy()
+    wrote = np.asarray(wrote).copy()
+    gone = (wrote >= 0) & (inception >= end[wrote.clip(0)])
+    for aid, g in prod[prod.agency_id.isin(np.unique(by_agency[gone]))].groupby("agency_id"):
+        m, i = np.flatnonzero(gone & (by_agency == aid)), g.producer.to_numpy()
+        working = (start[i] <= inception[m, None]) & (inception[m, None] < end[i])          # the principal at least
+        cw = np.cumsum(working * weight[i], axis=1)
+        wrote[m] = i[np.argmax(cw > R.random(len(m))[:, None] * cw[:, -1:], axis=1)]
+
+    # the day each policy's cover ended, from its terms: its first cancellation (a renewal issued and then cancelled
+    # from its first day comes after it), else the expiry of a last term that was not renewed; NEVER while in force
+    over = np.full(len(pol), NEVER)
+    last = terms.sort_values(["pol", "s"], kind="stable").groupby("pol").tail(1)
+    over[last.pol.to_numpy()] = np.where(last.nonrenewal_reason.to_numpy() != "", last.e.to_numpy(), NEVER)
+    cancelled = terms[terms.cancel_day.to_numpy() >= 0]
+    np.minimum.at(over, cancelled.pol.to_numpy(), cancelled.cancel_day.to_numpy())
+
+    servicer, moves = wrote.copy(), []
+    leavers = np.flatnonzero(end != NEVER)
+    for x in leavers[np.lexsort((leavers, end[leavers]))]:                 # in the order they left
+        day = end[x]
+        book = np.flatnonzero((servicer == x) & (over > day))             # in force that day (and written before it)
+        mates = np.flatnonzero((agency == agency[x]) & (start <= day) & (end > day))
+        whole, one = R.random(2)
+        if len(book) == 0:
+            continue
+        cw = np.cumsum(weight[mates])
+        u = np.full(len(book), one) if whole < BOOK_TO_ONE_COLLEAGUE else R.random(len(book))
+        to = mates[np.minimum(np.searchsorted(cw, u * cw[-1], side="right"), len(mates) - 1)]
+        servicer[book] = to
+        moves.append(pd.DataFrame({"pol": book, "producer": to, "day": day, "reason": "Book Transfer"}))
+
+    sold = np.flatnonzero(wrote >= 0)
+    h = pd.concat([pd.DataFrame({"pol": sold, "producer": wrote[sold], "day": inception[sold], "reason": "Wrote the Policy"})]
+                  + moves, ignore_index=True).sort_values(["pol", "day"], kind="stable")
+    same = np.r_[h.pol.to_numpy()[1:] == h.pol.to_numpy()[:-1], False][:len(h)]      # the policy's next row follows
+    h["until"] = np.where(same, np.r_[h.day.to_numpy()[1:], NEVER][:len(h)], NEVER)
+    return prod.assign(end=end), servicer, h.sort_values(["day", "pol"], kind="stable").reset_index(drop=True)
 
 
 def _employee_table(emp: pd.DataFrame, desks: pd.DataFrame, V: int, D) -> pd.DataFrame:
