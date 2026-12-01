@@ -45,24 +45,23 @@ business is accidental; vehicle symbols are this dataset's own scales.
 | Not in the data | Why it matters | Where real insurers hold it |
 |---|---|---|
 | Claims from accidents before the terms in force on 1 January 2022 began (the part of those terms before that day is simulated, as a warm-up), and payments on them | Calendar-year paid and incurred figures for the whole company are a little low in 2022; bodily injury in 2022 is not held to the national benchmark | Claim systems |
-| Third-party claimants as people who can be followed across claims | No claimant-level fraud or repeat-claimant analysis | Claim systems |
-| Reinstatements after a lapse; billing accounts spanning several policies | A canceled policy never comes back; each term is billed on its own | Billing systems |
+| Claimants who are also the company's insureds; rings and staged accidents | Claimants are people (`claimant`), and about 1.5% are on a second claim, on another policy at least six months later; the two claims are unrelated, nobody is on more than two, and a claimant is never one of the company's insureds. A claimant's home ZIP is assumed to be that of the insured car of their first claim | Claim systems |
+| Reinstatement after a gap in cover; billing accounts spanning several policies | About three in ten households canceled for non-payment pay what is past due within about 30 days and are reinstated with no lapse (`premium_transaction`: a `Cancellation`, then a `Reinstatement`). Nobody comes back after a gap in cover, a cancellation in a term's last weeks is never reinstated, and each term is billed on its own | Billing systems |
 | Bills and receipts from before 2022, except for terms in the data | Receivables cannot be aged for the whole company before the start date | Billing systems |
-| A journal entry for each transaction; investments, expenses other than commission, taxes, reinsurance and a reserve for unreported claims | The general ledger is monthly totals of the premium, cash, commission and claim subledgers, with assumed opening cash and surplus; it supports reconciliation and roll-forwards, not a full set of financial statements or journal-entry testing | Accounting systems |
-| Agency terminations, producer departures and transfers of books between producers; agency statements netted from month to month | All 134 agencies are there throughout; producers are hired over the years but none leaves, and a policy keeps the producer who wrote it; a statement with more return commission than commission is repaid by the agency | Agency management systems |
+| A journal entry for each transaction; bonds and stocks, federal income tax, dividends, a reserve for unpaid adjustment expenses | The general ledger is monthly totals. Its general expense ratio, investment yields, and the plan loss ratios and development pattern behind the bulk reserve are assumed. The books open without accrued expenses, taxes or a bulk reserve, so 2022 bears the reserve's build-up. The bulk reserve (`ibnr_estimate`) is a simple Bornhuetter-Ferguson estimate with no separate provision for a storm's late reports and no anticipated salvage or subrogation | General ledger and investment systems |
+| New agency appointments; books moved between agencies; replacing producers who leave; agency statements netted from month to month | Agencies are terminated at an assumed 1.5% a year (`agency.termination_date`): from then on an agency writes no new business, but its book stays with it and renews, and no agency is appointed during the extract. Producers other than an agency's principal leave at an assumed 5% a year and their policies in force pass to colleagues (`producer.end_date`, `policy_producer_history`), but the principal never leaves, nobody is hired to replace a leaver, a book always moves on the day of the departure and stays within the agency, and commission follows the agency, not the producer; a statement with more return commission than commission is repaid by the agency | Agency management systems |
 | License plates | Vehicles are identified by VIN and unit number, as policies are written; plates would appear in claim files | Claim systems |
 | Planted errors, irregularities or fraud | Audit tests (duplicate payments, payments over authority, gaps in check numbers) all come back clean | Real data has them |
 | Named competitors, advertising and marketing spend | Quotes and new business follow an assumed season and one market rate level; nothing explains them further | Marketing systems |
 | Excluded drivers; separate mailing and garaging addresses | Every listed driver is rated; the garaging ZIP is the only address | Policy systems |
 | Uninsured motorist property damage; custom equipment and loan or lease gap cover | The coverage menu is narrower than Illinois' | Policy systems |
-| Medical diagnosis codes, recovery reserves, fraud outcomes | Only referrals to the special investigations unit, not proven fraud | Claim systems; Medicare reporting |
-| Claim handling history: reassignments and status changes | Each claim shows its current adjuster only; status changes show only as open, close and reopen dates | Claim systems |
-| Quote revisions, underwriting referrals and declines | One quote per prospect, bound or not; a renewal has one offer (`renewal_offer`) and at most one revision after a household change | Rating and policy systems |
+| Recovery reserves; proven fraud; secondary diagnoses, procedure codes and medical bills | No fraud is planted: a claim referred to the special investigations unit is generated like any other, and an investigation's outcome (`siu_referral`) is a label consistent with how the claim's features ended, so nothing in the data predicts it. An injured person has one principal ICD-10-CM diagnosis and body part, from a short list; amounts follow `injury_type`, not the code | Claim systems; Medicare reporting |
+| Adjuster notes; reassignments for workload or between offices | `claim_assignment` and `claim_status_history` record who held each claim and each feature's status changes, but a file changes hands only when a desk falls vacant or is filled, and the history stops at the claim's close | Claim systems |
+| Quote revisions and declines in full | Quotes keep their versions and underwriting's declines, at assumed rates: three quotes in ten are revised, one change at a time, and 2% to 3% are declined. An earlier version is priced from the last one with the plan's factors, not re-rated from the household; deductibles and physical damage cover are never revised; declines are drawn among prospects who did not buy, and the driving record or the car behind a decline is not published. There is no referral queue and no quote still open at the valuation date; a renewal has one offer (`renewal_offer`) and at most one revision after a household change | Rating and policy systems |
 | Trip-level telematics data | Only per-period summaries and scores | Telematics vendors |
 | Roadside assistance (breakdowns, lockouts, jump-starts) | Towing and labor pays only for tows after a crash, a flood, a fire or a storm, so its frequency is lower than real roadside cover's | Claim and roadside vendor systems |
 | The insured's deductible recovered by subrogation | A subrogation recovery is the company's own share; the deductible collected with it and passed to the insured (as Illinois requires, pro rata) is not recorded | Claim systems |
-| Special investigations files | A referral has a date only; no investigator, finding or outcome is recorded, so the employee table's investigators handle no claim | Claim systems |
-| Reinsurance | No ceded premium or recoveries | Ceded statistical data |
+| Reinsurance in full | Two treaties with assumed terms (`reinsurance_treaty`): a 25% quota share on the non-standard company and a catastrophe excess of loss. Premium is ceded as earned (no unearned premium portfolio). There are no reinstatement premiums, sliding-scale or profit commissions, per-risk cover, named reinsurers or credit risk, and the program begins with the extract | Ceded statistical data |
 | Edit errors, out-of-sequence bookings, missing values | See section 6 | Every production system |
 
 ## 3. Where it differs from a real insurer's data
@@ -142,11 +141,15 @@ Those synthetic figures are plausible but unverified.
   ground (misrepresentation, fraud, a car unfit to drive, a medical condition).
 - Telematics discounts are not offset in the base rates, so later years run a little above the industry
   loss ratio path.
-- Income, insurance score, payment plan and multi-policy status stay fixed for a policy's life; liability
-  limits change only at renewal, and homeowner status only with a move.
-- A renewal is decided once, on its offer date. A revised offer after a household change re-rates the renewal
-  but the customer does not decide again, and coverage changes the customer makes at renewal (deductibles,
-  limits) are not offered back as a new quote, so the written premium can differ from `renewal_premium`.
+- Income stays fixed for a policy's life, and homeowner status changes only with a move. The rest of the account
+  moves at assumed rates: the insurance score is ordered again about every other year and drifts around the
+  household's own level, the payment plan changes at 2% to 3% of renewals, and other policies are bought and
+  dropped (the multi-policy discount) at renewals and when a home is bought or sold. Coverage changes mid-term
+  at an assumed 4 to 5 per 100 policy-years (`Coverage Change` endorsements) as well as at renewal.
+- A renewal is decided on its offer date, and again on a revised offer when a household change re-rates it
+  before it takes effect (the revised premium itself is not published: `renewal_premium` is the first offer's).
+  Coverage changes the customer makes at renewal (deductibles, limits) are not offered back as a new quote, so
+  the written premium can differ from `renewal_premium`.
 - An offer is made from the policy as the company knew it that day, so a car written off before the offer but
   reported after it is still offered, and the revision on the report date drops it. When the report comes only
   after the renewal has taken effect, the renewal is written and billed with the car and re-rated back to its first
@@ -251,10 +254,14 @@ Those synthetic figures are plausible but unverified.
 - Mover, divorce, marriage, mortality, licensing and vehicle-ownership rates come from public data; how
   often households add or sell cars, how often a leaving driver takes a car, and the shapes by age are
   judgment calls.
-- A driver's employment and commute are drawn when they join and change only with a move: students do not
-  start work and nobody retires.
-- The underwriting company (tier) is set when a policy is written, on what was known on its quote day, and
-  never changes; a real group moves some policies between its companies at renewal. For policies already
+- A driver's employment and commute are drawn when they join. As drivers age they start and stop work at the
+  rates that keep an assumed share in work at each age (first jobs, retirement in the sixties), and the
+  change is declared at the next renewal with the car's use and mileage; nobody changes jobs otherwise, and a
+  commute changes only with a move.
+- The underwriting company (tier) is set when a policy is written, on what was known on its quote day. Before
+  each renewal the placement is reviewed by the same rules and about half the policies that qualify for another
+  company move one step (an assumed share; about 3% of renewals); the policy keeps its number, where a real
+  group would often rewrite it. For policies already
   renewing when the extract begins, the record when they were first written is not retained (driving records
   go back three years), so their company reflects their record as they entered the extract.
 - The extract ends at the valuation date: renewals offered for January and February 2027 are pending and not
