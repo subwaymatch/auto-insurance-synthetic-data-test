@@ -1608,6 +1608,20 @@ def _renewals(sim: Sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_t
     lc = sim.last_change[P]
     # (a change after the valuation date is not yet known: a car wrecked on the valuation date leaves the next day)
     revised = np.where(~company & (lc > o) & (lc <= eff) & (lc <= V_DAY) & (~cancelled | (lc < last_cancel[P])), lc, -1)
+    # A customer sent a revised offer decides on that one: the renewal as it stands on the revision day (the cars and
+    # drivers then on the policy, the claims reported by then, the account that day), with the same disposition (the
+    # customer's own draw), so a revision that raises the premium loses some who would have stayed and one that
+    # lowers it keeps some who would have left.
+    p_final = p_accept.copy()
+    again = np.flatnonzero((revised >= 0) & np.isin(outcome, ["Renewed", "Insured Did Not Renew"]))
+    if len(again):
+        q = P[again]
+        ev2, _ = evaluate_offers(sim, q, last_term[q], revised[again], eff[again], last_offer[q], tenure_years[q], ty[q],
+                                 ni_age[again], prev_rows, v["tele_disc"])
+        p_final[again] = 1 / (1 + np.exp(-ev2["logit"]))
+        stays = (u_stay[again] < p_final[again]) & (has_car[q] | late[again])
+        outcome[again] = np.where(stays, "Renewed", "Insured Did Not Renew")
+        renew = outcome == "Renewed"
     change[P] = ev["change"]
     joined_now, offered_now = np.isin(P, joined), np.isin(P, offered)
     out = ~renew & (outcome != "Pending")
@@ -1619,7 +1633,7 @@ def _renewals(sim: Sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_t
     off = pd.DataFrame(dict(
         pol=P, exp_term=last_term[P], offer_day=o, eff=eff, n_veh=ev["n_veh"], expiring=ev["expiring"],
         premium=ev["premium"], change=ev["change"], tele_opt=np.select([joined_now, offered_now], ["Y", "N"], ""),
-        company=company, p_accept=p_accept, outcome=outcome, revised_day=revised, term=-1,
+        company=company, p_accept=p_accept, p_final=p_final, outcome=outcome, revised_day=revised, term=-1,
         # what the evaluation used, kept so tests can evaluate it again from the history
         k=k, since=last_offer[P], tenure=tenure_years[P], ty=ty[P], ni_age=ni_age, prev_claims=ev["prev_claims"],
         u_company=u_company, u_stay=u_stay,

@@ -591,7 +591,8 @@ def _renewal_offers(of: pd.DataFrame, D, polno, incidents: pd.DataFrame = None) 
         "revised_offer_date": opt(of.revised_day.to_numpy()), "outcome": of.outcome,
         "renewal_policy_term_id": pd.array(np.where(of.term >= 0, of.term + 1, pd.NA), dtype="Int64")})
     truth_ = pd.DataFrame({"renewal_offer_id": oid,
-                           "acceptance_probability": np.where(of.company, np.nan, of.p_accept.round(4))})
+                           # (of the offer the customer decided on: the revised one, where a change revised it in time)
+                           "acceptance_probability": np.where(of.company, np.nan, (of.p_final if "p_final" in of else of.p_accept).round(4))})
     return table, truth_
 
 

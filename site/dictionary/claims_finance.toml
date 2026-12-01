@@ -337,7 +337,7 @@ summary = """The customer's true chance of accepting each renewal in `renewal_of
 
 [renewal_offer_truth.columns]
 renewal_offer_id = "Primary key, and the `renewal_offer` described."
-acceptance_probability = "True probability, 0 to 1, that the customer accepts the renewal, from, among other things, the premium change, tenure, recent claims, the household's hidden stability, channel, agency and the market. Blank when the company declined to renew. Also given for offers that ended `Canceled Before Renewal` or are `Pending`."
+acceptance_probability = "True probability, 0 to 1, that the customer accepts the renewal (the revised offer, where a household change revised it before the customer decided), from, among other things, the premium change, tenure, recent claims, the household's hidden stability, channel, agency and the market. Blank when the company declined to renew. Also given for offers that ended `Canceled Before Renewal` or are `Pending`."
 
 [unreported_claim]
 grain = "Coverage (and injured claimant) on a loss not yet reported"
