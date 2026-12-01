@@ -46,7 +46,7 @@ Customers reach Lakefront in three ways. The channel matters: it changes who buy
 Each agency has licensed producers (`producer`), and each month’s commission is settled on an agency statement (`agency_statement`), paid on the 15th of the following month.
 
 <div class="in-the-data" markdown="1">
-`agency` has one row per agency or direct unit, with its channel and commission rates. `policy.agency_id` and `policy.producer_id` record who sold each policy, and `premium_transaction` holds the commission on every transaction.
+`agency` has one row per agency or direct unit, with its channel and commission rates. `policy.agency_id` records who sold each policy and `policy.producer_id` the producer who services it now; `policy_producer_history` has the producer who wrote it and each colleague it passed to when a producer left. `premium_transaction` holds the commission on every transaction.
 </div>
 
 ## What it sells

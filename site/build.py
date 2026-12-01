@@ -52,7 +52,7 @@ GROUPS = {
     "Claims": ["claim", "claim_feature", "claim_payment", "claim_reserve_transaction", "coverage", "cause_of_loss",
                "catastrophe", "claim_office", "employee", "vendor"],
     "Billing and distribution": ["billing_invoice", "billing_receipt", "agency", "producer",
-                                 "agency_statement", "underwriting_company"],
+                                 "policy_producer_history", "agency_statement", "underwriting_company"],
     "General ledger": ["gl_account", "gl_journal"],
     "Geography": ["location", "zip_demographics"],
     "Answer key (instructors only)": ["policy_truth", "driver_truth", "insured_vehicle_truth", "exposure_truth",

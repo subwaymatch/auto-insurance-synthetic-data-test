@@ -514,6 +514,100 @@ def integrity_payees(rep, pay, clm, feat, veh, drv) -> None:
               f"{(~same.groupby(m['payment_id']).any()).sum():,} under a surname the insured has since changed")
 
 
+def integrity_producers(rep, t: dict, valuation) -> None:
+    """Producers leave and their books pass to colleagues: producer.end_date, policy_producer_history and
+    policy.producer_id agree with each other and with the policies' terms. A producer works from start_date up to,
+    not including, end_date. A policy is in force on a day one of its terms covers (from its effective date up to
+    its cancellation or its expiry), and from its original inception to the first term the extract holds."""
+    dt = pd.to_datetime
+    valuation = pd.Timestamp(valuation)
+    prod, pol, term, hist = t["producer"], t["policy"], t["policy_term"], t["policy_producer_history"]
+    start, end = dt(prod["start_date"]), dt(prod["end_date"])
+    left = end.notna()
+    rep.check("a producer who left did so on a business day, after starting and by the valuation date",
+              bool(business_day(prod["end_date"]).all() and (end[left] > start[left]).all() and (end[left] <= valuation).all()),
+              f"{int(left.sum()):,} of {len(prod):,} producers have left" + (f", from {end.min().date()} to {end.max().date()}" if left.any() else ""))
+    principal = prod["producer_code"].str.endswith("-01")
+    # an agency's staff shrinks only when someone leaves: on each such day somebody who had started was still there
+    mates = prod.loc[left, ["agency_id", "end_date"]].merge(prod[["agency_id", "start_date", "end_date"]], on="agency_id",
+                                                           suffixes=("", "_mate"))
+    working = (dt(mates["start_date"]) <= dt(mates["end_date"])) & ~(dt(mates["end_date_mate"]) <= dt(mates["end_date"]))
+    staffed = working.groupby([mates["agency_id"], mates["end_date"]]).any()
+    agents = t["agency"][t["agency"]["channel"] != "Direct"].set_index("agency_id")
+    opened = prod.groupby("agency_id")["start_date"].min().reindex(agents.index)        # its first producer's first day
+    rep.check("an agency's principal (producer code -01) never leaves, and an agency never has no producer working, "
+              "from its appointment date on",
+              bool((principal.groupby(prod["agency_id"]).sum().reindex(agents.index).fillna(0) == 1).all()
+                   and not left[principal].any() and (opened <= agents["appointment_date"]).all() and staffed.all()),
+              f"{int(principal.sum()):,} principals; {len(staffed):,} departures at {mates['agency_id'].nunique():,} agencies")
+
+    h = hist.merge(pol[["policy_id", "agency_id", "producer_id", "original_inception_date"]].rename(columns={"producer_id": "current"}),
+                   on="policy_id", how="left")
+    h = h.sort_values(["policy_id", "from_date", "policy_producer_history_id"], kind="stable").reset_index(drop=True)
+    frm, to = dt(h["from_date"]), dt(h["to_date"])
+    first, last = ~h.duplicated("policy_id"), ~h.duplicated("policy_id", keep="last")
+    chain = np.where(first, (frm == dt(h["original_inception_date"])) & (h["reason"] == "Wrote the Policy"),
+                     (frm == to.shift(1)) & (h["reason"] == "Book Transfer"))
+    sold = pol["producer_id"].notna()
+    rep.check("an agent-written policy's producer history starts at its inception with the producer who wrote it, each "
+              "later row is a book transfer starting the day the row before it ends, and only the last row is open; "
+              "direct business has no producer and no history",
+              bool(chain.all() and (to.isna() == last).all() and (to[~last] > frm[~last]).all()
+                   and hist["policy_producer_history_id"].is_unique
+                   and set(hist["policy_id"]) == set(pol.loc[sold, "policy_id"])
+                   and (sold == (pol["distribution_channel"] != "Direct")).all()),
+              f"{len(hist):,} rows for {int(first.sum()):,} policies, {int((~first).sum()):,} of them transfers; "
+              f"{h.groupby('policy_id').size().max() if len(h) else 0} producers at most on one policy")
+    rep.check("policy.producer_id is the last producer in the policy's history",
+              bool((h.loc[last, "producer_id"].to_numpy() == h.loc[last, "current"].to_numpy()).all()),
+              f"{int((h.loc[first, 'producer_id'].to_numpy() != h.loc[first, 'current'].to_numpy()).sum()):,} policies are no "
+              "longer with the producer who wrote them")
+
+    who = prod.set_index("producer_id").reindex(h["producer_id"])
+    p_start, p_end = dt(who["start_date"]).reset_index(drop=True), dt(who["end_date"]).reset_index(drop=True)
+    there = (who["agency_id"].to_numpy() == h["agency_id"].to_numpy()) & (p_start <= frm) & ~(p_end <= frm)
+    rep.check("the producer who wrote a policy worked at its agency on its inception date: started by then, not yet gone",
+              bool(there[first].all()), f"{int(first.sum()):,} policies written by {h.loc[first, 'producer_id'].nunique():,} producers")
+
+    tm = term[["policy_id", "effective_date", "expiration_date", "cancel_date"]]
+    first_term = dt(term.groupby("policy_id")["effective_date"].min())
+    inception = dt(pol.set_index("policy_id")["original_inception_date"])
+
+    def in_force(policy_id, day) -> np.ndarray:
+        q = pd.DataFrame({"policy_id": np.asarray(policy_id), "day": np.asarray(day), "i": np.arange(len(policy_id))})
+        j = q.merge(tm, on="policy_id")
+        covers = (dt(j["effective_date"]) <= j["day"]) & (j["day"] < dt(j["cancel_date"].fillna(j["expiration_date"])))
+        covered = covers.groupby(j["i"]).any().reindex(q["i"], fill_value=False).to_numpy().astype(bool)
+        early = ((inception.reindex(q["policy_id"]).to_numpy() <= q["day"].to_numpy())
+                 & (q["day"].to_numpy() < first_term.reindex(q["policy_id"]).to_numpy()))
+        return covered | early
+
+    # a row ends the day its producer leaves; an open row's producer is still there, or left once the cover had ended
+    kept = (last & p_end.notna()).to_numpy()
+    orphan = in_force(h.loc[kept, "policy_id"], p_end[kept])
+    rep.check("every producer in a policy's history is of the policy's agency and worked there over the whole row; a "
+              "policy in force the day its producer left passed to a colleague, and one that had ended stays with them",
+              bool(there.all() and (to[~last] <= p_end[~last]).all() and not orphan.any()),
+              f"{int(kept.sum()):,} ended policies are with a producer who has since left")
+    moved = (~first).to_numpy()
+    giver = h["producer_id"].shift(1)[moved]            # the producer on the policy's row before
+    rep.check("a book transfer is dated the day the producer before left, by the valuation date, and moves only policies "
+              "in force that day",
+              bool((frm[moved] == p_end.shift(1)[moved]).all() and (frm <= valuation).all()
+                   and in_force(h.loc[moved, "policy_id"], frm[moved]).all()),
+              f"{int(moved.sum()):,} transfers of {h.loc[moved, 'policy_id'].nunique():,} policies from {giver.nunique():,} "
+              f"producers who left; {int(h.loc[moved, 'producer_id'].groupby(giver).nunique().gt(1).sum()):,} books were split")
+    # a policy's first row is made when the policy is written (integrity_identifiers), a transfer on its day
+    opening = term.sort_values(["policy_id", "term_number"], kind="stable").groupby("policy_id").head(1).set_index("policy_id")
+    written = opening["offer_date"].where(opening["business_type"] == "New",
+                                          pol.set_index("policy_id")["original_inception_date"].reindex(opening.index))
+    made = written.reindex(hist["policy_id"]).to_numpy().astype(str)
+    made = pd.Series(np.where(hist["reason"] == "Wrote the Policy", made, hist["from_date"].to_numpy().astype(str)))
+    rep.check("a policy's producer history is numbered in the order its rows were made: the first when the policy was "
+              "written, a transfer on its day",
+              bool(made.iloc[np.argsort(hist["policy_producer_history_id"].to_numpy(), kind="stable")].is_monotonic_increasing))
+
+
 def recoveries_ahead(pay: pd.DataFrame) -> pd.Index:
     """The features that on some payment date had recovered (salvage and subrogation) more than they had paid in
     loss by then."""
@@ -2249,11 +2343,13 @@ def main() -> None:
     agent_of = pol.merge(t["agency"][["agency_id", "appointment_date"]], on="agency_id", how="left").merge(
         t["producer"][["producer_id", "agency_id", "start_date"]], on="producer_id", how="left", suffixes=("", "_producer"))
     sold = agent_of[agent_of["producer_id"].notna()]
-    rep.check("a policy is written by an appointed agency, and by a producer of that agency working there by then",
+    # (the producer servicing a policy today may have started after it was written: who wrote it, and who has had it
+    # since, is its producer history, checked by integrity_producers)
+    rep.check("a policy is written by an appointed agency, and serviced by a producer of that agency",
               (agent_of["original_inception_date"] >= agent_of["appointment_date"]).all()
-              and (sold["agency_id"] == sold["agency_id_producer"]).all()
-              and (sold["original_inception_date"] >= sold["start_date"]).all(),
+              and (sold["agency_id"] == sold["agency_id_producer"]).all(),
               f"{len(t['producer']):,} producers, {(t['producer']['start_date'] >= '2022').sum():,} hired since 2022")
+    integrity_producers(rep, t, valuation)
     first_tx = ledger[ledger["transaction_type"].isin(["New Business", "Renewal"])].groupby("policy_term_id")["written_premium"].sum()
     gap = term["written_premium"] - first_tx.reindex(term["policy_term_id"]).fillna(0).to_numpy()
     rep.check("each term's written premium is its new-business or renewal transaction",

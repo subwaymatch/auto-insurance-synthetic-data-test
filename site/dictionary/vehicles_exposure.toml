@@ -182,7 +182,7 @@ renewal_commission_pct = "Commission on later terms, in percent of written premi
 
 [producer]
 grain = "Producer (licensed agent) at an agency"
-summary = """The licensed agents who work at each independent agency and exclusive agent's office: one to twelve per agency, more at bigger ones, and none at the direct units. Each agent-written policy has the producer who wrote it (`policy.producer_id`, blank for direct business). Producers are hired over the agency's life, some during the extract; nobody leaves."""
+summary = """The licensed agents who work, or have worked, at each independent agency and exclusive agent's office: one to twelve per agency, more at bigger ones, and none at the direct units. Producers are hired over the agency's life, some during the extract, and some leave (`end_date`): each year about one in twenty of those who are not their agency's principal, an assumed rate. The principal never leaves, so an agency always has a producer. When a producer leaves, the policies they service that are in force that day pass to colleagues working at the agency, usually the whole book to one of them (`policy_producer_history`). Each agent-written policy shows the producer who services it now (`policy.producer_id`, blank for direct business); the one who wrote it is the first row of its history."""
 
 [producer.columns]
 producer_id = "Primary key."
@@ -190,7 +190,8 @@ producer_code = "Business key: the agency code and the producer's two-digit numb
 agency_id = "The agency the producer works at."
 first_name = "First name. An agency's first producer is its owner or principal, whose name the agency often carries."
 last_name = "Last name."
-start_date = "Day the producer started at the agency, a business day: the agency's appointment date for its principal, later for the others (up to 60 days before the valuation date). A producer writes only policies incepting on or after it."
+start_date = "Day the producer started at the agency, a business day: the agency's appointment date for its principal, later for the others (up to 60 days before the valuation date). A producer writes only policies incepting on or after it, and before `end_date`."
+end_date = "Day the producer left the agency, a business day at least three months after `start_date`: from this day they write and service no policies, and the policies they serviced that were in force that day are with colleagues (`policy_producer_history`). Blank if still there on the valuation date, and always blank for an agency's principal. Producers have left throughout the company's history, many of them before January 1, 2022."
 
 [agency_statement]
 grain = "Agency and accounting month"
