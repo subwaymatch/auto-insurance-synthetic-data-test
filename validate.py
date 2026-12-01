@@ -2817,11 +2817,15 @@ def integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm,
     paid_stmt = stmt[stmt["payment_date"].notna()]
     cash = rec.loc[r_in, "amount"].sum() - kinds.get("Loss", 0) - kinds.get("Expense", 0) \
         - kinds.get("Salvage Recovery", 0) - kinds.get("Subrogation Recovery", 0) - paid_stmt["commission_amount"].sum()
+    # (the cash of these four subledger journals; expenses, taxes, reinsurance and investment income move cash too:
+    # integrity_ledger_extension)
+    from_subledgers = get(net(gl[gl["journal_type"].isin(["Premium cash receipts", "Commissions paid", "Claim payments",
+                                                          "Claim recoveries"])]), 1000)
     rep.check("cash in the ledger moves with the receipts, claim payments, recoveries and commission payments",
-              close(get(activity, 1000), cash, 1.0) and close(get(activity, 5000), kinds.get("Loss", 0), 1.0)
+              close(from_subledgers, cash, 1.0) and close(get(activity, 5000), kinds.get("Loss", 0), 1.0)
               and close(get(activity, 5100) + get(activity, 5110), kinds.get("Expense", 0), 1.0)
               and close(get(activity, 5010) + get(activity, 5020), kinds.get("Salvage Recovery", 0) + kinds.get("Subrogation Recovery", 0), 1.0),
-              f"net cash flow ${get(activity, 1000):,.0f}")
+              f"net cash flow from them ${from_subledgers:,.0f}, from everything ${get(activity, 1000):,.0f}")
     rep.check("case reserves in the ledger are the reserves outstanding on the claim features",
               close(-get(balance, 2500), feat["case_reserve"].sum(), 1.0) and close(-get(balance, 2510), feat["expense_reserve"].sum(), 1.0),
               f"loss ${-get(balance, 2500):,.0f}, expense ${-get(balance, 2510):,.0f}")
@@ -2852,6 +2856,259 @@ def integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm,
     rep.check("the ledger's periods run month by month from the start to the valuation date",
               sorted(gl.loc[~opening, "accounting_period"].unique()) == [str(m) for m in np.arange(start.astype("M8[M]"), valuation.astype("M8[M]") + np.timedelta64(1, "M"))]
               and (gl["posting_date"].str[:7] == gl["accounting_period"]).all())
+
+
+def integrity_ledger_extension(rep, t: dict, valuation) -> None:
+    """What the ledger holds beyond the subledgers: general expenses, premium taxes, investment income, the bulk loss
+    reserve (ibnr_estimate) and reinsurance (reinsurance_treaty, _cession, _recovery). Each follows its stated rule,
+    ties to its table, and uses nothing dated after the month it is booked in."""
+    gl, est = t["gl_journal"], t["ibnr_estimate"]
+    treaty, ces, rcv = t["reinsurance_treaty"], t["reinsurance_cession"], t["reinsurance_recovery"]
+    clm, feat, pay, reserves = t["claim"], t["claim_feature"], t["claim_payment"], t["claim_reserve_transaction"]
+    V = pd.Timestamp(valuation)
+    opening, closing = gl["journal_type"] == "Opening balances", gl["journal_type"] == "Year-end closing"
+    start = pd.Timestamp(gl.loc[opening, "posting_date"].iloc[0]) + pd.Timedelta(days=1)     # the books open the day before
+    periods = sorted(gl.loc[~opening, "accounting_period"].unique())
+    companies = sorted(t["underwriting_company"]["company_id"])
+    posted = gl[~opening].drop_duplicates("accounting_period").set_index("accounting_period")["posting_date"]
+    year = pd.Series([int(p[:4]) for p in periods], index=periods)
+    signed = gl["debit"] - gl["credit"]
+    grid = lambda s: s.unstack().reindex(index=periods, columns=companies).fillna(0.0)       # period by company
+
+    def moved(account, journal=None) -> pd.DataFrame:
+        """Net debits to the account by period and company: every entry but the opening and closing ones, or one journal's."""
+        rows = ~opening & ~closing & (gl["account_number"] == account) & ((gl["journal_type"] == journal) if journal else True)
+        return grid(signed[rows].groupby([gl.loc[rows, "accounting_period"], gl.loc[rows, "company_id"]]).sum())
+
+    owed = lambda account: -signed[gl["account_number"] == account].groupby(gl["company_id"]).sum().reindex(companies).fillna(0.0)
+    by_period = lambda rows, col, when="accounting_period": grid(rows.groupby([rows[when], rows["company_id"]])[col].sum())
+    near = lambda a, b, tol=0.0051: bool((np.abs(np.asarray(a, dtype=float) - np.asarray(b, dtype=float)) <= tol).all())
+
+    def mid_month(first_of_month) -> pd.Timestamp:
+        """The first business day on or after the 15th of a month."""
+        days = pd.date_range(pd.Timestamp(first_of_month) + pd.Timedelta(days=14), periods=7)
+        return days[business_day(days)][0]
+
+    after = {p: mid_month(pd.Timestamp(p + "-01") + pd.offsets.MonthBegin(1)) for p in periods}   # when a month's dues are paid
+    following = lambda accrued: pd.DataFrame([accrued.loc[q] * (after[q] <= V) if i else accrued.iloc[0] * 0
+                                              for i, q in enumerate([periods[0]] + periods[:-1])], index=periods)
+    earned, written = -(moved(4000) + moved(4010)), -moved(4000)
+
+    # ---- general expenses, premium taxes, investment income
+    expense, total = moved(6200), earned.to_numpy().sum()
+    ratio = round(expense.to_numpy().sum() / total, 4) if total else 0.0
+    rep.check("general expenses are one share of each month's earned premium, accrued in the month and paid by the middle "
+              "of the next; what is unpaid is the ledger's general expenses payable",
+              0.05 <= ratio <= 0.30 and near(expense, ratio * earned) and near(moved(2300, "General expenses paid"), following(expense))
+              and near(owed(2300), (expense - following(expense)).sum(), 0.02),
+              f"{ratio:.1%} of earned premium, ${expense.to_numpy().sum():,.0f}; ${owed(2300).sum():,.0f} payable")
+    PREMIUM_TAX_RATE = 0.005        # Illinois' privilege tax (215 ILCS 5/409)
+    tax, tax_paid = moved(6210), moved(2400, "Premium taxes paid")
+    due = pd.DataFrame(0.0, index=periods, columns=companies)
+    for y in sorted(year.unique()):
+        if mid_month(f"{y + 1}-03-01") <= V:
+            due.loc[f"{y + 1}-03"] = tax[(year == y).to_numpy()].sum()
+    rep.check("premium tax is 0.5% of each month's premiums written (Illinois' privilege tax), accrued in the month and paid "
+              "for the year on 15 March of the next; what is unpaid is the ledger's premium taxes payable",
+              near(tax, PREMIUM_TAX_RATE * written) and near(tax_paid, due, 0.02) and near(owed(2400), (tax - due).sum(), 0.02),
+              f"${tax.to_numpy().sum():,.0f} accrued, ${tax_paid.to_numpy().sum():,.0f} paid, ${owed(2400).sum():,.0f} payable")
+    cash = signed[gl["account_number"] == 1000].groupby([gl["accounting_period"], gl["company_id"]]).sum().unstack() \
+        .reindex(columns=companies).fillna(0.0).sort_index().cumsum()
+    at_open = cash.shift(1).reindex(periods).clip(lower=0)                # a month's opening balance: the month before's closing one
+    month_start = np.maximum(pd.to_datetime([p + "-01" for p in periods]), start)
+    days = pd.Series((pd.to_datetime(posted.reindex(periods).to_numpy()) - month_start).days + 1, index=periods)
+    income, base = -moved(4300), at_open.mul(days, axis=0) / 365
+    rate = {y: round(income[(year == y).to_numpy()].to_numpy().sum() / max(base[(year == y).to_numpy()].to_numpy().sum(), 1e-9), 4)
+            for y in sorted(year.unique())}
+    rep.check("investment income is each month's opening balance of cash and short-term investments at one yield for the "
+              "calendar year, for the days of the month",
+              near(income, base.mul(year.map(rate), axis=0)) and all(0 <= r <= 0.10 for r in rate.values()),
+              ", ".join(f"{y} {r:.1%}" for y, r in rate.items()) + f"; ${income.to_numpy().sum():,.0f} in all")
+
+    # ---- the bulk loss reserve. These restate autoins/reserving.py: the plan loss ratio, the credibility premium and
+    # the number of accident years behind the a priori loss ratio; the coverage codes of each coverage group.
+    PLAN = {"Injury": 0.70, "Property Damage Liability": 0.70, "Physical Damage": 0.80}
+    CREDIBILITY = {"Injury": 5_000_000, "Property Damage Liability": 2_000_000, "Physical Damage": 2_000_000}
+    EXPERIENCE_YEARS = 3
+    GROUP = {"BI": "Injury", "UM": "Injury", "MED": "Injury", "PD": "Property Damage Liability",
+             "COLL": "Physical Damage", "COMP": "Physical Damage", "RENT": "Physical Damage", "TOW": "Physical Damage"}
+    bulk = by_period(est, "ibnr_estimate")
+    rep.check("the bulk loss reserve in the ledger is ibnr_estimate: each month's entry is the change in the company's "
+              "estimates, and the balance their latest total",
+              near(moved(5220), bulk.diff().fillna(bulk.iloc[0]), 0.02) and near(owed(2520), bulk.iloc[-1], 0.02)
+              and near(-moved(2520), moved(5220)), f"${bulk.iloc[-1].sum():,.0f} at the valuation date, {len(est):,} estimates")
+    key = ["accounting_period", "company_id", "coverage_group"]
+    window = est[est["accident_year"] > est["accounting_period"].str[:4].astype(int) - EXPERIENCE_YEARS]
+    cape = window.assign(used=window["earned_premium"] * window["percent_reported"]).groupby(key)[["reported_incurred", "used"]].sum()
+    K, plan = cape.index.get_level_values("coverage_group").map(CREDIBILITY), cape.index.get_level_values("coverage_group").map(PLAN)
+    prior = ((cape["reported_incurred"] + K * plan) / (cape["used"] + K)).rename("cape_cod")
+    e = est.join(prior, on=key)
+    rep.check("each IBNR estimate is earned premium x a priori loss ratio x the share not yet reported; the a priori loss "
+              "ratio is the Cape Cod ratio of the same month end's rows (the latest three accident years, weighted with the plan)",
+              near(e["ibnr_estimate"], e["earned_premium"] * e["a_priori_loss_ratio"] * (1 - e["percent_reported"]), 0.0101)
+              and near(e["a_priori_loss_ratio"], e["cape_cod"], 0.000101) and e["percent_reported"].between(0, 1).all()
+              and not est.duplicated(key + ["accident_year"]).any() and set(est["coverage_group"]) <= set(PLAN)
+              and est["accident_year"].between(start.year, est["accounting_period"].str[:4].astype(int)).all()
+              and est.groupby(key)["accident_year"].nunique()
+              .eq(est.groupby(key)["accounting_period"].first().str[:4].astype(int) - start.year + 1).all(),
+              f"a priori loss ratios {est['a_priori_loss_ratio'].min():.3f} to {est['a_priori_loss_ratio'].max():.3f}")
+    # what a month end knew: the loss payments and case loss reserve changes dated by then, on accidents in the extract
+    company_of = t["policy"].set_index("policy_id")["company_id"]
+    c = pd.DataFrame({"claim_id": clm["claim_id"], "company_id": company_of.reindex(clm["policy_id"]).to_numpy(),
+                      "loss_date": clm["loss_date"], "loss_year": clm["loss_date"].str[:4].astype(int), "event": clm["catastrophe_id"]})
+    c = c[c["loss_date"] >= str(start.date())]
+    f = feat[["claim_feature_id", "claim_id", "coverage_code"]].merge(c, on="claim_id")
+    f["coverage_group"] = f["coverage_code"].map(GROUP)
+    as_flow = lambda rows: rows.set_axis(["claim_feature_id", "date", "v"], axis=1)
+    flows = pd.concat([as_flow(pay.loc[pay["payment_type"] == "Loss", ["claim_feature_id", "payment_date", "amount"]]),
+                       as_flow(reserves.loc[reserves["reserve_type"] == "Loss", ["claim_feature_id", "transaction_date", "change_amount"]])]) \
+        .merge(f, on="claim_feature_id")
+    seen = flows.groupby(["company_id", "coverage_group", "loss_year", flows["date"].str[:7]])["v"].sum().unstack() \
+        .reindex(columns=periods).fillna(0.0).cumsum(axis=1).stack().rename("known")
+    e = est.join(seen, on=["company_id", "coverage_group", "accident_year", "accounting_period"])
+    to_date = earned.groupby(year.to_numpy()).cumsum().stack().rename("booked")       # the ledger's earned premium, year to date
+    by_year = est.groupby(["accounting_period", "company_id", "accident_year"])["earned_premium"].sum().reset_index()
+    by_year = by_year[by_year["accident_year"] == by_year["accounting_period"].str[:4].astype(int)] \
+        .join(to_date, on=["accounting_period", "company_id"])
+    rep.check("an IBNR estimate uses only what its month end knew: its reported losses are the loss payments and case "
+              "reserves dated by then on the year's accidents, its earned premium the ledger's to that date",
+              near(e["reported_incurred"], e["known"].fillna(0.0), 0.011) and near(by_year["earned_premium"], by_year["booked"], 0.011)
+              and (est["evaluation_date"] == est["accounting_period"].map(posted)).all() and set(est["accounting_period"]) == set(periods),
+              f"{len(periods)} month ends from {est['evaluation_date'].min()} to {est['evaluation_date'].max()}")
+
+    # ---- reinsurance: the treaties
+    quota, xol = treaty[treaty["treaty_type"] == "Quota Share"], treaty[treaty["treaty_type"] == "Catastrophe Excess of Loss"]
+    years = list(range(start.year, V.year + 1))
+    rep.check("the reinsurance program has one quota share and one catastrophe treaty for each year of the extract, from "
+              "1 January (or the extract's first day) to 31 December, with a retention below the top of its layer",
+              sorted(quota["treaty_year"]) == years and sorted(xol["treaty_year"]) == years and treaty["treaty_id"].is_unique
+              and (treaty["effective_date"] == [max(f"{y}-01-01", str(start.date())) for y in treaty["treaty_year"]]).all()
+              and (treaty["expiration_date"] == [f"{y}-12-31" for y in treaty["treaty_year"]]).all()
+              and quota["cession_pct"].between(1, 99).all() and quota["ceding_commission_pct"].between(0, 60).all()
+              and quota["company_id"].isin(companies).all() and xol["company_id"].isna().all()
+              and (xol["retention_amount"] > 0).all() and (xol["limit_amount"] > 0).all() and (xol["annual_premium"] > 0).all(),
+              f"quota share {quota['cession_pct'].iloc[0]:.0f}% of company {int(quota['company_id'].iloc[0])}; catastrophe layer "
+              f"${xol['limit_amount'].iloc[0]:,.0f} excess of ${xol['retention_amount'].iloc[0]:,.0f} in {years[0]}, "
+              f"${xol['limit_amount'].iloc[-1]:,.0f} excess of ${xol['retention_amount'].iloc[-1]:,.0f} in {years[-1]}")
+    # the quota share: its share of every payment and recovery on the ceding company's claims, by the accident's year
+    q = quota.assign(company_id=quota["company_id"].astype(int))[["treaty_id", "treaty_year", "company_id", "cession_pct", "ceding_commission_pct"]]
+    p = pay[["payment_id", "claim_id", "payment_date", "amount"]].merge(c, on="claim_id")
+    ceded = p.merge(q, left_on=["company_id", "loss_year"], right_on=["company_id", "treaty_year"])
+    shared = rcv[rcv["payment_id"].notna()].astype({"payment_id": "int64"})
+    both = ceded.merge(shared, on="payment_id", how="outer", suffixes=("", "_ceded"), indicator=True)
+    rep.check("the quota share cedes its share of every payment and recovery on the ceding company's claims from accidents "
+              "in the extract, to the treaty of the accident's year, on the payment's date",
+              (both["_merge"] == "both").all() and shared["payment_id"].is_unique and shared["catastrophe_id"].isna().all()
+              and (both["treaty_id"] == both["treaty_id_ceded"]).all() and (both["company_id"] == both["company_id_ceded"]).all()
+              and (both["payment_date"] == both["recovery_date"]).all()
+              and near(both["recovery_amount"], both["amount"] * both["cession_pct"] / 100),
+              f"{len(shared):,} payments shared, ${shared['recovery_amount'].sum():,.0f} ceded")
+    # the catastrophe treaty: each event's payments to date, net of the quota share, through the year's layer
+    layer = lambda loss, terms: (loss - terms["retention_amount"]).clip(lower=0, upper=terms["limit_amount"])
+    cut = shared.set_index("payment_id")["recovery_amount"].reindex(p["payment_id"]).fillna(0.0).to_numpy()
+    storm = p.assign(net=p["amount"] - cut, period=p["payment_date"].str[:7]).dropna(subset=["event"])
+    paid_to = storm.groupby(["event", "company_id", "period"])["net"].sum().unstack().reindex(columns=periods).fillna(0.0).cumsum(axis=1)
+    part = (q.set_index(["company_id", "treaty_year"])["cession_pct"] / 100) \
+        .reindex(pd.MultiIndex.from_frame(c[["company_id", "loss_year"]])).fillna(0.0).to_numpy()
+    r = reserves[["claim_id", "transaction_date", "change_amount"]].merge(c.assign(kept=1 - part), on="claim_id").dropna(subset=["event"])
+    held_to = (r.groupby(["event", "company_id", "kept", r["transaction_date"].str[:7]])["change_amount"].sum().unstack()
+               .reindex(columns=periods).fillna(0.0).cumsum(axis=1))
+    held_to = held_to.mul(held_to.index.get_level_values("kept"), axis=0).groupby(level=["event", "company_id"]).sum()
+    event_year = t["catastrophe"].set_index("catastrophe_id")["event_date"].str[:4].astype(int)
+    terms_of = xol.set_index("treaty_year")
+    taken = rcv[rcv["catastrophe_id"].notna()]
+    got = taken.assign(period=taken["recovery_date"].str[:7]).groupby(["catastrophe_id", "company_id", "period"])["recovery_amount"].sum() \
+        .unstack().reindex(columns=periods).fillna(0.0).cumsum(axis=1)
+    ok, reached, unpaid = set(taken["catastrophe_id"]) <= set(paid_to.index.get_level_values(0)), [], {}
+    for event, losses in paid_to.groupby(level=0):
+        terms = terms_of.loc[event_year[event]]
+        losses = losses.droplevel(0)
+        due_ = layer(losses.sum(), terms)                                  # the group's recovery to each month end
+        have = got.loc[event].reindex(losses.index).fillna(0.0) if event in got.index.get_level_values(0) else losses * 0
+        split = losses.clip(lower=0) / losses.clip(lower=0).sum().replace(0, 1)
+        rows = taken[taken["catastrophe_id"] == event]
+        ok &= near(have.sum(), due_, 0.011) and near(have, split * due_, 0.011) and (rows["treaty_id"] == terms["treaty_id"]).all() \
+            and (rows["recovery_date"] == rows["recovery_date"].str[:7].map(posted)).all() and rows["payment_id"].isna().all()
+        reached += [event] if due_.max() > 0 else []
+        reserve = held_to.loc[event].sum() if event in held_to.index.get_level_values(0) else 0.0
+        unpaid[terms["treaty_id"]] = unpaid.get(terms["treaty_id"], 0.0) + layer(losses.sum() + reserve, terms) - due_
+    rep.check("the catastrophe treaty pays each event's payments to date (net of the quota share) above the retention and "
+              "up to the limit, month by month, split between the companies by their share of them",
+              bool(ok), f"{len(reached)} of {paid_to.index.get_level_values(0).nunique()} events reached the layer"
+              + (f" ({', '.join(reached)})" if reached else "") + f"; ${taken['recovery_amount'].sum():,.0f} recovered")
+    # ---- reinsurance: the monthly accounts
+    # the quota share's accounts as its terms give them: every month from the treaty year's first, run-off included
+    r_all = reserves[["claim_id", "transaction_date", "change_amount"]].merge(c, on="claim_id")
+    case = (r_all.groupby(["company_id", "loss_year", r_all["transaction_date"].str[:7]])["change_amount"].sum().unstack()
+            .reindex(columns=periods).fillna(0.0).cumsum(axis=1).stack().rename("case"))
+    ibnr = est.groupby(["company_id", "accident_year", "accounting_period"])["ibnr_estimate"].sum().rename("bulk")
+    want = q.merge(pd.DataFrame({"accounting_period": periods}), how="cross")
+    of_year = want["accounting_period"].str[:4].astype(int)
+    want = want.assign(booked=earned.stack().reindex(pd.MultiIndex.from_frame(want[["accounting_period", "company_id"]])).to_numpy())
+    want = want.join(case, on=["company_id", "treaty_year", "accounting_period"]).join(ibnr, on=["company_id", "treaty_year", "accounting_period"])
+    want, of_year = want[of_year >= want["treaty_year"]], of_year[of_year >= want["treaty_year"]]
+    part = want["cession_pct"] / 100
+    want = want.assign(premium=(want["booked"] * part).where(of_year == want["treaty_year"], 0.0), case=want["case"].fillna(0.0) * part,
+                       bulk=want["bulk"].fillna(0.0) * part)
+    amounts = ["ceded_premium", "ceding_commission", "ceded_case_reserve", "ceded_ibnr"]
+    account = ["accounting_period", "company_id", "treaty_id"]
+    cq = want.merge(ces[ces["treaty_id"].isin(q["treaty_id"])], on=account, how="outer", indicator=True)
+    cq[amounts] = cq[amounts].fillna(0.0)
+    # the catastrophe treaty's premium: the year's, by the days of each month
+    cx = ces[ces["treaty_id"].isin(xol["treaty_id"])]
+    spread = xol.merge(pd.DataFrame({"accounting_period": periods}), how="cross")
+    first = np.maximum(pd.to_datetime(spread["accounting_period"] + "-01"), pd.to_datetime(spread["effective_date"]))
+    last = np.minimum(pd.to_datetime(spread["accounting_period"].map(posted)), pd.to_datetime(spread["expiration_date"]))
+    span = (pd.to_datetime(spread["expiration_date"]) - pd.to_datetime(spread["effective_date"])).dt.days + 1
+    ceded_x = cx.groupby(["treaty_id", "accounting_period"])["ceded_premium"].sum()
+    spread = spread.assign(ceded=ceded_x.reindex(pd.MultiIndex.from_frame(spread[["treaty_id", "accounting_period"]])).fillna(0.0).to_numpy())
+    rep.check("ceded premium: the quota share's is its share of the ceding company's earned premium each month, with its "
+              "ceding commission; the catastrophe treaty's annual premium is spread evenly over its year",
+              (cq["_merge"] != "right_only").all() and near(cq["ceded_premium"], cq["premium"])
+              and near(cq["ceding_commission"], cq["ceded_premium"] * cq["ceding_commission_pct"] / 100)
+              and near(spread["ceded"], spread["annual_premium"] * ((last - first).dt.days + 1).clip(lower=0) / span, 0.031)
+              and abs(spread["ceded"].sum() - cx["ceded_premium"].sum()) < 0.005 and (cx["ceded_premium"] >= 0).all()
+              and (cx["ceding_commission"] == 0).all() and (cx["ceded_ibnr"] == 0).all()
+              and len(cx) + int(ces["treaty_id"].isin(q["treaty_id"]).sum()) == len(ces) and not ces.duplicated(account).any(),
+              f"quota share ${cq['ceded_premium'].sum():,.0f} less ${cq['ceding_commission'].sum():,.0f} commission; "
+              f"catastrophe treaty ${cx['ceded_premium'].sum():,.0f}")
+    layer_unpaid = cx.groupby(["treaty_id", "accounting_period"])["ceded_case_reserve"].sum().unstack() \
+        .reindex(index=xol["treaty_id"], columns=periods).fillna(0.0)
+    expected = pd.DataFrame(unpaid, index=periods).T.reindex(index=xol["treaty_id"]).fillna(0.0)
+    rep.check("ceded reserves are the reinsurers' share of the reserves at each month end: the quota share's part of the case "
+              "and bulk reserves on the treaty year's accidents, and what the catastrophe layer would pay on an event's "
+              "case reserves beyond what it has paid",
+              near(cq["ceded_case_reserve"], cq["case"]) and near(cq["ceded_ibnr"], cq["bulk"])
+              and near(layer_unpaid, expected, 0.031) and (ces[["ceded_case_reserve", "ceded_ibnr"]] >= 0).all().all(),
+              f"${ces.loc[ces['accounting_period'] == periods[-1], ['ceded_case_reserve', 'ceded_ibnr']].sum().sum():,.0f} at the valuation date")
+    # ---- reinsurance in the ledger: the journals are the accounts, settled in the middle of the next month
+    settle = ces["accounting_period"].map(after)
+    settled = ces["settlement_date"].notna()
+    ces_ = ces.assign(owed=ces["ceded_premium"] - ces["ceding_commission"], reserve=ces["ceded_case_reserve"] + ces["ceded_ibnr"],
+                      paid_in=ces["settlement_date"].astype("string").str[:7])
+    recoveries = rcv.assign(accounting_period=rcv["recovery_date"].str[:7])
+    of_account = recoveries.groupby(account)["recovery_amount"].sum()            # a month's recoveries are settled with its account
+    ces_["recovered"] = of_account.reindex(pd.MultiIndex.from_frame(ces_[account])).fillna(0.0).to_numpy()
+    reserve = by_period(ces_, "reserve")
+    rep.check("the reinsurance journals are the monthly accounts: premium ceded less ceding commission is owed to the "
+              "reinsurers, their share of paid losses is recoverable, and each month's balance is settled in the middle "
+              "of the next; what is not yet settled is the ledger's reinsurance payable and recoverable",
+              near(moved(4020), by_period(ces_, "ceded_premium"), 0.02) and near(-moved(6110), by_period(ces_, "ceding_commission"), 0.02)
+              and near(-moved(5300), by_period(recoveries, "recovery_amount"), 0.02)
+              and near(moved(1310), reserve.diff().fillna(reserve.iloc[0]), 0.02) and near(-moved(5310), moved(1310))
+              and near(moved(2600, "Reinsurance settlements"), by_period(ces_[settled], "owed", "paid_in"), 0.02)
+              and near(-moved(1300, "Reinsurance settlements"), by_period(ces_[settled], "recovered", "paid_in"), 0.02)
+              and near(owed(2600), by_period(ces_[~settled], "owed").sum(), 0.02)
+              and near(-owed(1300), by_period(ces_[~settled], "recovered").sum(), 0.02) and near(-owed(1310), reserve.iloc[-1], 0.02)
+              and (ces.loc[settled, "settlement_date"] == settle[settled].dt.strftime("%Y-%m-%d")).all() and (settle[~settled] > V).all()
+              and of_account.index.isin(pd.MultiIndex.from_frame(ces[account])).all(),
+              f"${owed(2600).sum():,.0f} payable, ${-owed(1300).sum():,.0f} recoverable on paid and ${-owed(1310).sum():,.0f} "
+              f"on unpaid losses at the valuation date; {int(settled.sum()):,} of {len(ces):,} accounts settled")
+    last_day = str(V.date())
+    rep.check("nothing in the bulk reserve and reinsurance tables is dated after the valuation date",
+              (est["evaluation_date"] <= last_day).all() and (rcv["recovery_date"] <= last_day).all()
+              and (ces["settlement_date"].astype("string").dropna() <= last_day).all() and (treaty["effective_date"] <= last_day).all()
+              and (ces["accounting_period"] <= last_day[:7]).all())
 
 
 MIN_POLICIES_FOR_CALIBRATION = 20_000   # smaller books have too few claims for the calibration bands
@@ -3049,6 +3306,7 @@ def main() -> None:
     integrity_agency_terminations(rep, t, valuation)
     integrity_claim_files(rep, t, valuation)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
+    integrity_ledger_extension(rep, t, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",
               all(list(plan["relativities"][cov][k].values()) == (list(d["factors"].values()) if cov in d["coverages"]

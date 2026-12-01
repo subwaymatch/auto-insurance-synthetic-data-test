@@ -315,7 +315,9 @@ def surrogate_keys(cfg: C.Config, cal, T: dict, K: dict) -> None:
         so_far = rate * (moment - cum[live - founded])           # records the company created since go-live
         between = np.diff(np.r_[0.0, so_far]) * (1 - share)      # the rest of the company's, between two of this book's
         key = np.empty(n, dtype=np.int64)
-        key[order] = np.cumsum(1 + R.poisson(between))
+        # (the ledger's lines draw from a stream of their own: a journal added to the ledger renumbers no other table)
+        gaps = stream(cfg.seed, "key counters: gl_journal") if table == "gl_journal" else R
+        key[order] = np.cumsum(1 + gaps.poisson(between))
         if pd.api.types.is_integer_dtype(t[pk]):
             _remap(both, table, key)
         else:                                                    # a coded key: the counter behind the code

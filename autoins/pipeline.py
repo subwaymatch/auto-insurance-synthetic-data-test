@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from . import claims, config as C, identifiers, ledger, population, quotes, refdata, simulate, tables
+from . import reinsurance, reserving
 
 # What the content hashes cover, recorded in run_summary.json so a copy of the output can be checked on its own
 HASH_METHOD = ("sha256 over the CSV files in sorted order of their paths relative to the output folder (forward "
@@ -28,6 +29,8 @@ def generate(cfg: C.Config) -> dict:
     T, K = tables.build(cfg, ref, pop, res, dev)
     T["quote"] = quotes.build(cfg, ref, pop, res)
     identifiers.finish(cfg, ref.cal, T, K)       # business keys; surrogate keys renumbered in creation order
+    T.update(reserving.build(cfg, ref.cal, T))   # the bulk loss reserve as estimated at each month end, from those tables
+    T.update(reinsurance.build(cfg, ref.cal, T))  # the reinsurance program: treaties, cessions and recoveries
     T.update(ledger.build(cfg, ref.cal, T))      # the general ledger and commission statements, from those tables
     identifiers.surrogate_keys(cfg, ref.cal, T, K)   # every key as its system's counter issued it
     summary = {"seed": cfg.seed, "policies": cfg.n_policies, "start": cfg.start, "valuation": cfg.valuation,

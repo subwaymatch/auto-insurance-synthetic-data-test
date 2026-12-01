@@ -227,30 +227,93 @@ amount = "Dollars, signed: positive for payments, negative for returned payments
 
 [gl_account]
 grain = "General ledger account"
-summary = """The chart of accounts for `gl_journal`: 19 accounts for cash, premium, fees, commission, claims, case reserves and surplus. The ledger holds only what the tables support, so there are no investments, general expenses, taxes, reinsurance or reserve for IBNR (claims incurred but not reported)."""
+summary = """The chart of accounts for `gl_journal`: 33 accounts for cash, premium, fees, investment income, commission, general expenses, premium taxes, claims, case and bulk reserves, reinsurance and surplus. The ledger still has no bonds or stocks (all money sits in account 1000), no federal income tax or dividends, and no reserve for unpaid adjustment expenses beyond the case reserves."""
 
 [gl_account.columns]
-account_number = "Primary key. A four-digit account number: 1000s assets, 2000s liabilities, 3000 surplus, 4000s revenue, 5000s claims, 6000s commission and write-offs."
-account_name = "Account name, for example `Premiums receivable`, `Unearned premium reserve` or `Defense and cost containment expenses paid`."
+account_number = "Primary key. A four-digit account number: 1000s assets, 2000s liabilities, 3000 surplus, 4000s revenue, 5000s claims, 6000s commission, general expenses, premium taxes and write-offs."
+account_name = "Account name, for example `Premiums receivable`, `Unearned premium reserve` or `Bulk loss reserves (incurred but not reported)`."
 account_type = "`Asset`, `Liability`, `Equity`, `Revenue` or `Expense`."
-normal_balance = "`Debit` or `Credit`: the side on which the account grows. Watch the contra accounts: 4010 (change in unearned premium) is revenue with a debit balance, and 5010 and 5020 (recoveries) are expenses with a credit balance."
+normal_balance = "`Debit` or `Credit`: the side on which the account grows. Watch the contra accounts: 4010 (change in unearned premium) and 4020 (premiums ceded to reinsurers) are revenue with a debit balance; 5010 and 5020 (salvage and subrogation), 5300 and 5310 (reinsurance recoveries) and 6110 (ceding commission) are expenses with a credit balance."
 financial_statement = "`Balance sheet` or `Income statement`."
 
 [gl_journal]
 grain = "Journal line: one account in one monthly journal entry"
-summary = """Monthly journal entries for each underwriting company and kind of activity, each summarizing a published subledger table, plus one opening entry on December 31, 2021 that sets the opening balances, cash and surplus included, and a closing entry each December 31 that moves the year's income-statement balances into surplus (only for a December 31 on or before the valuation date: with a valuation in mid-December the year to date stays open). All lines sharing a `journal_number` balance. An account's balance is the running sum of `debit` minus `credit` from the opening entry, so after each year-end the income-statement accounts start again from zero and surplus carries the year's result. For a year's income statement, sum its periods leaving out `Year-end closing`."""
+summary = """Monthly journal entries for each underwriting company and kind of activity, plus one opening entry on December 31, 2021 that sets the opening balances, cash and surplus included, and a closing entry each December 31 that moves the year's income-statement balances into surplus (only for a December 31 on or before the valuation date: with a valuation in mid-December the year to date stays open). Most entries summarize a published table: the premium, billing, commission and claim subledgers, the bulk loss reserve in `ibnr_estimate` and the reinsurance accounts in `reinsurance_cession` and `reinsurance_recovery`. The rest follow a stated rule: general expenses are 13% of the month's earned premium, paid in the middle of the next month; premium tax is 0.5% of the month's premiums written (Illinois' privilege tax), paid for the year on March 15 of the next; investment income is the month's opening balance of account 1000 at the year's yield (2.0% in 2022, 4.0% in 2023, 4.5% in 2024, 4.0% in 2025 and 3.5% in 2026) for the days of the month. The expense ratio and the yields are assumed. All lines sharing a `journal_number` balance. An account's balance is the running sum of `debit` minus `credit` from the opening entry, so after each year-end the income-statement accounts start again from zero and surplus carries the year's result. For a year's income statement, sum its periods leaving out `Year-end closing`. The books open without accrued expenses, taxes, a bulk reserve or reinsurance balances."""
 
 [gl_journal.columns]
 journal_line_id = "Primary key. Ordered by period, company and journal."
-journal_number = "Journal identifier `JE-YYYY-MM-CCC-XX`: period, company code (`LFP`, `LFM`, `PPC`) and journal code: `OB` opening balances, `PW` premiums written, `UP` change in unearned premium, `CR` premium cash receipts, `WO` premiums written off, `CE` commission expense, `CP` commissions paid, `LP` claim payments, `LR` claim recoveries, `RS` case reserve changes, `CL` year-end closing."
+journal_number = "Journal identifier `JE-YYYY-MM-CCC-XX`: period, company code (`LFP`, `LFM`, `PPC`) and journal code: `OB` opening balances, `PW` premiums written, `UP` change in unearned premium, `CR` premium cash receipts, `WO` premiums written off, `CE` commission expense, `CP` commissions paid, `LP` claim payments, `LR` claim recoveries, `RS` case reserve changes, `IB` bulk reserve changes, `RP` reinsurance premiums ceded, `RR` reinsurance recoveries, `RC` ceded reserve changes, `RX` reinsurance settlements, `GE` general expenses, `GP` general expenses paid, `PT` premium taxes, `TP` premium taxes paid, `II` investment income, `CL` year-end closing."
 accounting_period = "The month the entry belongs to, `YYYY-MM`. The opening entry is in `2021-12`, the month before the extract begins."
 posting_date = "The last day of the period (the valuation date if the extract ends mid-month). The opening entry is dated December 31, 2021."
 company_id = "The underwriting company whose books the line is in. Claim and billing activity follows the company of the policy."
-journal_type = "`Opening balances`, `Premiums written`, `Change in unearned premium`, `Premium cash receipts`, `Premiums written off`, `Commission expense`, `Commissions paid`, `Claim payments`, `Claim recoveries`, `Case reserve changes` or `Year-end closing`."
-source_table = "The published table the entry summarizes: `premium_transaction`, `billing_receipt`, `billing_invoice`, `agency_statement`, `claim_payment` or `claim_reserve_transaction`; `premium_transaction, billing_receipt` for the opening entry; `gl_journal` for a year-end closing, which closes the ledger's own income-statement balances."
+journal_type = "`Opening balances`, `Premiums written`, `Change in unearned premium`, `Premium cash receipts`, `Premiums written off`, `Commission expense`, `Commissions paid`, `Claim payments`, `Claim recoveries`, `Case reserve changes`, `Bulk reserve changes` (the month's change in the company's `ibnr_estimate` total), `Reinsurance premiums ceded` (premium ceded, less ceding commission, owed to reinsurers), `Reinsurance recoveries` (the reinsurers' share of losses paid in the month), `Ceded reserve changes` (the change in the reinsurers' share of case and bulk reserves), `Reinsurance settlements` (the cash settling an earlier month's reinsurance account), `General expenses`, `General expenses paid`, `Premium taxes`, `Premium taxes paid`, `Investment income` or `Year-end closing`."
+source_table = "The published table the entry summarizes: `premium_transaction`, `billing_receipt`, `billing_invoice`, `agency_statement`, `claim_payment`, `claim_reserve_transaction`, `ibnr_estimate`, `reinsurance_cession` or `reinsurance_recovery`; `premium_transaction, billing_receipt` for the opening entry; `gl_journal` for entries worked out from the ledger's own balances: general expenses, premium taxes, their payments, investment income and the year-end closing."
 account_number = "The account debited or credited."
 debit = "Debit amount in dollars; 0 when the line is a credit. A month's net movement goes to one side, so a fall in case reserves debits account 2500 rather than crediting it with a negative amount."
 credit = "Credit amount in dollars; 0 when the line is a debit. Never negative."
+
+[ibnr_estimate]
+grain = "Month end, underwriting company, coverage group and accident year"
+summary = """The bulk loss reserve as each company would have estimated it at every month end: losses incurred but not reported (IBNR), including development on claims already known, by coverage group and accident year. Each row uses only what was known at its `evaluation_date`: the premium booked, the payments made and the case reserves set on or before it. The method is Bornhuetter-Ferguson, with the a priori loss ratio taken from the company's own experience (the Cape Cod method): `ibnr_estimate` = `earned_premium` × `a_priori_loss_ratio` × (1 − `percent_reported`). The general ledger posts each month's change in a company's total as a `Bulk reserve changes` entry, so account 2520 holds the latest month's total. The reserve covers accidents from January 1, 2022 (the books open without one) and is for losses before salvage and subrogation, without adjustment expenses; a storm's late reports get no separate provision. To judge an estimate, compare it with what was reported later, or with the answer key's `unreported_claim` and `claim_feature_truth`."""
+
+[ibnr_estimate.columns]
+ibnr_estimate_id = "Primary key. Numbered from 1 in order of month end, company, coverage group and accident year."
+accounting_period = "The month the estimate closes, `YYYY-MM`, as in `gl_journal`."
+evaluation_date = "The date the estimate is made as of: the last day of the period (the valuation date if the extract ends mid-month). Nothing dated later is used."
+company_id = "The underwriting company whose reserve this is."
+coverage_group = "`Injury` (coverage codes `BI`, `UM` and `MED`), `Property Damage Liability` (`PD`) or `Physical Damage` (`COLL`, `COMP`, `RENT` and `TOW`)."
+accident_year = "Calendar year of the loss dates covered: from 2022 to the year of the period."
+earned_premium = "Premium the company had earned on the coverage group in the accident year by the evaluation date, in dollars, as its books stood then: the premium transactions booked by that date (each on the later of its effective and processed dates), earned evenly over their terms. A transaction is split between the coverage groups in the proportions of the coverage premiums on its term's `exposure` rows rated by the day it was booked. Summed over the three groups, the current year's figure is the ledger's earned premium for the year to date (accounts 4000 and 4010)."
+reported_incurred = "Losses reported by the evaluation date on the group's features for accidents of the year, in dollars: `Loss` rows of `claim_payment` plus `Loss` reserve changes in `claim_reserve_transaction` dated on or before it. Before salvage and subrogation, without adjustment expenses."
+a_priori_loss_ratio = "The loss ratio expected before looking at an accident year's own reports, one figure for a company, coverage group and month end. It is the company's emerged experience, credibility-weighted with a plan: over the month end's rows for the period's year and the two years before, (sum of `reported_incurred` + K × plan) ÷ (sum of `earned_premium` × `percent_reported` + K), to four decimals. The plan loss ratio is 0.70 for `Injury` and `Property Damage Liability` and 0.80 for `Physical Damage`; K, the premium at which the company's own experience gets half the weight, is $5,000,000 for `Injury` and $2,000,000 for the others (all assumed)."
+percent_reported = "Share of the accident year's ultimate losses expected to be reported (paid or in a case reserve) by the evaluation date, 0 to 1, to four decimals: the premium-weighted average over the year's accident months of an assumed development pattern. At the end of the accident month and of the four months after it the pattern is 55%, 62.5%, 67.5%, 88.5% and 92.5% for `Injury`, then 95% at eight months, 98% at 25 and 100% at 60; 77%, 96.5%, 98.1%, 98.7% and 99.4% for `Property Damage Liability`, 100% at 22 months; 85.5%, 98.3%, 99.1%, 99.5% and 99.7% for `Physical Damage`, 100% at nine months (months count from the start of the accident month, straight lines in between; `autoins/reserving.py` has every point)."
+ibnr_estimate = "The estimate in dollars: `earned_premium` × `a_priori_loss_ratio` × (1 − `percent_reported`), rounded to the cent. Ultimate losses for the row are `reported_incurred` plus this."
+
+[reinsurance_treaty]
+grain = "Reinsurance treaty and year"
+summary = """The reinsurance program, one row for each treaty and year. Two treaties renew every January 1 and cover losses that occur in the treaty year. Under the quota share, Prairie Path Casualty (company 3, the non-standard company) cedes a fixed share of its earned premium and of every loss, and receives a ceding commission. The catastrophe excess of loss covers the three companies together: for each catastrophe event it pays the losses above a retention, up to a limit, for a flat annual premium; the retention and limit are reset each year from the premium in force, so only the largest storms reach it. The program begins with the extract on January 1, 2022, and all its terms are assumed. What the treaties cede is in `reinsurance_cession` and `reinsurance_recovery`."""
+
+[reinsurance_treaty.columns]
+treaty_id = "Primary key: `QS-` (quota share) or `XOL-` (catastrophe excess of loss) and the treaty year, for example `QS-2024`."
+treaty_type = "`Quota Share` or `Catastrophe Excess of Loss`."
+treaty_year = "The calendar year the treaty covers."
+effective_date = "First day of cover: January 1 of the treaty year."
+expiration_date = "Last day of cover: December 31 of the treaty year, which can be after the valuation date."
+company_id = "The ceding company of the quota share. Blank for the catastrophe treaty, which covers all three companies."
+cession_pct = "Quota share: the percentage of earned premium and of each loss that is ceded (25). Blank for the catastrophe treaty."
+ceding_commission_pct = "Quota share: the commission the reinsurer allows, as a percentage of ceded premium (25). Blank for the catastrophe treaty."
+retention_amount = "Catastrophe treaty: the losses of one event the companies keep before the treaty pays, in dollars: 2.5% of `subject_premium`, rounded to two significant figures. Blank for the quota share."
+limit_amount = "Catastrophe treaty: the most the treaty pays for one event above the retention, in dollars: 10% of `subject_premium`, rounded to two significant figures. Blank for the quota share."
+annual_premium = "Catastrophe treaty: the premium for the year in dollars, 10% of `limit_amount`, ceded evenly over the year. Blank for the quota share, whose premium is a share of earned premium."
+subject_premium = "Catastrophe treaty: the three companies' annual premium in force on the day before the treaty incepts, in dollars, as the books stood that day: new business and renewal premium (a six-month term's counted twice) of terms booked and not expired, less terms whose cancellation had been booked. The retention and limit are sized from it, and each company bears the treaty's premium in proportion to its part of it. Blank for the quota share."
+
+[reinsurance_cession]
+grain = "Month, underwriting company and treaty"
+summary = """The monthly account between a company and a treaty: premium ceded, ceding commission, and the reinsurer's share of the reserves outstanding at the month end. A month's balance (premium less commission, less that month's recoveries in `reinsurance_recovery` for the same company and treaty) is settled in cash on `settlement_date`. A treaty year's rows go on after the year ends for as long as its losses are paid or reserved. This is the subledger behind the ledger's `Reinsurance premiums ceded`, `Ceded reserve changes` and `Reinsurance settlements` entries; a month, company and treaty with no row has no premium, recoveries or ceded reserves."""
+
+[reinsurance_cession.columns]
+cession_id = "Primary key. Numbered from 1 in order of month, company and treaty."
+treaty_id = "The treaty and year the account belongs to."
+company_id = "The company that cedes."
+accounting_period = "The month, `YYYY-MM`."
+ceded_premium = "Premium ceded in the month, in dollars. Quota share: 25% of the company's earned premium of the month as the ledger books it (premiums written less the change in unearned premium), on the treaty of that calendar year. Catastrophe treaty: the month's part, by days, of the company's share of `annual_premium`. 0 on an earlier treaty year's rows."
+ceding_commission = "Commission the reinsurer allows on the month's ceded premium, in dollars: 25% of it under the quota share, 0 under the catastrophe treaty."
+ceded_case_reserve = "The reinsurer's share of case reserves at the month end, in dollars. Quota share: 25% of the loss and expense reserves outstanding on the company's claims from accidents in the treaty year. Catastrophe treaty: what the layer would pay on each event's payments plus case reserves (net of the quota share), less what it has paid, split between the companies by their case reserves on the event."
+ceded_ibnr = "Quota share: 25% of the company's bulk reserve at the month end for the treaty's accident year (the `ibnr_estimate` rows of the period, summed over coverage groups), in dollars. 0 under the catastrophe treaty."
+settlement_date = "The day the month's balance was settled in cash: the 15th of the next month, or the next business day. Blank when that day is after the valuation date."
+
+[reinsurance_recovery]
+grain = "Loss ceded: a claim payment shared under the quota share, or a month's recovery on a catastrophe event"
+summary = """Losses ceded to reinsurers as they are paid. Under the quota share there is one row for every row of `claim_payment` (payments, voids, expenses, salvage and subrogation) on Prairie Path Casualty's claims from accidents on or after January 1, 2022: 25% of its signed amount. Under the catastrophe treaty there is one row for each month, company and event in which the treaty's recovery changes. The recovery to date is the event's payments to date for the three companies (every `claim_payment` amount on its claims, less the quota share's part of it) above the retention and up to the limit, split between the companies in proportion to their payments, so a later salvage recovery can give some of it back. A row is booked as recoverable on its date and collected with its month's account in `reinsurance_cession`."""
+
+[reinsurance_recovery.columns]
+recovery_id = "Primary key. Numbered from 1 in date order."
+treaty_id = "The treaty and year that pays: the year of the accident, or of the event."
+company_id = "The company that recovers."
+recovery_date = "Quota share: the `payment_date` of the payment shared. Catastrophe treaty: the last day of the month (the valuation date if the extract ends mid-month)."
+payment_id = "Quota share: the `claim_payment` row this is 25% of. Blank for the catastrophe treaty."
+catastrophe_id = "Catastrophe treaty: the event. Blank for the quota share, including its share of payments on catastrophe claims."
+recovery_amount = "Dollars ceded, signed. Positive is due from the reinsurer. Negative gives back part of an earlier recovery: the quota share's part of a void, a salvage or a subrogation recovery, or a fall in an event's net payments."
 
 [agency_truth]
 grain = "Agency"

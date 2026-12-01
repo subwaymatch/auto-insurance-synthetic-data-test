@@ -40,6 +40,11 @@ PRIMARY_KEYS = {
     # general ledger
     "gl_account": "account_number",
     "gl_journal": "journal_line_id",
+    "ibnr_estimate": "ibnr_estimate_id",
+    # reinsurance
+    "reinsurance_treaty": "treaty_id",
+    "reinsurance_cession": "cession_id",
+    "reinsurance_recovery": "recovery_id",
     # claims
     "claim": "claim_id",
     "claim_feature": "claim_feature_id",
@@ -70,6 +75,11 @@ FOREIGN_KEYS = {
     "producer": {"agency_id": ("agency", "agency_id")},
     "agency_statement": {"agency_id": ("agency", "agency_id")},
     "gl_journal": {"company_id": ("underwriting_company", "company_id"), "account_number": ("gl_account", "account_number")},
+    "ibnr_estimate": {"company_id": ("underwriting_company", "company_id")},
+    "reinsurance_treaty": {"company_id": ("underwriting_company", "company_id")},
+    "reinsurance_cession": {"treaty_id": ("reinsurance_treaty", "treaty_id"), "company_id": ("underwriting_company", "company_id")},
+    "reinsurance_recovery": {"treaty_id": ("reinsurance_treaty", "treaty_id"), "company_id": ("underwriting_company", "company_id"),
+                             "payment_id": ("claim_payment", "payment_id"), "catastrophe_id": ("catastrophe", "catastrophe_id")},
     "employee": {"claim_office_id": ("claim_office", "claim_office_id"), "supervisor_employee_id": ("employee", "employee_id")},
     "vendor": {"zip_code": ("location", "zip_code")},
     "billing_invoice": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id")},
