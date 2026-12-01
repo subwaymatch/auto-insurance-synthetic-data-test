@@ -78,6 +78,9 @@ def _agency_names(rng: np.random.Generator, exclusive: np.ndarray, city: np.ndar
     return out
 
 
+NO_TERMINATION = 10 ** 9              # an agency still appointed: a day that never comes
+
+
 def _agencies(ref: Reference, rng: np.random.Generator) -> pd.DataFrame:
     """The agencies and the two direct units. Each agency has a size, a home ZIP, a principal (its owner, who is
     its first producer), a commission schedule and two hidden traits the insurer does not record: the quality
@@ -117,6 +120,14 @@ def _agencies(ref: Reference, rng: np.random.Generator) -> pd.DataFrame:
     since_founding = (ref.cal.start.astype("M8[D]") - np.datetime64(C.FOUNDED, "D")).astype(int)
     appointed = -np.where(agent, rng.integers(400, since_founding, len(ag)), since_founding)
     ag["appointed_days_before_start"] = -ref.cal.next_business(appointed)       # contracts take effect on business days
+    # terminations inside the extract (config.AGENCY_TERMINATION): small agencies more often than large ones. Drawn
+    # last, so everything above is as it was
+    at = C.AGENCY_TERMINATION
+    small = ag["size"].to_numpy() < np.median(ag["size"].to_numpy()[agent])
+    hazard = at["rate"] * np.where(small, at["small"], at["large"]) / ((at["small"] + at["large"]) / 2)
+    after = np.floor(rng.exponential(1.0, len(ag)) / hazard * 365.25).astype(np.int64)
+    ended = agent & (after > 30) & (after <= ref.cal.valuation_day - at["quiet_days"])
+    ag["terminated_day"] = np.where(ended, ref.cal.next_business(np.minimum(after, ref.cal.valuation_day)), NO_TERMINATION)
     return ag
 
 
@@ -232,6 +243,18 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     first_month, tenure_terms, dom = policy_calendar(cal, is_init, first_month, tenure_terms, term_months, dom_u, channel)
     first_day = cal.day_of(first_month, dom)
     inception_day = cal.day_of(first_month - tenure_terms * term_months, dom)     # when the policy was first written
+    # a household that would have gone to an agency terminated by then goes to another of its channel, still appointed
+    # that day (its own draws, so nothing else moves)
+    gone = np.flatnonzero(agencies.terminated_day.to_numpy()[agency_id - 1] <= inception_day)
+    if len(gone):
+        ra = stream(cfg.seed, "agency terminations" + tag)
+        for ch in range(2):
+            a = agencies[agencies.channel == C.CHANNELS[ch]]
+            m = gone[channel[gone] == ch]
+            az = z.iloc[a.zi]
+            dist = 69 * np.hypot(lat[m, None] - az.lat.to_numpy()[None], (lon[m, None] - az.lon.to_numpy()[None]) * 0.745)
+            wgt = (a["size"].to_numpy()[None] * np.exp(-dist / 7.0) + 1e-6) * (a.terminated_day.to_numpy()[None] > inception_day[m, None])
+            agency_id[m] = a.agency_id.to_numpy()[row_choice(wgt, ra)]
 
     pol = pd.DataFrame(dict(
         pol=np.arange(n), zi=zi, term_months=term_months, first_month=first_month, dom=dom, first_day=first_day,

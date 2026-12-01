@@ -191,6 +191,11 @@ FULL_COVERAGE = dict(base=4.55, per_year=-0.26, income=0.5, score=0.3, non_stand
 KEEP_COMP_WHEN_DROPPING_COLL_P = 0.35                # (ASSUMED)
 RAISE_DEDUCTIBLE = dict(base=0.02, per_increase=0.40, cap=0.25)   # after a renewal increase above 10%
 LIMIT_CHANGE = dict(up=0.03, down=0.01, down_per_increase=0.15)  # liability limit changes at renewal, per year (ASSUMED)
+# Agency terminations (ASSUMED: about 1.5% of agencies a year, the small ones far more often than the large). From
+# its termination date an agency gives no quotes and writes no new policies: a household that would have gone to it
+# goes to another agency of its channel. The policies it wrote stay with it and renew (vested renewals), and it is
+# still paid commission on them. None in the last `quiet_days` before the valuation date.
+AGENCY_TERMINATION = dict(rate=0.015, small=2.5, large=0.25, quiet_days=120)
 # What changes about an account as the years pass (ASSUMED throughout).
 # The company orders the insurance score again when it prepares a renewal, about every `every_years`. The score moves
 # around the household's own level: `keep` of its distance from that level persists, with noise of `sd` (in standard

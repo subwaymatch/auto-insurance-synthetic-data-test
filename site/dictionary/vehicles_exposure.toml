@@ -176,7 +176,8 @@ channel = "`Independent Agent`, `Exclusive Agent` or `Direct`. Every policy of t
 city = "City of the agency's office, from its ZIP code; `Chicago` for the direct units."
 state = "Always `IL`."
 zip_code = "ZIP code of the agency's office; `60606` (downtown Chicago) for the direct units."
-appointment_date = "Day the agency was first appointed to sell for Lakefront (a business day), no later than the first policy it wrote: from 2000, when the company was founded and its direct units opened, to 2018. No agency is appointed or terminated during the extract."
+appointment_date = "Day the agency was first appointed to sell for Lakefront (a business day), no later than the first policy it wrote: from 2000, when the company was founded and its direct units opened, to 2018. No agency is appointed during the extract."
+termination_date = "Day the agency's appointment ended (a business day), blank for an agency still appointed. About 1.5% of agencies a year are terminated, small ones far more often than large. From that day the agency gives no quotes and writes no new policies; the policies it wrote stay with it and renew, its producers go on servicing them, and it is still paid commission on them (`agency_statement`)."
 new_business_commission_pct = "Commission on a policy's first term, in percent of written premium: `12`, `13` or `15` for independent agencies, `10`, `11` or `12` for exclusive agents, `0` for the direct units."
 renewal_commission_pct = "Commission on later terms, in percent of written premium: 2 points below the new-business rate for independent agencies and 3 points below for exclusive agents; `0` for the direct units."
 

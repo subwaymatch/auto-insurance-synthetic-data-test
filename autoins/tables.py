@@ -81,6 +81,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "city": np.where(ag.zi >= 0, az.city.to_numpy(), "Chicago"), "state": "IL",
         "zip_code": np.where(ag.zi >= 0, az.zip.to_numpy(), "60606"),
         "appointment_date": D(appointed),
+        "termination_date": _any_date(ag.terminated_day.to_numpy(), D, population.NO_TERMINATION) if "terminated_day" in ag else "",
         "new_business_commission_pct": (ag.commission_new * 100).round(1),
         "renewal_commission_pct": (ag.commission_renewal * 100).round(1)})
     # policy_producer is the producer servicing each policy now (or when it ended); serviced has who did, and from when

@@ -467,6 +467,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
             vo = off[np.isin(off.pol.to_numpy(), P[voided]) & (off.revised_day.to_numpy() < 0)]
             T.issued[vo.pol.to_numpy()] = np.where(np.isnan(T.issued[vo.pol.to_numpy()]), np.nan, vo.premium.to_numpy())
         term_rows = _simulate_term(sim, T, P, events)
+        # (a term that ended for another reason before the household would have paid its way back never lapsed)
+        lapsed = (lapse_day[P] >= 0) & ~((cancel_day[P] >= 0) & (cancel_day[P] <= back_day[P]))
 
         terms.append(pd.DataFrame(dict(
             term=term_of_pol[P], pol=P, term_no=term_no[P], s=s_all[P], e=e_all[P], offer_day=rate_day[P], rate_day=rated[P],
@@ -474,8 +476,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
             rate_level=cal.rate_level_at(s_all[P]), new_business=term_no[P] == 1, month0=p["first_month"][P] + k * tm[P],
             # the instalment whose non-payment cancelled the term (a term cancelled earlier for another reason,
             # such as its last car going, keeps that reason)
-            missed_installment=np.where((cancel_reason[P] == CANCEL_REASONS.index("Non-Payment")) | (lapse_day[P] >= 0), missed_inst[P], -1),
-            lapse_day=lapse_day[P], reinstate_day=back_day[P],
+            missed_installment=np.where((cancel_reason[P] == CANCEL_REASONS.index("Non-Payment")) | lapsed, missed_inst[P], -1),
+            lapse_day=np.where(lapsed, lapse_day[P], -1), reinstate_day=np.where(lapsed, back_day[P], -1),
             pay_plan=p["pay_plan"][P], tier=p["tier"][P], score=p["insurance_score"][P],
             issued=T.issued[P], adjust_day=T.adjust_day[P], adjust_reason=T.adjust_reason[P], voided=T.voided[P])))
         rows.append(term_rows)

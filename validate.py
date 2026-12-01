@@ -2732,6 +2732,27 @@ def integrity_claim_files(rep, t: dict, valuation) -> None:
               f"{int(firms.notna().sum()):,} represented features, {firms.nunique():,} firms; {len(joint):,} joint payments")
 
 
+def integrity_agency_terminations(rep, t: dict, valuation) -> None:
+    """A terminated agency gives no quote and writes no policy from its termination date; the date is a weekday after
+    its appointment and by the valuation date; the direct units are never terminated."""
+    ag, pol, q = t["agency"], t["policy"], t["quote"]
+    if "termination_date" not in ag:
+        return
+    gone = ag[ag["termination_date"].notna()]
+    ended = gone.set_index("agency_id")["termination_date"]
+    wrote = pol[pol["agency_id"].isin(ended.index)]
+    late_pol = wrote["original_inception_date"].to_numpy().astype(str) >= ended.reindex(wrote["agency_id"]).to_numpy().astype(str)
+    quoted = q[q["agency_id"].isin(ended.index)]
+    late_q = quoted["quote_date"].to_numpy().astype(str) >= ended.reindex(quoted["agency_id"]).to_numpy().astype(str)
+    when = pd.to_datetime(gone["termination_date"])
+    rep.check("a terminated agency gives no quote and writes no new policy from its termination date, a weekday after its "
+              "appointment and by the valuation date; the direct units are never terminated",
+              not late_pol.any() and not late_q.any() and bool((when.dt.dayofweek < 5).all())
+              and bool((gone["termination_date"] > gone["appointment_date"]).all()) and bool((when <= pd.Timestamp(valuation)).all())
+              and bool((gone["channel"] != "Direct").all()),
+              f"{len(gone):,} of {len(ag):,} agencies terminated; they wrote {len(wrote):,} policies before, {int(late_pol.sum()):,} after")
+
+
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
     """A collision with an animal happens while someone drives the car: its claim names one of the car's drivers, drawn
     as for other crashes, not the named insured by default."""
@@ -3025,6 +3046,7 @@ def main() -> None:
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)
     integrity_account_changes(rep, t, valuation)
+    integrity_agency_terminations(rep, t, valuation)
     integrity_claim_files(rep, t, valuation)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
