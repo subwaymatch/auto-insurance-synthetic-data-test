@@ -66,6 +66,7 @@ STALE_CHECK_ROWS = ["Void", "Reissue", "Unclaimed Property Remittance"]   # what
 STALE_REISSUE_MIN, STALE_DAYS_MAX = 250.0, 215     # a stale check of this much is reissued within this many days of issue
 UNCLAIMED_YEARS, UNCLAIMED_NOTICE_MIN = 3, 50.0     # 765 ILCS 1026: presumed abandoned after three years; notice from $50
 MIN_CLAIM_PAYMENT = 25.00                           # no loss payment is smaller (config.MIN_CLAIM_PAYMENT)
+REINSTATEMENT_FEE = 25.00                           # on the missed bill of a reinstated policy (config.REINSTATEMENT)
 WAIVER_UNDER = 5.00                                 # an additional or return premium under this is waived (config.PREMIUM_WAIVER_UNDER)
 
 # Each full accident year's actual loss ratio against its expected one (answer key): the claims simulated are
@@ -82,6 +83,18 @@ OVERALL_LOSS_RATIO_BAND = (0.62, 0.76)
 # 66.1% (2024) and 61.5% (2025) (S&P Global); Illinois: 79.6%, 72.8%, 63.4% and 60.1% (Illinois DOI market
 # share reports). Bands are about +/-5 points around those figures.
 INDUSTRY_LOSS_RATIO_BAND = {2022: (0.74, 0.85), 2023: (0.68, 0.80), 2024: (0.59, 0.70), 2025: (0.55, 0.67)}
+
+
+def standing_cancellations(ledger: pd.DataFrame) -> pd.DataFrame:
+    """The cancellations that stand: not one reversed by a reinstatement of the same term effective the same day (a
+    household cancelled for non-payment that paid what was past due)."""
+    can = ledger[ledger["transaction_type"] == "Cancellation"]
+    back = ledger[ledger["transaction_type"] == "Reinstatement"]
+    if len(back) == 0:
+        return can
+    reversed_ = pd.MultiIndex.from_frame(can[["policy_term_id", "effective_date"]]).isin(
+        pd.MultiIndex.from_frame(back[["policy_term_id", "effective_date"]]))
+    return can[~reversed_]
 
 
 def completed_age(on, born) -> np.ndarray:
@@ -165,7 +178,9 @@ def rebuild(t: dict, start, valuation) -> dict:
     tx = t["premium_transaction"].groupby(["policy_term_id", "transaction_type"])["written_premium"].sum().unstack()
     tid = term["policy_term_id"]
     term["endorsement_premium"] = tx.get("Endorsement", pd.Series(dtype=float)).reindex(tid).fillna(0).round(2).to_numpy()
-    term["return_premium"] = tx.get("Cancellation", pd.Series(dtype=float)).reindex(tid).fillna(0).round(2).to_numpy()
+    # (a cancellation for non-payment reversed by a reinstatement returns nothing in the end: the two cancel out)
+    term["return_premium"] = (tx.get("Cancellation", pd.Series(dtype=float)).reindex(tid).fillna(0)
+                              + tx.get("Reinstatement", pd.Series(dtype=float)).reindex(tid).fillna(0)).round(2).to_numpy()
     # premium the waiver rule did not charge or return (a few dollars on a change or a cancellation)
     pt_ = t["premium_transaction"]
     waived = pt_.groupby("policy_term_id")["waived_premium"].sum() if "waived_premium" in pt_ else pd.Series(dtype=float)
@@ -1411,7 +1426,7 @@ def integrity_audit_records(rep, t: dict, valuation) -> None:
     back = rec[rec["receipt_type"] == "Returned Payment"].groupby("policy_term_id")["receipt_date"].max()
     both = pd.concat([fb, back], axis=1, keys=["fb", "back"]).dropna()
     gone = term[term["cancel_date"].notna() & (term["cancel_date"] <= V)]
-    booked = gone["policy_term_id"].isin(ledger.loc[ledger["transaction_type"] == "Cancellation", "policy_term_id"])
+    booked = gone["policy_term_id"].isin(standing_cancellations(ledger)["policy_term_id"])
     rep.check("a term's first bill goes out on or after its rating date (a revised renewal bills its revised premium), and "
               "no bill is paid before it is sent", bool((first["issue_date"] >= first["rating_date"]).all()
                                                         and (paid["paid_date"] >= paid["issue_date"]).all()),
@@ -1643,7 +1658,7 @@ def integrity_audit_v119(rep, t: dict, valuation, out: Path = None) -> None:
     # what was confirmed or chased before then stands)
     # (an insured's death ends the policy that day: checked above)
     cx = term.dropna(subset=["cancel_date"])[["policy_term_id", "policy_id", "cancel_date", "cancel_reason"]]
-    booked = ledger[ledger["transaction_type"] == "Cancellation"].groupby("policy_term_id")["processed_date"].min()
+    booked = standing_cancellations(ledger).groupby("policy_term_id")["processed_date"].min()
     cd_, bk = cx["cancel_date"].to_numpy().astype(str), booked.reindex(cx["policy_term_id"]).fillna("").to_numpy().astype(str)
     cx = cx.assign(on_books=np.where((bk > cd_) & (cx["cancel_reason"] != "Insured Deceased").to_numpy(), bk, cd_))
     ended = cx.groupby("policy_id")["on_books"].max()
@@ -1878,7 +1893,7 @@ def integrity_audit_v1112(rep, t: dict, valuation) -> None:
     rn = late.assign(renewal=o["renewal_policy_term_id"].to_numpy())[o["outcome"].to_numpy() == "Renewed"]
     rn = rn.assign(renewal=tid(rn["renewal"]))
     nt = term.set_index("policy_term_id").reindex(rn["renewal"])
-    can = ledger[ledger["transaction_type"] == "Cancellation"].set_index("policy_term_id").reindex(rn["renewal"])
+    can = standing_cancellations(ledger).set_index("policy_term_id").reindex(rn["renewal"])
     issued = first["issue_date"].reindex(rn["renewal"]).to_numpy()
     voided = term[(term["cancel_date"] == term["effective_date"]) & (term["business_type"] == "Renewal")
                   & ~term["policy_term_id"].isin(risk["policy_term_id"])]
@@ -2139,6 +2154,49 @@ def integrity_audit_v1114(rep, t: dict, valuation, truth=None) -> None:
         rep.band("average miles a car is driven a year, by car-year (FHWA VM-1: 11,026 in 2023 for the nation's light-duty "
                  "vehicles; a metropolitan book runs below)", float((miles * w).sum() / w.sum()), (9_000, 11_500), "{:,.0f}",
                  key="mean true annual mileage")
+
+
+def integrity_reinstatement(rep, t: dict, valuation) -> None:
+    """Reinstatement after a cancellation for non-payment: the reinstatement reverses a non-payment cancellation of the
+    same term, effective the same day, within the window; the term runs on; everything past due is paid the day of the
+    reinstatement, with the fee; and no bill or billing notice goes out while the policy stands canceled."""
+    dt = pd.to_datetime
+    ledger, term, inv, con = t["premium_transaction"], t["policy_term"], t["billing_invoice"], t["customer_contact"]
+    back = ledger[ledger["transaction_type"] == "Reinstatement"]
+    can = ledger[(ledger["transaction_type"] == "Cancellation") & (ledger["change_reason"] == "Non-Payment")]
+    m = back.merge(can, on=["policy_term_id", "effective_date"], suffixes=("", "_cancel"), how="left")
+    days = (dt(m["processed_date"]) - dt(m["effective_date"])).dt.days
+    stays = term.set_index("policy_term_id").reindex(m["policy_term_id"])
+    later = stays["cancel_date"].isna().to_numpy() | (stays["cancel_date"].fillna("").to_numpy().astype(str) > m["effective_date"].to_numpy().astype(str))
+    rep.check("a reinstatement reverses a cancellation for non-payment of the same term, effective the same day: it puts "
+              "back the premium and the commission the cancellation returned, is processed 1 to 35 days later on a weekday, "
+              "and the term is not canceled that day",
+              len(m) == len(back) and bool(m["transaction_id_cancel"].notna().all())
+              and bool(np.isclose(m["written_premium"], -m["written_premium_cancel"]).all())
+              and bool(np.isclose(m["commission_amount"], -m["commission_amount_cancel"]).all())
+              and bool((m["processed_date_cancel"] == m["effective_date"]).all())
+              and bool(days.between(1, 35).all()) and bool((dt(m["processed_date"]).dt.dayofweek < 5).all()) and bool(later.all()),
+              f"{len(back):,} reinstatements, {days.median() if len(days) else 0:.0f} days after the cancellation at the median")
+    rep.band("cancellations for non-payment that are reinstated", len(back) / max(len(can), 1), (0.12, 0.35), "{:.1%}",
+             key="reinstated share of non-payment cancellations")
+    # billing: on the day of the reinstatement the bills past due are paid, one with the reinstatement fee; none is
+    # issued, and no billing notice sent, while the policy stands canceled
+    span = m[["policy_term_id", "policy_id", "effective_date", "processed_date"]]
+    bills = inv.merge(span, on="policy_term_id")
+    due = bills[(bills["due_date"] <= bills["processed_date"]) & (bills["due_date"] >= bills["effective_date"])]
+    paid_then = bills[(bills["paid_date"] == bills["processed_date"]) & (bills["late_fee"] >= REINSTATEMENT_FEE)].groupby("policy_term_id").size()
+    inside = (bills["issue_date"] >= bills["effective_date"]) & (bills["issue_date"] < bills["processed_date"])
+    notes = con[con["purpose"].isin(["Past Due Notice", "Notice of Cancellation", "Policy Change Confirmation"])].merge(span, on="policy_id")
+    quiet = (notes["contact_date"] >= notes["effective_date"]) & (notes["contact_date"] < notes["processed_date"])
+    told = con[con["purpose"] == "Reinstatement Notice"].merge(span, on="policy_id")
+    told = told[told["contact_date"] >= told["processed_date"]].groupby("policy_term_id").size()
+    rep.check("a reinstated policy pays everything past due on the day it is reinstated, the missed bill with the "
+              "reinstatement fee; no bill is issued and no past-due notice, notice of cancellation or change confirmation "
+              "sent while it stands canceled; the customer is told of the reinstatement",
+              bool((due["invoice_status"] == "Paid").all()) and bool((due["paid_date"] <= due["processed_date"]).all())
+              and bool(paid_then.reindex(span["policy_term_id"]).fillna(0).ge(1).all())
+              and not inside.any() and not quiet.any() and bool(told.reindex(span["policy_term_id"]).fillna(0).ge(1).all()),
+              f"{len(due):,} bills due while canceled, {int(inside.sum()):,} issued and {int(quiet.sum()):,} notices sent in that time")
 
 
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
@@ -2429,6 +2487,7 @@ def main() -> None:
     integrity_audit_v1112(rep, t, valuation)
     integrity_audit_v1113(rep, t, valuation)
     integrity_audit_v1114(rep, t, valuation, truth)
+    integrity_reinstatement(rep, t, valuation)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",

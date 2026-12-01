@@ -12,6 +12,9 @@ billing system sends and the cash it receives:
 * Customers pay by automatic bank draft (the EFT plan), card, online bank payment, cheque or through their
   agent. Most pay on time. Some pay late, more often the less settled households (the hidden stability of
   population.py), and pay a late fee; a few bank drafts are returned unpaid and collected again with a fee.
+* A household cancelled for non-payment that is reinstated (config.REINSTATEMENT) pays, on the day of the
+  reinstatement, the instalment it missed and every bill that fell due since, with a late fee and a reinstatement
+  fee; no bill is issued and no notice sent while the policy stands cancelled.
 * A cancellation for non-payment is the instalment that was never paid (simulate._missed_installment). A bill
   gets a past-due notice and then a notice of cancellation; a bank draft is attempted and returned, and its
   returned-payment notice and notice of cancellation go out the day it comes back. Either way the notice of
@@ -37,6 +40,7 @@ ISSUE_LEAD_DAYS = 20                       # an instalment is billed this many d
 MIN_INSTALLMENT = 2_500                    # cents: a balance that would split into smaller instalments is billed at once
 INSTALLMENT_FEE = {0: 0, 1: 200, 2: 500}   # cents per instalment after the first, by plan (paid in full, EFT, bill)
 LATE_FEE, RETURNED_PAYMENT_FEE = 1_000, 2_500      # cents
+REINSTATEMENT_FEE = int(round(C.REINSTATEMENT["fee"] * 100))   # cents, on the missed bill of a reinstated term
 LATE_FEE_AFTER_DAYS = 5
 LATE_P = dict(base=0.13, stability=-0.60, low=0.02, high=0.60)          # a billed instalment paid after its due date
 RETURNED_P = dict(base=0.012, stability=-0.70, low=0.002, high=0.08)    # a bank draft returned unpaid
@@ -76,7 +80,7 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     start = tx.kind.isin(["New Business", "Renewal"]).to_numpy()
     w0 = np.bincount(tx.term.to_numpy()[start], amount[start], nt).astype(np.int64)
     net = np.bincount(tx.term.to_numpy(), amount, nt).astype(np.int64)            # written + endorsements + returns
-    can = tx[tx.kind == "Cancellation"]
+    can = tx[(tx.kind == "Cancellation") & ~_lapse_rows(tx)]     # (not one reversed by a reinstatement)
     pc = np.full(nt, 10 ** 9)                         # the day each term's cancellation was processed
     pc[can.term.to_numpy()] = can.processed.to_numpy()
 
@@ -86,6 +90,8 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     j = np.arange(len(I)) - base[I]
     due = np.where(j == 0, s[I], cal.day_of(t.month0.to_numpy()[I] + j, pol.dom.to_numpy()[tp][I]))
     issue = np.where(j == 0, np.maximum(offer[I], rated[I]), due - ISSUE_LEAD_DAYS)
+    lapse, back = _lapse(t)
+    issue = np.where((issue >= lapse[I]) & (issue < back[I]), back[I], issue)     # none while the policy stands cancelled
     prem = w0[I] // n_inst[I]
     prem[base + n_inst - 1] += w0 - (w0 // n_inst) * n_inst                       # the last instalment takes the cents
 
@@ -135,6 +141,20 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     return t, inv, refunds, net, pc, pd.DataFrame(dict(term=et[left], day=en.day.to_numpy()[order][left], cents=crumbs[left]))
 
 
+def _lapse_rows(tx: pd.DataFrame) -> np.ndarray:
+    """The ledger rows of a cancellation for non-payment that was reversed and of its reinstatement (tables._transactions)."""
+    return tx.lapse.to_numpy().astype(bool) if "lapse" in tx else np.zeros(len(tx), dtype=bool)
+
+
+def _lapse(t: pd.DataFrame):
+    """For each term, the days from which and until which it stood cancelled for non-payment before being reinstated
+    (simulate.run: lapse_day, reinstate_day), or a day that never comes."""
+    if "lapse_day" not in t:
+        return np.full(len(t), 10 ** 9), np.full(len(t), 10 ** 9)
+    on = t.lapse_day.to_numpy() >= 0
+    return np.where(on, t.lapse_day.to_numpy(), 10 ** 9), np.where(on, t.reinstate_day.to_numpy(), 10 ** 9)
+
+
 def _covered(ref: pd.DataFrame, it, final, prem) -> pd.DataFrame:
     """Refunds (term, day, cents) moved, where needed, to the day the premium received covers them as well as the
     refunds before them (changes booked out of order, a return before the addition it offsets, can return more
@@ -164,7 +184,7 @@ def without_a_bill_to_miss(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.D
     nothing on it, so no bill was sent. The simulation chooses that instalment before the term's changes happen."""
     t, inv, _, _, _, _ = _schedule(cal, pol, terms, tx)
     miss = t.missed_installment.to_numpy()
-    cand = t.term.to_numpy()[(t.cancel_reason.to_numpy() == "Non-Payment") & (miss >= 0)]
+    cand = t.term.to_numpy()[((t.cancel_reason.to_numpy() == "Non-Payment") | (_lapse(t)[0] < 10 ** 9)) & (miss >= 0)]
     regular = inv[inv.kind.isin(["Installment", "Down Payment"])]
     billed = pd.MultiIndex.from_arrays([regular.term.to_numpy(), regular.inst.to_numpy()])
     return cand[~pd.MultiIndex.from_arrays([cand, miss[cand] + 1]).isin(billed)]
@@ -229,6 +249,22 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     missed_due = np.full(nt, 10 ** 9)
     np.minimum.at(missed_due, it[first_miss], idue[first_miss])
     never = nonpay & ((~is_end & (inv.inst.to_numpy() - 1 >= miss)) | (is_end & (idue >= missed_due[it])))
+    # A term cancelled for non-payment and reinstated: the instalment missed and every bill that fell due before the
+    # reinstatement are paid that day, by the household's own method (a bank draft for the missed instalment was
+    # attempted and came back), with a late or returned-payment fee and, on the missed bill, the reinstatement fee.
+    # A later bill already sent is not paid before then either.
+    lapse, back = _lapse(t)
+    rein = (lapse[it] < 10 ** 9) & (miss >= 0)
+    first_held = rein & ~is_end & (inv.inst.to_numpy() - 1 == miss)
+    np.minimum.at(missed_due, it[first_held], idue[first_held])
+    since = rein & ((~is_end & (inv.inst.to_numpy() - 1 >= miss)) | (is_end & (idue >= missed_due[it])))
+    held = since & (idue <= back[it])
+    draft = eft.copy()                                  # billed to the bank account (the notices differ: _notices)
+    final = np.where(held, back[it], np.where(since, np.maximum(final, back[it]), final))
+    fee2 = np.where(held, np.where(first_held & eft, RETURNED_PAYMENT_FEE, np.where(back[it] - idue > LATE_FEE_AFTER_DAYS, LATE_FEE, 0))
+                    + np.where(first_held, REINSTATEMENT_FEE, 0), np.where(since, 0, fee2))
+    returned &= ~since
+    method = np.where(held, np.array(METHODS)[own[tp[it]]], method)
     settled = ~(never | (final > pc[it]))
     inv["late_fee"] = np.where(settled, fee2, 0)
     inv["total"] = inv.prem + inv.fee + inv.late_fee
@@ -238,7 +274,8 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     # a returned draft leaves its first attempt and the bank's reversal on the account, even if the term is
     # cancelled before it is collected again. The draft for the instalment a leaving household does not pay is
     # attempted on its due date too, and comes back (the account is closed or the authorisation withdrawn)
-    inv["missed"] = never & (inv.inst.to_numpy() - 1 == miss)
+    inv["missed"] = (never | held) & (inv.inst.to_numpy() - 1 == miss)
+    inv["draft"], inv["quiet_from"], inv["quiet_to"] = draft, lapse[it], back[it]
     inv["try_day"] = np.where(((returned & ~never) | (inv.missed.to_numpy() & eft)) & (paid < pc[it]), paid, NO_DAY)
     inv["bounce_day"] = np.where(inv.try_day != NO_DAY, bounce, NO_DAY)
     inv["stop"] = pc[it]                                 # nothing is chased once the cancellation is processed
@@ -276,7 +313,7 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
                            prem=owed[bal], fee=0, late_fee=0, total=owed[bal], paid_day=np.where(collect[bal], fb_paid[bal], NO_DAY),
                            status=np.where(collect[bal], "Paid", "Written Off"),
                            method=np.where(collect[bal], fb_method[bal], ""),
-                           try_day=NO_DAY, bounce_day=NO_DAY, stop=10 ** 9, missed=False,
+                           try_day=NO_DAY, bounce_day=NO_DAY, stop=10 ** 9, missed=False, draft=False, quiet_from=10 ** 9, quiet_to=10 ** 9,
                            write_off=np.where(collect[bal], NO_DAY, cal.next_business(fb_issue[bal] + WRITE_OFF_DAYS))))
     inv = pd.concat([inv, fb], ignore_index=True)
     back = owed < 0
@@ -318,14 +355,15 @@ def _notices(cal, inv: pd.DataFrame, V: int) -> pd.DataFrame:
     comes back unpaid. A bank draft for the instalment that is never paid gets its notice of cancellation the
     day the bank returns it, as well as the returned-payment notice. Returns (term, day, purpose)."""
     reg = inv[inv.kind != "Final Balance"]
-    unpaid_on = lambda d: ((reg.paid_day == NO_DAY) | (reg.paid_day > d)) & (d < reg.stop) & (d <= V)
+    unpaid_on = lambda d: (((reg.paid_day == NO_DAY) | (reg.paid_day > d)) & (d < reg.stop) & (d <= V)
+                           & ~((d >= reg.quiet_from) & (d < reg.quiet_to)))      # (none while the policy stands cancelled)
     out = []
     for purpose, lag in (("Past Due Notice", NOTICE_DAYS["past_due"]), ("Notice of Cancellation", NOTICE_DAYS["cancellation"])):
         d = pd.Series(cal.next_business(reg.due.to_numpy() + lag), index=reg.index)     # mailed on a business day
-        m = unpaid_on(d) & (reg.method != "EFT")
+        m = unpaid_on(d) & ~reg.draft.astype(bool)
         out.append(pd.DataFrame(dict(term=reg.term[m], day=d[m], purpose=purpose)))
     rt = reg[(reg.bounce_day != NO_DAY) & (reg.bounce_day <= V)]
     out.append(pd.DataFrame(dict(term=rt.term, day=rt.bounce_day, purpose="Returned Payment Notice")))
-    lost = rt[rt.missed & (rt.method == "EFT")]
+    lost = rt[rt.missed & rt.draft.astype(bool)]
     out.append(pd.DataFrame(dict(term=lost.term, day=lost.bounce_day, purpose="Notice of Cancellation")))
     return pd.concat(out, ignore_index=True)

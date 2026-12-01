@@ -593,6 +593,13 @@ NONPAY_NEW_BUSINESS = 1.6            # new customers miss payments more often in
 # one is this much less likely than the one before (new customers default early).
 NONPAY_INSTALLMENT_DECAY = {"new": 0.55, "renewal": 0.85}
 NONPAY_GRACE_DAYS = (21, 28)         # from the missed due date to the cancellation taking effect
+# Reinstatement (ASSUMED: carriers commonly reinstate a policy cancelled for non-payment when the past-due amount
+# is paid within about 30 days). A share `p` of the households cancelled for a missed instalment pay everything past
+# due, and a reinstatement fee, `mean_days` after the cancellation on average and within `window_days`; the policy
+# is then reinstated with no lapse in cover: a Reinstatement transaction, effective the cancellation date, puts back
+# the premium the Cancellation returned. A cancellation too close to the term's end to be reinstated before its
+# renewal is offered stands, as does one whose payment would arrive after the valuation date.
+REINSTATEMENT = dict(p=0.30, window_days=30, mean_days=7.0, fee=25.00)
 UW_CANCEL_NEW_BUSINESS_P = 0.008
 UW_CANCEL_DAYS = (36, 60)            # an underwriting cancellation takes effect this many days after inception
 UW_NOTICE_DAYS = 31                  # its notice of cancellation is mailed at least this many days before

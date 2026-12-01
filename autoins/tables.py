@@ -129,8 +129,10 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     # car written off and not yet replaced, say), no bill was sent and there was nothing to miss: the household,
     # which was leaving, is recorded as cancelling at its own request on the same day.
     quiet = terms.term.isin(billing.without_a_bill_to_miss(cal, pol, terms, _transactions(cfg, cal, pol, ag, terms, rows, veh, D, polno)[1]))
-    terms.loc[quiet, "cancel_reason"] = "Insured Request"
+    terms.loc[quiet, "cancel_reason"] = np.where(terms.cancel_day[quiet] >= 0, "Insured Request", terms.cancel_reason[quiet])
     terms.loc[quiet, "missed_installment"] = -1
+    if "lapse_day" in terms:              # (and with no bill missed there was no cancellation to reinstate)
+        terms.loc[quiet, ["lapse_day", "reinstate_day"]] = -1
     cancelled = terms.cancel_day >= 0
     T["policy_term"] = pd.DataFrame({
         "policy_term_id": terms.term + 1, "policy_id": polno(terms.pol), "term_number": terms.term_no,
@@ -680,18 +682,39 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     cancel = pd.DataFrame({"term": c.term, "day": c.cancel_day, "amount": -c.returned, "reason": c.cancel_reason,
                            "kind": "Cancellation",
                            "processed": np.where(c.cancel_reason == "Non-Payment", c.cancel_day, keyed)})
-    tx = pd.concat([start, endorse, cancel], ignore_index=True)
+    # A term cancelled for non-payment and reinstated (simulate.run: lapse_day, reinstate_day; config.REINSTATEMENT).
+    # The cancellation, booked by the billing system the day it takes effect, returns the unearned premium of the
+    # rows then in force; the reinstatement, effective the same day (no lapse in cover) and booked the day the
+    # payment is posted, puts the same premium back. A change that would have been keyed while the policy stood
+    # cancelled is keyed once it is reinstated.
+    back = terms[terms.lapse_day >= 0] if "lapse_day" in terms else terms.iloc[:0]
+    lapsed = pd.DataFrame()
+    if len(back):
+        gap = back.set_index("term")[["lapse_day", "reinstate_day"]]
+        L = gap.lapse_day.reindex(rows.term).fillna(-10 ** 9).to_numpy()
+        on = (a <= L) & (x > L)
+        unearned = pd.Series(np.where(on, tp * (e - L) / span, 0.0)).groupby(rows.term.to_numpy()).sum().reindex(back.term).fillna(0.0).to_numpy()
+        both = dict(term=back.term.to_numpy(), day=back.lapse_day.to_numpy(), lapse=True)
+        lapsed = pd.concat([pd.DataFrame({**both, "amount": -unearned, "reason": "Non-Payment", "kind": "Cancellation",
+                                          "processed": back.lapse_day.to_numpy()}),
+                            pd.DataFrame({**both, "amount": unearned, "reason": "Past Due Paid", "kind": "Reinstatement",
+                                          "processed": back.reinstate_day.to_numpy()})])
+        lo, hi = (gap[c_].reindex(endorse.term).fillna(-1).to_numpy().astype(np.int64) for c_ in ("lapse_day", "reinstate_day"))
+        held = (endorse.processed.to_numpy() >= lo) & (endorse.processed.to_numpy() < hi)
+        endorse["processed"] = np.where(held, hi, endorse.processed.to_numpy())
+    tx = pd.concat([start, endorse, cancel, lapsed], ignore_index=True)
+    tx["lapse"] = tx.lapse.fillna(False).astype(bool) if "lapse" in tx else False
     tx = tx[tx.processed <= cal.valuation_day]
-    tx["order"] = tx.kind.map({"New Business": 0, "Renewal": 0, "Endorsement": 1, "Cancellation": 2})
+    tx["order"] = tx.kind.map({"New Business": 0, "Renewal": 0, "Endorsement": 1, "Cancellation": 2, "Reinstatement": 3})
     tx = tx.sort_values(["processed", "term", "day", "order"], kind="stable").reset_index(drop=True)
     pol = t.pol.reindex(tx.term).to_numpy()
     tx["amount"] = tx.amount.round(2) + 0.0
     change = tx.kind.isin(["Endorsement", "Cancellation"]).to_numpy()
-    small = change & (tx.amount.abs().to_numpy() < C.PREMIUM_WAIVER_UNDER)
+    small = change & ~tx.lapse.to_numpy() & (tx.amount.abs().to_numpy() < C.PREMIUM_WAIVER_UNDER)
     tx["waived"] = np.where(small, tx.amount.to_numpy(), 0.0)
     tx["amount"] = np.where(small, 0.0, tx.amount.to_numpy())
     if settle is not None and len(settle):
-        left = np.where(tx.kind.to_numpy() == "Cancellation", tx.term.map(settle).fillna(0.0).to_numpy(), 0.0)
+        left = np.where((tx.kind.to_numpy() == "Cancellation") & ~tx.lapse.to_numpy(), tx.term.map(settle).fillna(0.0).to_numpy(), 0.0)
         tx["amount"] = (tx.amount.to_numpy() - left).round(2) + 0.0
         tx["waived"] = (tx.waived.to_numpy() + left).round(2) + 0.0
     if crumbs is not None and len(crumbs):
@@ -708,7 +731,7 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
         "transaction_type": tx.kind, "effective_date": D(tx.day), "processed_date": D(tx.processed),
         "change_reason": tx.reason, "written_premium": tx.amount, "waived_premium": tx.waived + 0.0,
         "commission_rate_pct": np.round(rate * 100, 1), "commission_amount": np.round(tx.amount * rate, 2) + 0.0})
-    return table, tx[["term", "kind", "day", "processed", "amount"]]
+    return table, tx[["term", "kind", "day", "processed", "amount", "lapse"]]
 
 
 def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None, unclaimed=None) -> pd.DataFrame:
@@ -744,13 +767,17 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
         add(term_pol.reindex(g.term).to_numpy(), g.day.to_numpy(), purpose, **kw)
     npay = terms[terms.cancel_reason == "Non-Payment"]
     add(npay.pol, npay.cancel_day, "Cancellation for Non-Payment", digital_ok=False)
+    if "lapse_day" in terms:           # cancelled for non-payment, then reinstated when the past-due amount was paid
+        back = terms[terms.lapse_day >= 0]
+        add(back.pol, back.lapse_day, "Cancellation for Non-Payment", digital_ok=False)
+        add(back.pol, back.reinstate_day, "Reinstatement Notice")
     uw = terms[terms.cancel_reason == "Underwriting"]
     add(uw.pol, cal.prev_business(uw.cancel_day.to_numpy() - C.UW_NOTICE_DAYS), "Notice of Cancellation", digital_ok=False)
     other = terms[(terms.cancel_day >= 0) & (terms.cancel_reason != "Non-Payment")]
     if ledger is not None:
         # every cancellation and every endorsement (a mid-term change re-rating the policy, a car taken off after a
         # loss) is confirmed when it is booked
-        booked = ledger[ledger.kind == "Cancellation"].groupby("term").processed.min()
+        booked = ledger[(ledger.kind == "Cancellation") & ~ledger.lapse].groupby("term").processed.min()
         # (one letter a day for a policy: an expiring term and the renewal after it cancelled together, once a write-off
         # reported after the renewal date ended the policy, are confirmed once)
         cc = pd.DataFrame({"pol": other.pol.to_numpy(),
@@ -788,7 +815,7 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     gone = terms[terms.cancel_day >= 0]
     when = gone.cancel_day.to_numpy()
     if ledger is not None:
-        booked = ledger[ledger.kind == "Cancellation"].groupby("term").processed.min()
+        booked = ledger[(ledger.kind == "Cancellation") & ~ledger.lapse].groupby("term").processed.min()
         # (an insured's death ends the household's policy that day: from then on there is only the estate, above)
         when = np.where(gone.cancel_reason.to_numpy() == "Insured Deceased", when,
                         np.maximum(when, booked.reindex(gone.term).fillna(-1).to_numpy().astype(np.int64)))

@@ -322,6 +322,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
     sim.ni.add(np.arange(n), OPENING, p["ni_drv"])
     sim.home.add(np.arange(n), OPENING, p["homeowner"])
     R = sim.R
+    R_back = stream(cfg.seed, "reinstatement")
     tm = p["term_months"]
     ty = tm / 12
     quote_w = np.array([C.DAY_WEIGHTS["quote"][c] for c in C.CHANNELS])[p["channel"]]
@@ -407,6 +408,19 @@ def run(cfg: C.Config, ref, pop) -> Result:
         reason = np.where(voided, CANCEL_REASONS.index("Insured Request"), reason)
         cday = np.where(voided, s, cday)
         cancelled |= voided
+        # reinstatement (config.REINSTATEMENT): a household cancelled for non-payment that pays what is past due within
+        # the window is reinstated with no lapse in cover, so its term runs on (tables.py books the cancellation and
+        # the reinstatement that reverses it, billing.py the payment). Not one cancelled so late that the renewal
+        # would be offered first, nor one whose payment would come after the valuation date
+        ri = C.REINSTATEMENT
+        u_back = R_back.random(n)[P]
+        back = cal.next_business(cday + 1 + np.minimum(np.floor(R_back.exponential(ri["mean_days"] - 1, n)[P]).astype(np.int64),
+                                                       ri["window_days"] - 1))        # the payment is posted on a business day
+        reinstated = (cancelled & ~voided & (reason == 2) & (u_back < ri["p"]) & (back <= V_DAY)
+                      & (cday + ri["window_days"] < e - C.RENEWAL_OFFER_LEAD_DAYS[1] - 5))
+        cancelled &= ~reinstated
+        lapse_day, back_day = np.full(n, -1), np.full(n, -1)
+        lapse_day[P[reinstated]], back_day[P[reinstated]] = cday[reinstated], back[reinstated]
         cancel_day, cancel_reason = np.full(n, -1), np.zeros(n, dtype=int)
         cancel_day[P[cancelled]], cancel_reason[P[cancelled]] = cday[cancelled], reason[cancelled]
         x_pol = np.zeros(n, dtype=int)
@@ -432,7 +446,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
             off["revised_day"] = np.where(off.term.to_numpy() >= 0, np.where(rated[op] > off.offer_day.to_numpy(), rated[op], -1),
                                           off.revised_day.to_numpy())
         missed_inst = np.full(n, -1)
-        missed_inst[P[cancelled & (reason == 2)]] = missed[cancelled & (reason == 2)]
+        missed_inst[P[(cancelled | reinstated) & (reason == 2)]] = missed[(cancelled | reinstated) & (reason == 2)]
         T = Term(s=s_all, e=e_all, x_pol=x_pol, cancel_day=cancel_day, cancel_reason=cancel_reason, rate_day=rated,
                  tenure=tenure_years, ty=ty, term_of_pol=term_of_pol, last_gone=np.full(n, -1))
         T.voided[P[voided]] = True
@@ -447,7 +461,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
             rate_level=cal.rate_level_at(s_all[P]), new_business=term_no[P] == 1, month0=p["first_month"][P] + k * tm[P],
             # the instalment whose non-payment cancelled the term (a term cancelled earlier for another reason,
             # such as its last car going, keeps that reason)
-            missed_installment=np.where(cancel_reason[P] == CANCEL_REASONS.index("Non-Payment"), missed_inst[P], -1),
+            missed_installment=np.where((cancel_reason[P] == CANCEL_REASONS.index("Non-Payment")) | (lapse_day[P] >= 0), missed_inst[P], -1),
+            lapse_day=lapse_day[P], reinstate_day=back_day[P],
             issued=T.issued[P], adjust_day=T.adjust_day[P], adjust_reason=T.adjust_reason[P], voided=T.voided[P])))
         rows.append(term_rows)
         prev_rows = term_rows if T.issued_rows is None else pd.concat([term_rows, T.issued_rows], ignore_index=True)
