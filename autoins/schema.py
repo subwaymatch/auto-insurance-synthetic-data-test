@@ -70,7 +70,8 @@ FOREIGN_KEYS = {
     "billing_invoice": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id")},
     "billing_receipt": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id"),
                         "invoice_id": ("billing_invoice", "invoice_id")},
-    "policy": {"location_id": ("location", "location_id"), "agency_id": ("agency", "agency_id"),
+    "policy": {"location_id": ("location", "location_id"), "mailing_zip_code": ("location", "zip_code"),
+               "agency_id": ("agency", "agency_id"),
                "producer_id": ("producer", "producer_id"),
                "company_id": ("underwriting_company", "company_id"),
                "named_insured_driver_id": ("driver", "driver_id")},
@@ -83,6 +84,7 @@ FOREIGN_KEYS = {
     "insured_vehicle": {"policy_id": ("policy", "policy_id"),
                         "vehicle_model_year_id": ("vehicle_model_year", "vehicle_model_year_id"),
                         "primary_driver_id": ("driver", "driver_id"),
+                        "lienholder_vendor_id": ("vendor", "vendor_id"),
                         "replaces_insured_vehicle_id": ("insured_vehicle", "insured_vehicle_id")},
     "exposure": {"policy_term_id": ("policy_term", "policy_term_id"), "policy_id": ("policy", "policy_id"),
                  "insured_vehicle_id": ("insured_vehicle", "insured_vehicle_id"),
@@ -123,7 +125,7 @@ FOREIGN_KEYS = {
 }
 
 # Columns stored as text whatever their values look like (ZIP codes are labels, not numbers).
-TEXT_COLUMNS = {"zip_code"}
+TEXT_COLUMNS = {"zip_code", "mailing_zip_code"}
 
 
 def unique_columns(table: str) -> set[str]:

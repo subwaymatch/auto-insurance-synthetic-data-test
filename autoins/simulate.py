@@ -192,6 +192,7 @@ class Sim:
     recs: Records
     R_renew: np.random.Generator = None     # the renewal decisions' own draws (see _renewals)
     R_conv: np.random.Generator = None      # court dates of the violations of drivers added during the simulation
+    R_car: np.random.Generator = None       # the value, loan and gap cover of cars added during the simulation
     # Effective-dated histories, so a decision dated in the past sees the household as it stood then:
     assign: History = field(default_factory=History)    # car -> (rated driver, garaging ZIP), from the exposure rows
     marital: History = field(default_factory=History)   # driver -> married (1) or not
@@ -305,7 +306,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
 
     sim = Sim(ref=ref, pop=pop, st=st, plan=plan, R=stream(cfg.seed, "simulate"),
               dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail")), recs=recs,
-              R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"))
+              R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"),
+              R_car=stream(cfg.seed, "finance and value of cars added"))
     off = C.warm_up_days(cfg)
     if off > 0:
         wcal = refdata.load(replace(cfg, start=str(cal.start - np.timedelta64(off, "D")))).cal
@@ -509,7 +511,7 @@ def offer_due(active, cancelled, cancel_seen, offer_day) -> np.ndarray:
     return active | ((cancelled >= 0) & (np.maximum(cancelled, cancel_seen) > offer_day))
 
 
-PHYSICAL_DAMAGE = ("has_coll", "has_comp", "full_glass", "has_rent", "has_tow")
+PHYSICAL_DAMAGE = ("has_coll", "has_comp", "full_glass", "has_rent", "has_tow", "has_gap")
 SALVAGE_ADJUSTMENT = "Physical Damage Removed (Salvage Title)"
 
 
@@ -593,7 +595,7 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray =
             coll_ded=np.where(v["has_coll"][V], np.array(C.COLL_DEDUCTIBLES)[v["coll_ded_opt"][V]], 0),
             comp_ded=np.where(v["has_comp"][V], np.array(C.COMP_DEDUCTIBLES)[v["comp_ded_opt"][V]], 0),
             full_glass=v["full_glass"][V], rent_opt=np.where(v["has_rent"][V], v["rent_opt"][V], -1), has_tow=v["has_tow"][V],
-            **{f"prem_{c}": prem[c] for c in C.COVERAGES}))
+            has_gap=v["has_gap"][V], **{f"prem_{c}": prem[c] for c in C.COVERAGES}))
     finally:
         v["active"][lost], v["removed_day"][lost] = saved
         drv["assigned"] = assigned
@@ -781,7 +783,7 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
     # loss, or a wreck with any claim on the policy), otherwise from the day after it (the customer takes it off)
     # (claimed here: a total loss, or a wreck with a physical damage, rental or towing claim, all opened at first
     # notice; a wreck with only liability claims is the customer taking the car off)
-    pd_feat = feat.occ.to_numpy()[np.isin(feat.cvg.to_numpy(), ["COLL", "COMP", "RENT", "TOW"])]
+    pd_feat = feat.occ.to_numpy()[np.isin(feat.cvg.to_numpy(), ["COLL", "COMP", "RENT", "TOW", "GAP"])]
     claimed = (how == 1) | ((how == 2) & np.isin(stop_occ, pd_feat))
     # A customer who takes a wrecked car off the policy says what happened to it, and a family reports a death in a
     # crash: when the crash has a claim on the policy, that call is the company's first notice of it, however much
@@ -828,7 +830,7 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         coll_ded=np.where(v["has_coll"][V], np.array(C.COLL_DEDUCTIBLES)[v["coll_ded_opt"][V]], 0),
         comp_ded=np.where(v["has_comp"][V], np.array(C.COMP_DEDUCTIBLES)[v["comp_ded_opt"][V]], 0),
         full_glass=v["full_glass"][V], rent_opt=np.where(v["has_rent"][V], v["rent_opt"][V], -1), has_tow=v["has_tow"][V],
-        tele_on=v["tele_on"][V], tele_disc=v["tele_disc"][V],
+        has_gap=v["has_gap"][V], tele_on=v["tele_on"][V], tele_disc=v["tele_disc"][V],
         **{f"prem_{c}": prem[c] for c in C.COVERAGES}, **{f"exp_{c}": exp_loss[c] for c in C.COVERAGES}, fair=fair)))
 
     # cars destroyed or stolen leave the policy; most households replace them. Decided before the claims are developed:
@@ -862,7 +864,8 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         bought[np.flatnonzero(gone)[replace]] = buy[replace]
         occ["replaced_day"] = bought[occ.vrow.to_numpy().astype(int)]
         occ["tax_rate"] = truth.sales_tax_rate(sim.ref.zips.region.to_numpy()[v["zi"][occ.veh.to_numpy()]])
-        occ["ownership"] = v["ownership"][occ.veh.to_numpy()]         # at the loss: a lender is paid off on a total loss
+        # at the loss: a lender is paid off on a total loss, what it is owed that day (claims._schedule)
+        occ["ownership"], occ["loan_balance"] = _lender_interest(sim, occ, feat)
         kept = occ.occ.isin(feat.occ[feat.retained.to_numpy().astype(bool)])
         v["salvage_title"][V[occ.vrow[kept].to_numpy()]] = True      # owner kept a paid total loss
         v["salvage_day"][V[occ.vrow[kept].to_numpy()]] = occ.day[kept].to_numpy()
@@ -902,6 +905,22 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         np.maximum.at(sim.last_change, op[now], buy[now])
     Vn = np.arange(first_new, len(st.v["pol"]))
     return Vn, st.v["added_day"][Vn], np.full(len(Vn), CHANGE_REASONS[ARRIVAL], dtype=object), _events(arrivals, died)
+
+
+def _lender_interest(sim: Sim, occ: pd.DataFrame, feat: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """How each loss's car is held on the loss day and what its lender or lessor is then owed (truth.loan_balance).
+    A loan is recorded as paid off only at a renewal, so a financed car can be lost after its last instalment and
+    before that: nothing (or less than the least a claim pays) is owed, the lender confirms it holds no lien, and the
+    loss is settled with the owner. When that loss writes the car off, the vehicle's record is corrected to owned."""
+    v = sim.st.v
+    car = occ.veh.to_numpy()
+    owed = truth.loan_balance(v, car, occ.day.to_numpy(), sim.ref.cal)
+    held = v["ownership"][car].astype(object)
+    clear = (held == "Financed") & (owed < C.MIN_CLAIM_PAYMENT)
+    lost = occ.occ.isin(feat.occ[feat.total.to_numpy().astype(bool)]).to_numpy() if len(feat) else np.zeros(len(occ), dtype=bool)
+    v["ownership"][car[clear & lost]] = "Owned"
+    v["has_gap"][car[clear & lost]] = False
+    return np.where(clear, "Owned", held), np.where(clear, 0.0, owed)
 
 
 def _rentals_until_death(T: Term, vp, occ: pd.DataFrame, feat: pd.DataFrame) -> pd.DataFrame:
@@ -1085,7 +1104,7 @@ def _warm_up(sim: Sim, T: Term, V, a, x, row_ids, watched) -> None:
     if len(pre) == 0:
         return
     st = sim.st
-    ctx = truth.context(st, W.cal, V[pre], s + W.off, e + W.off)
+    ctx = truth.context(st, W.cal, V[pre], s + W.off, e + W.off, day_offset=W.off)
     for k_ in ("AF_MV", "AF_SV"):
         ctx["rate"][k_] = ctx["rate"][k_] * watched[pre]
     occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, W.cal, W.R, sim.n_occ)
@@ -1097,7 +1116,7 @@ def _warm_up(sim: Sim, T: Term, V, a, x, row_ids, watched) -> None:
         return
     occ["term"] = T.term_of_pol[occ.pol.to_numpy()]
     occ["row"] = row_ids[pre][occ.pop("vrow").to_numpy()]
-    occ["ownership"] = st.v["ownership"][occ.veh.to_numpy()]
+    occ["ownership"], occ["loan_balance"] = _lender_interest(sim, occ.assign(day=occ.day.to_numpy() - W.off), feat)
     occ = _shifted(W.dev.add(occ, feat), -W.off)
     sim.clm_pol.append(occ.pol.to_numpy())
     sim.clm_report.append(occ.report_day.to_numpy())
@@ -1168,6 +1187,8 @@ def _premium(sim, V, day, eff, points, acc, tenure_years, term_years):
     for c in telematics.DISCOUNTED_COVERAGES:
         prem[c] = np.round(prem[c] * keep, 2)
         fair[c] = fair[c] * keep
+    rating.load(prem, lim)                  # (a percentage of the premiums as charged, discount and all)
+    rating.load(fair, lim)
     return prem, cd, sum(fair.values())
 
 
@@ -1490,12 +1511,15 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     cover.update(has_coll=coll > 0, coll_ded_opt=np.searchsorted(C.COLL_DEDUCTIBLES, coll).clip(0, len(C.COLL_DEDUCTIBLES) - 1),
                  has_comp=comp > 0, comp_ded_opt=np.searchsorted(C.COMP_DEDUCTIBLES, comp).clip(0, len(C.COMP_DEDUCTIBLES) - 1),
                  full_glass=r.full_glass.to_numpy().astype(bool), has_rent=rent >= 0, rent_opt=rent.clip(0),
-                 has_tow=r.has_tow.to_numpy().astype(bool))
+                 has_tow=r.has_tow.to_numpy().astype(bool),
+                 has_gap=r.has_gap.to_numpy().astype(bool) if "has_gap" in r else np.zeros(len(r), dtype=bool))
     cd = rating.codes(st, cal, V, e_, points, acc, tenure_years[i], household=house)
-    prem = rating.premium(sim.plan, cd, rating.limit_factors(st, V, cover), cal.rate_level_at(e_), term_years[i])
+    lim = rating.limit_factors(st, V, cover)
+    prem = rating.premium(sim.plan, cd, lim, cal.rate_level_at(e_), term_years[i])
     keep = 1 - tele_disc[V]
     for c in telematics.DISCOUNTED_COVERAGES:
         prem[c] = np.round(prem[c] * keep, 2)
+    rating.load(prem, lim)
     total = sum(prem.values())
     premium = np.bincount(i, total, m)
     expiring = np.bincount(i, r[[f"prem_{c}" for c in C.COVERAGES]].sum(axis=1).to_numpy(), m)
@@ -1705,7 +1729,8 @@ def _schedule_events(sim: Sim, P: np.ndarray, s_all: np.ndarray, x_pol: np.ndarr
     vp = v["pol"][V]
     age = cal.year_frac(s_all[vp]) - v["model_year"][V]
     h_trade = np.interp(age, C.REPLACE_AGE_KNOTS, C.REPLACE_HAZARD)
-    h_trade = np.where((v["ownership"][V] == "Leased") & (age >= 3), C.LEASE_END_HAZARD, h_trade)
+    # (a leased car goes back when its lease is up: from the term in which its last instalment falls)
+    h_trade = np.where((v["ownership"][V] == "Leased") & (v["loan_end"][V] < x_pol[vp]), C.LEASE_END_HAZARD, h_trade)
     n_cars = np.bincount(v["pol"][v["active"]], minlength=n)
     h_sell = np.where(n_cars[vp] >= 2, C.VEHICLE_SELL_RATE * np.where(v["extra_vehicle"][V], 1.5, 1.0), 0.0)
     kind = np.where(R.random(len(V)) * (h_trade + h_sell) < h_trade, TRADE, SELL)
@@ -2082,6 +2107,8 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
     new["full_glass"] = new.has_comp & (R.random(len(pol)) < C.FULL_GLASS_P)
     new["has_rent"], new["rent_opt"], new["has_tow"] = population.draw_addons(R, new.has_coll.to_numpy(), new.has_comp.to_numpy())
     new["coll_ded_opt"], new["comp_ded_opt"] = population.draw_deductibles(R, p["inc_rel"][pol], p["score_z"][pol])
+    new["added_day"] = new["bought_day"] = day
+    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol])
     _affordable(new, day, cal)
     # ranks are never reused: a car written off keeps its rank for the replacement on its way
     last_rank = np.full(len(p["zi"]), -1)
@@ -2133,6 +2160,10 @@ def _redraw_mileage(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
     primary = v["primary_drv"][cars]
     in_city = (sim.ref.zips.region.to_numpy() == "City of Chicago")[v["zi"][cars]]
     old = v["true_miles"][cars].astype(float).copy()
+    # (the odometer is read that day, at the old rate, and runs on from it at the new one: truth.odometer)
+    day = np.broadcast_to(day, len(cars))
+    v["odo_at"][cars] = truth.odometer(v, cars, np.maximum(day, v["odo_day"][cars]))
+    v["odo_day"][cars] = np.maximum(day, v["odo_day"][cars])
     v["true_miles"][cars], v["reported_miles"][cars], v["use"][cars] = population.draw_mileage(
         sim.R, drv.commute_miles.to_numpy()[primary], (day - drv.dob_day.to_numpy()[primary]) / 365.25,
         drv.employed.to_numpy()[primary], v["extra_vehicle"][cars], in_city)
@@ -2171,13 +2202,18 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     v = st.v
     idx = np.flatnonzero(v["active"] & renewing[v["pol"]] & ~v["salvage_title"])
     pol = v["pol"][idx]
-    paid_off = idx[(v["ownership"][idx] == "Financed") & (R.random(len(idx)) < 1 - np.exp(-ty[pol] / C.LOAN_YEARS))]
+    # a loan is paid off with its last instalment (recorded at the first renewal on or after it), and a few are paid
+    # early; the lender's interest ends, and with it gap cover, which only a loan or lease needs
+    early = R.random(len(idx)) < 1 - np.exp(-ty[pol] * C.EARLY_PAYOFF_RATE)
+    paid_off = idx[(v["ownership"][idx] == "Financed") & ((v["loan_end"][idx] <= s_all[pol]) | early)]
     v["ownership"][paid_off] = "Owned"
+    v["has_gap"][paid_off] = False
     age = cal.year_frac(s_all[pol]) - v["model_year"][idx]
     h = np.interp(age, C.DROP_PD_AGE_KNOTS, C.DROP_PD_RATE)
     drop = idx[(v["ownership"][idx] == "Owned") & v["has_coll"][idx] & (R.random(len(idx)) < 1 - np.exp(-h * ty[pol]))]
     keep_comp = R.random(len(drop)) < C.KEEP_COMP_WHEN_DROPPING_COLL_P
     v["has_coll"][drop], v["has_comp"][drop], v["has_rent"][drop] = False, keep_comp, False
+    v["has_gap"][drop] = False
     v["full_glass"][drop] &= keep_comp
     v["has_tow"][drop] &= keep_comp
     rd = C.RAISE_DEDUCTIBLE
@@ -2186,7 +2222,7 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     v["coll_ded_opt"][up] += 1
     v["comp_ded_opt"][up] = np.minimum(v["comp_ded_opt"][up] + 1, len(C.COMP_DEDUCTIBLES) - 1)
     # a car that has lost value steps its deductible down to one worth insuring over (config.MAX_DEDUCTIBLE_SHARE)
-    worth = truth.actual_cash_value(v["msrp"][idx], v["model_year"][idx], s_all[pol], cal)
+    worth = truth.car_value(v, idx, s_all[pol], cal)
     low = population.affordable_deductible(v["coll_ded_opt"][idx], worth)
     v["comp_ded_opt"][idx] = np.where(low < v["coll_ded_opt"][idx], np.minimum(v["comp_ded_opt"][idx], low + 1), v["comp_ded_opt"][idx])
     v["coll_ded_opt"][idx] = low
@@ -2205,7 +2241,7 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
 
 def _affordable(new: pd.DataFrame, day, cal) -> None:
     """Steps a new car's deductibles down to ones worth insuring over (population.affordable_deductible), in place."""
-    worth = truth.actual_cash_value(new.msrp.to_numpy(), new.model_year.to_numpy(), day, cal)
+    worth = truth.car_value({c: new[c].to_numpy() for c in truth.VALUE_COLUMNS}, slice(None), day, cal)
     coll = population.affordable_deductible(new.coll_ded_opt.to_numpy(), worth)
     new["comp_ded_opt"] = np.where(coll < new.coll_ded_opt.to_numpy(), np.minimum(new.comp_ded_opt.to_numpy(), coll + 1), new.comp_ded_opt.to_numpy())
     new["coll_ded_opt"] = coll
@@ -2247,6 +2283,8 @@ def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFra
     new["has_comp"] = new.has_coll | (R.random(len(old)) < C.P_COMP_ONLY)
     new["full_glass"] = new.has_comp & (R.random(len(old)) < C.FULL_GLASS_P)
     new["has_rent"], new["rent_opt"], new["has_tow"] = population.draw_addons(R, new.has_coll.to_numpy(), new.has_comp.to_numpy())
+    new["added_day"] = new["bought_day"] = day
+    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol])
     _affordable(new, day, cal)
     new["veh"] = len(v["pol"]) + np.arange(len(old))
     new["added_day"], new["removed_day"], new["active"] = day, -1, True

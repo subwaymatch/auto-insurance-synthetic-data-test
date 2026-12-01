@@ -136,6 +136,8 @@ def _prospects(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generat
     for c in telematics.DISCOUNTED_COVERAGES:
         prem[c] = np.round(prem[c] * np.where(opt_in[vp], 1 - telematics.PARTICIPATION_DISCOUNT, 1.0), 2)
         fair[c] = fair[c] * np.where(opt_in[vp], 1 - telematics.PARTICIPATION_DISCOUNT, 1.0)
+    rating.load(prem, lim)
+    rating.load(fair, lim)
     annual = np.bincount(vp, sum(prem.values()), len(first)) / ty
     misprice = np.log(np.maximum(annual, 1) / np.maximum(np.bincount(vp, sum(fair.values()), len(first)) / ty, 1))
     log_ratio = (market.gap(cal, quote_day) + C.COMPETITOR_ACCURACY * (misprice - level)

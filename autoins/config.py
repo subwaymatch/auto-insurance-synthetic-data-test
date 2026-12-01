@@ -179,6 +179,44 @@ LICENSED_BY_AGE = {16.0: 0.0, 16.5: 0.26, 17.5: 0.44, 18.5: 0.60, 19.5: 0.69, 20
 LICENCE_TRANSIT = 3.0
 # Coverage changes at renewal
 LOAN_YEARS = 5.75                                    # average auto loan ~69 months (Experian, Q2 2026)
+# Car loans and leases (population.equip_cars). A financed or leased car carries a contract from the day it was bought:
+# its term, rate and amount decide what is still owed on any day (truth.amortized_balance), so a total loss pays the
+# lender the balance and the owner the rest, and a loan ends on a date. Terms in months: the loan mix is ASSUMED
+# (72 months the commonest, a quarter at 84) with its average ANCHORED to LOAN_YEARS (68.9 months against Experian's
+# ~69); lease terms are ASSUMED (36 months the standard).
+LOAN_TERM_P = {36: 0.04, 48: 0.08, 60: 0.22, 72: 0.42, 84: 0.24}
+LEASE_TERM_P = {24: 0.12, 36: 0.58, 39: 0.15, 48: 0.15}
+LEASE_NEW_WITHIN_YEARS = 1.26      # a lease starts on a new car: within this long of its model year going on sale, which
+                                   # is to the end of the model year's own calendar year (ASSUMED, as population.draw_ownership)
+# The annual rate (ASSUMED levels, near the averages lenders reported for 2024-25: under 7% on new cars and 11% to 12%
+# on used ones): by whether the car was new when bought, lower for a better insurance score (the household's score in
+# standard deviations, config's `score_z`, as a stand-in for credit), with lognormal noise, kept within `low` and `high`.
+LOAN_APR = dict(new=0.065, used=0.105, score=-0.30, sigma=0.15, low=0.019, high=0.24)
+# The amount borrowed as a share of the car's value on the day it was bought (ASSUMED): a median of 95%, higher for a
+# weaker score, lognormal, between 40% and 140%. Above 100% the loan carries the sales tax, fees and a previous
+# loan's unpaid balance, so the car is worth less than is owed on it from the first day.
+LOAN_TO_VALUE = dict(median=0.95, score=-0.06, sigma=0.18, low=0.40, high=1.40)
+# A lease (ASSUMED): the capitalized cost as a share of the car's value at the start, and the residual value the
+# lessor set for the end of the term, as a share of that value, by term. The lease balance runs down from the one to
+# the other like a loan with a final payment (truth.amortized_balance's `balloon`), at a rate drawn as a new car's.
+LEASE_COST = (0.94, 1.02)
+LEASE_RESIDUAL = {24: 0.62, 36: 0.55, 39: 0.53, 48: 0.47}
+# A loan is recorded as paid off at the first renewal on or after its last instalment; a few borrowers pay early, at
+# this rate a year (ASSUMED), recorded at a renewal too.
+EARLY_PAYOFF_RATE = 0.03
+# Loan/lease gap cover (ASSUMED take-up and terms, typical of the "loan/lease payoff" endorsements insurers file).
+# Offered on a financed or leased car with collision cover, and taken by the share below: more often on a lease,
+# on a newer financed car (by the car's age when it is insured) and by those who borrowed more against the car
+# (`ltv_factor` multiplies the financed share, from the first value at a loan-to-value of `ltv`'s first or less to
+# the second at its second or more: the buyers a lender or dealer tells to buy it, and the ones who claim). On a
+# total loss the company pays, it pays the lender what the loan or lease balance on the loss date exceeds the car's
+# actual cash value by, up to GAP_MAX_SHARE of that value. The deductible is not covered: the gap is measured from the
+# car's value, not from the settlement. The premium is GAP_PREMIUM_LOAD times the car's collision and comprehensive
+# premiums (a percentage load, the usual market form at 5% to 7%; not fitted to experience, so its loss ratio is
+# whatever the loans make it).
+P_GAP = dict(leased=0.35, financed_age=[0, 3, 8], financed=[0.20, 0.12, 0.04], ltv=[0.80, 1.10], ltv_factor=[0.5, 2.0])
+GAP_MAX_SHARE = 0.25
+GAP_PREMIUM_LOAD = 0.06
 # Owned vehicles dropping collision as they age, per year (shape ASSUMED). Overall about 2% of vehicles a
 # year, near the 1.9% of drivers who dropped collision or comprehensive in a 2026 consumer survey.
 DROP_PD_AGE_KNOTS = [0, 6, 10, 15, 20]
@@ -416,6 +454,37 @@ USED_CAR_VALUE_INDEX = {2021: 1.39, 2022: 1.52, 2023: 1.42, 2024: 1.31, 2025: 1.
 # value only by how far used prices have run ahead of those, and only once it is a used car (fully from a year
 # old): a new car is worth what it cost.
 NEW_VEHICLE_PRICE_LEVEL = {2019: 1.00, 2020: 1.02, 2021: 1.06, 2022: 1.16, 2023: 1.20, 2024: 1.20, 2025: 1.21, 2026: 1.22}
+# The used-car index before the calendars begin, for the value of a car on the day its loan was taken out (ASSUMED,
+# read off the same Manheim path: 1.00 through 2019, about 5% up by mid-2020 before the 2021 run-up above).
+USED_CAR_VALUE_INDEX_BEFORE = {2019: 1.00, 2020: 1.05}
+# One car against another of its model year (truth.car_factor; all ASSUMED). The value above is the model year's; a
+# particular car is worth that times its own condition factor (trim, options, condition and history: lognormal with
+# this sigma, mean 1, fixed for the car) and a mileage adjustment: MILEAGE_VALUE_PER_1000 of its value for each 1,000
+# miles its odometer stands under or over the norm for the years since it was first sold, within MILEAGE_VALUE_RANGE
+# (valuation guides adjust a car some 4% to 6% for 10,000 miles either way). A mile matters less on an older car:
+# past MILEAGE_VALUE_YEARS years in service the rate per 1,000 miles falls in proportion to the car's years, so the
+# same proportional distance from the norm moves the value as much at any age. The norm (truth.norm_miles) is
+# MILEAGE_NORM miles a year for a car's first MILEAGE_NORM_YEARS years and MILEAGE_NORM_LATE of that a year afterwards
+# (an old car is little driven). MILEAGE_NORM is TUNED to the book's own average (cars here average about 9,750 miles
+# a year), so the average adjustment is about nil; the others are ASSUMED.
+CAR_CONDITION_SIGMA = 0.10
+MILEAGE_NORM = 9_750
+MILEAGE_NORM_YEARS = 20
+MILEAGE_NORM_LATE = 0.25
+MILEAGE_VALUE_PER_1000 = 0.004
+MILEAGE_VALUE_YEARS = 5
+MILEAGE_VALUE_RANGE = (0.80, 1.20)
+# The odometer when a car joins a policy (population.equip_cars; ASSUMED). A model year is first sold over the year
+# after it goes on sale (October 1 of the year before), and a car bought before that day comes has delivery miles
+# only. Otherwise it has run the norm for its years in service, times a factor of its own: part the household's own
+# driving (its true annual mileage against the norm, to the power PRIOR_MILEAGE_OWN: the car was not always theirs),
+# part lognormal noise (PRIOR_MILEAGE_SIGMA), within PRIOR_MILEAGE_RANGE. From then on it runs the car's true annual
+# mileage. Customers report the reading rounded (ODOMETER_ROUNDING: to the nearest this many miles, with these shares).
+DELIVERY_MILES = (5, 150)
+PRIOR_MILEAGE_OWN = 0.5
+PRIOR_MILEAGE_SIGMA = 0.25
+PRIOR_MILEAGE_RANGE = (0.30, 2.00)
+ODOMETER_ROUNDING = {1_000: 0.40, 100: 0.40, 1: 0.20}
 
 # Severity medians/sigmas at the 2024 level (lognormal; TUNED to the severity targets, compared with the
 # national figures on their own definitions: see BENCHMARK in validate.py)
@@ -483,7 +552,7 @@ CRASH_DEATH_DELAY_MEAN, CRASH_DEATH_DELAY_MAX = 7.0, 30
 RIDE_ALONG_P = [0.18, 0.18, 0.10, 0.12]
 PASSENGER_DEATH_FACTOR = 0.8
 P_FILE_BELOW_DEDUCTIBLE = 0.75      # claims opened then closed without payment
-CWP = {"PD": 0.05, "BI": 0.14, "UM": 0.14, "MED": 0.05, "COLL": 0.03, "COMP": 0.04, "RENT": 0.02, "TOW": 0.02}
+CWP = {"PD": 0.05, "BI": 0.14, "UM": 0.14, "MED": 0.05, "COLL": 0.03, "COMP": 0.04, "RENT": 0.02, "TOW": 0.02, "GAP": 0.02}
 # Claims opened and closed without payment, beyond those above (ASSUMED rates). Together they bring the share
 # of closed claims without payment near the 2025 industry figures: about 45% for liability and medical
 # claims and just under 25% for collision and comprehensive (WSJ analysis of insurer filings with the NAIC).
@@ -610,6 +679,13 @@ MIN_CLAIM_PAYMENT = 25.00
 # renewal as it loses value.
 MAX_DEDUCTIBLE_SHARE = 0.50
 PREMIUM_WAIVER_UNDER = 5.00
+# The mailing address (ASSUMED; tables._mailing_zip). Nearly every household gets its mail where the cars are kept. A
+# few do not (a post office box, a second home, a student away, a relative who handles the paperwork): their mailing
+# ZIP code is another one of the area's, most of them near the garaging address (weighted by population and by
+# exp(-miles / MAILING_NEARBY_MILES)), the rest anywhere in it. It is an address only: nothing is rated on it.
+MAILING_ELSEWHERE_P = 0.03
+MAILING_NEARBY_P = 0.80
+MAILING_NEARBY_MILES = 8.0
 
 # --------------------------------------------------------------------------
 # Quotes (ASSUMED). Conversion at the market price by channel, how strongly it falls as our price rises
@@ -703,8 +779,10 @@ PERIL_DESCRIPTION = {
 COVERAGE_NAMES = {"BI": "Bodily Injury Liability", "PD": "Property Damage Liability",
                   "UM": "Uninsured/Underinsured Motorist BI", "MED": "Medical Payments",
                   "COLL": "Collision", "COMP": "Comprehensive", "RENT": "Rental Reimbursement",
-                  "TOW": "Towing and Labor"}
+                  "TOW": "Towing and Labor", "GAP": "Loan/Lease Gap"}
 COVERAGES = list(COVERAGE_NAMES)
+# Coverages priced as a percentage of other coverages' premiums, not fitted to experience (rating.premium)
+LOADED_COVERAGES = ["GAP"]
 
 
 def year_series(table: dict[int, float], years: np.ndarray) -> np.ndarray:

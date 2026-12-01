@@ -45,7 +45,7 @@ Physical damage coverage pays the cost of repair or the car’s **actual cash va
 
 ### Extras
 
-**Rental reimbursement** pays for a rental car while the insured car is being repaired, up to a daily limit and a maximum per claim. **Towing and labor** pays for a tow. **Full glass** removes the deductible for glass repairs and replacement.
+**Rental reimbursement** pays for a rental car while the insured car is being repaired, up to a daily limit and a maximum per claim. **Towing and labor** pays for a tow. **Full glass** removes the deductible for glass repairs and replacement. **Loan/lease gap** covers a financed or leased car: when it is a total loss and the loan or lease balance is more than the car is worth, it pays the lender the difference, up to a limit.
 
 <div class="in-the-data" markdown="1">
 Each `exposure` row holds the coverage terms in force for one car for a period: `exposure.bi_limit`, `exposure.pd_limit`, `exposure.um_limit`, `exposure.med_pay_limit`, `exposure.collision_deductible` and `exposure.comprehensive_deductible` (`0` when the car has no such coverage), `exposure.full_glass_coverage`, `exposure.rental_reimbursement` and `exposure.towing_and_labor`, and the premium for each coverage. On a claim, each coverage that responds is a separate **feature** in `claim_feature`, identified by `claim_feature.coverage_code`.

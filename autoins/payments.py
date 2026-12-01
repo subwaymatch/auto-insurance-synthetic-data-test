@@ -229,6 +229,17 @@ def _pick_vendor(v: pd.DataFrame, vtype: str, zi: np.ndarray, ref, r: np.random.
     return c.vendor.to_numpy()[k]
 
 
+def lenders(cfg: C.Config, v: pd.DataFrame, n: int) -> np.ndarray:
+    """The lender or lessor of each of n vehicles (a vendor index), as chosen when the car was insured: a lienholder
+    of the vendor file, the bigger ones more often. One draw per vehicle, in vehicle order, whether or not it is
+    financed (the policy records the lienholder as loss payee only while there is a loan or lease: tables.build),
+    so a car's lender does not depend on how the others are held. A total loss pays this lender (details)."""
+    R = stream(cfg.seed, "lienholder")
+    c = v[v.vendor_type == "Lienholder"]
+    cum = np.cumsum(c["size"].to_numpy())
+    return c.vendor.to_numpy()[np.searchsorted(cum, R.random(n) * cum[-1], side="right").clip(0, len(c) - 1)]
+
+
 def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray) -> np.ndarray:
     """Which person each feature pays (0, 1, ...): the same person for every coverage they claim under on one claim. An
     injury claimant is one person by their number within the claim (truth.number_claimants: the insured car's people
@@ -246,7 +257,7 @@ def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray)
 
 def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, claims: pd.DataFrame, office: np.ndarray,
             claim_zi: np.ndarray, insured_name: np.ndarray, party_name: np.ndarray, close_day: np.ndarray, emp: pd.DataFrame,
-            desks: pd.DataFrame, vend: pd.DataFrame) -> tuple[dict, np.ndarray]:
+            desks: pd.DataFrame, vend: pd.DataFrame, lender: np.ndarray) -> tuple[dict, np.ndarray]:
     """Payee, method, cheque number, clearing and approval for every payment row of `pays` (as cut off at the
     valuation date and sorted for the claim_payment table), and each claim's current adjuster.
 
@@ -258,7 +269,9 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     listed driver a feature is for (feats.injured: the driver, or a household member riding along), else the driver
     involved, or the named insured when no driver was. Uninsured motorist cover is the policy's own: its first
     claimant is the driver, paid as the insured (jointly with their attorney once one is retained), as is any of the
-    household riding along; the others are the car's other occupants. Returns (columns for the payment table, adjuster employee index per claim)."""
+    household riding along; the others are the car's other occupants. `lender`: each vehicle's lender or lessor (a
+    vendor index, by vehicle: lenders), the loss payee the policy records, paid on a total loss and under gap cover.
+    Returns (columns for the payment table, adjuster employee index per claim)."""
     R = stream(cfg.seed, "payment detail")
     V = cal.valuation_day
     nC, nF = len(claims), len(feats)
@@ -338,14 +351,11 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     early = np.isin(payee, ["Claimant and Attorney", "Insured and Attorney"]) & (p.day.to_numpy() < f.attorney_day.to_numpy()[fi])
     payee[early] = np.where(payee[early] == "Insured and Attorney", "Insured", "Claimant")
     pv[early] = -1
-    # a total loss on a financed or leased car pays its lender (claims.py decides that and the amount): one
-    # lender or lessor per car, whatever else is paid on the claim
+    # a total loss on a financed or leased car pays its lender, and so does its gap cover (claims.py decides that and
+    # the amount): the lender or lessor the policy records for the car, whatever else is paid on the claim
     lien = role == "lien"
     payee[lien] = "Lienholder"
-    car = claims.veh.to_numpy()[pc]
-    cars, first = np.unique(car[lien], return_index=True)
-    lender = _pick_vendor(vend, "Lienholder", pzi[lien][first], ref, R)
-    pv[lien] = lender[np.searchsorted(cars, car[lien])]
+    pv[lien] = np.asarray(lender)[claims.veh.to_numpy()[pc][lien]]
     ex = pk == "Expense"
     lit = f.litigated.to_numpy().astype(bool)[fi]
     # one firm of each kind per claim: the appraiser, the defense counsel on a suit, the bill review service, the

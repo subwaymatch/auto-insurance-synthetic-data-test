@@ -10,8 +10,10 @@ Payment patterns (ASSUMED, by coverage). Glass and most injury claims settle in 
 Physical damage is often paid on the first estimate and topped up by supplements; property
 damage liability may pay loss of use before the repair; injury claims sometimes get an advance;
 medical payments follow the bills. A total loss on a financed or leased car pays off the lender
-first (a leasing company, which owns the car, takes the whole settlement) and the owner gets what
-is left; a car owned outright is paid to its owner. Title and fee costs may be paid later. A few
+first (the loan's balance on the loss day, never more than the settlement; a leasing company, which
+owns the car, takes the whole settlement) and the owner gets what is left; the car's gap cover, if
+it has it, then pays the lender what the balance exceeds the car's value by, up to its limit. A car
+owned outright is paid to its owner. Title and fee costs may be paid later. A few
 payments are voided and reissued, and a few closed features reopen for a supplemental payment.
 Every feature's payments add up to its ultimate paid loss to the cent.
 """
@@ -32,7 +34,9 @@ REPORT_LAG_MEAN = {"AF_MV": 2.0, "AF_SV": 2.0, "NAF": 2.5, "PARKED": 3.0, "GLASS
 # day, 84% within 5 days, 97.5% within 90 and 99.2% within a year (CAS Loss Simulation Model Working
 # Party, Ball State University paper); the other shapes are ASSUMED.
 OPEN_LAG = {"BI": (0.80, 8.0, 0.045, 160.0), "UM": (0.78, 12.0, 0.05, 170.0), "MED": (0.90, 20.0, 0.0, 1.0),
-            "PD": (0.92, 20.0, 0.02, 90.0)}
+            "PD": (0.92, 20.0, 0.02, 90.0),
+            # gap cover is set up once the car is found a total loss and the lender has quoted its payoff (ASSUMED)
+            "GAP": (0.0, 10.0, 0.0, 1.0)}
 OPEN_LAG_SIGMA = 1.0
 OPEN_LAG_CAP = {"BI": 700, "UM": 700, "MED": 700, "PD": 1800}      # days after the accident, inside the statute
 # The formula (average) reserve set at first notice, at 2024 cost levels (ASSUMED), moved with each coverage's own
@@ -40,7 +44,8 @@ OPEN_LAG_CAP = {"BI": 700, "UM": 700, "MED": 700, "PD": 1800}      # days after 
 # limits, do not move. Property coverages' are near the average paid per claim opened, nil payments included, as
 # carriers set average reserves to be adequate in aggregate (glass separately: GLASS_FORMULA_RESERVE); injury ones
 # start low, as injury case reserves do
-FORMULA_RESERVE = {"BI": 12_000, "UM": 10_000, "MED": 1_700, "PD": 5_000, "COLL": 5_000, "COMP": 3_000, "RENT": 600, "TOW": 100}
+FORMULA_RESERVE = {"BI": 12_000, "UM": 10_000, "MED": 1_700, "PD": 5_000, "COLL": 5_000, "COMP": 3_000, "RENT": 600, "TOW": 100,
+                   "GAP": 2_500}
 RESERVE_TREND = {"BI": "BI", "UM": "BI", "MED": "BI", "PD": "PD", "COLL": "COLL", "COMP": "COMP"}
 GLASS_FORMULA_RESERVE = 900
 # precautionary injury claims and claims against an insured not at fault get a nominal reserve (ASSUMED)
@@ -48,16 +53,18 @@ NOMINAL_RESERVE = {"BI": 2_500, "PD": 750}
 # log-scale (bias, noise) of an adjuster's early estimate of ultimate. Injury estimates start at about 86% of
 # ultimate on average (exp(bias + noise^2 / 2)), so injury case incurred develops upward as claims mature
 RESERVE_ERROR = {"BI": (-0.30, 0.55), "UM": (-0.30, 0.55), "MED": (-0.10, 0.35), "PD": (0.0, 0.20),
-                 "COLL": (0.0, 0.20), "COMP": (0.0, 0.20), "RENT": (0.0, 0.20), "TOW": (0.0, 0.20)}
+                 "COLL": (0.0, 0.20), "COMP": (0.0, 0.20), "RENT": (0.0, 0.20), "TOW": (0.0, 0.20), "GAP": (0.0, 0.10)}
 EXPENSE = {"PD": (0.60, 220), "COLL": (0.80, 260), "COMP": (0.40, 120), "MED": (0.30, 150)}   # (share with expense, median)
 
 # Interim payments before the final one: (probability of a first, probability of a second)
 INTERIM_P = {"PD": (0.30, 0.10), "COLL": (0.28, 0.07), "COMP": (0.15, 0.04), "BI": (0.12, 0.0), "UM": (0.12, 0.0)}
 MED_BILLS_MEAN = 1.6                  # extra medical-payments bills beyond the first (Poisson, at most 6)
-# A financed car's loan payoff at a total loss, as a share of the settlement (ASSUMED). Above 1 the loan is
-# worth more than the car (negative equity, about a quarter of loans here): the lender takes the whole
-# settlement and gap cover, not this policy, pays the rest. A leased car's settlement all goes to the lessor.
-LOAN_PAYOFF_SHARE = (0.35, 1.20)
+# A financed car's loan payoff at a total loss is what the loan still owes on the loss day: its balance amortized
+# from the day the car was bought (truth.loan_balance; the loan itself is drawn in population.equip_cars). When the
+# loan is worth more than the settlement (negative equity) the lender takes the whole settlement, and the car's gap
+# cover, if it has it, pays the lender the rest (a GAP feature: truth.simulate). A leased car's settlement all goes
+# to the lessor.
+GAP_CLOSE_DAYS = 12                   # mean days a gap feature runs once the car is settled (ASSUMED)
 REOPEN_P = {"PD": 0.03, "COLL": 0.04, "COMP": 0.02, "BI": 0.04, "UM": 0.04, "MED": 0.05}
 VOID_P = 0.012                        # an interim payment is voided and reissued
 TAX_AND_FEES = "Tax and Fees"         # the sales tax and title fees reimbursed on a total loss (config.TOTAL_LOSS_TAX)
@@ -79,7 +86,7 @@ DCC_COVERAGES = {"BI", "UM", "MED"}
 # separate expense reserve. Where several claimants of one accident share a per-accident limit, the limit
 # left after what has been paid is shared among their open reserves whenever they would add up to more,
 # using only what is known that day (claims._share_accident_limit).
-RESERVE_REVIEW_DAYS = {"BI": 90, "UM": 90, "MED": 60, "PD": 30, "COLL": 30, "COMP": 30, "RENT": 30, "TOW": 30}
+RESERVE_REVIEW_DAYS = {"BI": 90, "UM": 90, "MED": 60, "PD": 30, "COLL": 30, "COMP": 30, "RENT": 30, "TOW": 30, "GAP": 30}
 RESERVE_PERSISTENCE = 0.75           # correlation of successive estimate errors
 MIN_RESERVE = 250                    # an open feature carries at least this, unless less is left under its limit
 RESERVE_ROUNDING = 50
@@ -123,8 +130,10 @@ class Development:
         occ = occ.copy()
         notice = occ.notice.to_numpy().astype(np.int64) if "notice" in occ else first_notice(self.cal, occ, R)
 
-        # the car's ownership at the loss (Owned, Financed or Leased) decides whether a lender is paid
-        keep = ["occ", "day", "peril", "cat", "at_fault"] + [c for c in ("ownership", "replaced_day", "tax_rate", "told") if c in occ]
+        # the car's ownership at the loss (Owned, Financed or Leased) decides whether a lender is paid, and the loan's
+        # balance that day how much
+        keep = ["occ", "day", "peril", "cat", "at_fault"] + [c for c in ("ownership", "loan_balance", "replaced_day", "tax_rate", "told")
+                                                             if c in occ]
         f = feat.merge(occ[keep].assign(notice=notice), on="occ", how="left")
         n = len(f)
         f["fid"] = self.n_feat + np.arange(n)
@@ -165,10 +174,10 @@ class Development:
         ln = R.standard_normal(n)
         peril = f.peril.to_numpy()
         total = f.total.to_numpy()
-        mean = np.select([cvg == "RENT", cvg == "TOW", cvg == "PD", (cvg == "COLL") & total, cvg == "COLL", peril == "GLASS",
-                          peril == "THEFT_TOTAL", f.cat.to_numpy() >= 0, cvg == "COMP", cvg == "MED"],
-                         [35, 8, 32, 34, 24, 6, 18, 28, 16, 80], default=0.0)
-        dur = mean * g + 30 * ((peril == "THEFT_TOTAL") & (cvg != "TOW"))
+        mean = np.select([cvg == "RENT", cvg == "TOW", cvg == "GAP", cvg == "PD", (cvg == "COLL") & total, cvg == "COLL",
+                          peril == "GLASS", peril == "THEFT_TOTAL", f.cat.to_numpy() >= 0, cvg == "COMP", cvg == "MED"],
+                         [35, 8, GAP_CLOSE_DAYS, 32, 34, 24, 6, 18, 28, 16, 80], default=0.0)
+        dur = mean * g + 30 * ((peril == "THEFT_TOTAL") & ~np.isin(cvg, ["TOW", "GAP"]))
         # a rental is paid once the car is returned: the days it was kept after the loss, then the invoice (2 to about
         # 10 days)
         rent_days = np.nan_to_num(f["rent_days"].to_numpy(dtype=float)) if "rent_days" in f else np.zeros(n)
@@ -180,6 +189,16 @@ class Development:
         dur = np.where(~injury & f.cwp.to_numpy(), 14 * g, dur)
         dur = np.maximum(dur, 1).astype(int)
         f["close_day"] = self.cal.spread_business(f.open_day.to_numpy() + dur, R.random(n))      # files are closed on business days
+        # gap cover is settled once the car is: what the lender is left short is known when the settlement is paid, so
+        # nothing is paid on it before the day after the car's own feature closes
+        gap = np.flatnonzero(cvg == "GAP")
+        if len(gap):
+            car = f[np.isin(cvg, ["COLL", "COMP"]) & f.total.to_numpy().astype(bool)].groupby("occ").close_day.max()
+            after = f.occ.iloc[gap].map(car).fillna(-10 ** 9).to_numpy().astype(np.int64) + 1
+            pay_from, close = f["pay_from"].to_numpy().copy(), f["close_day"].to_numpy().copy()
+            pay_from[gap] = after
+            close[gap] = self.cal.next_business(np.maximum(close[gap], after + 2 + np.floor(3 * g[gap]).astype(np.int64)))
+            f["pay_from"], f["close_day"] = pay_from, close
 
         f = _injury_detail(f, self.cal, self.R2)          # may move a litigated feature's close later
         pays, f = _schedule(f, R, self.cal)
@@ -196,7 +215,8 @@ class Development:
                                                   day=f.day.to_numpy()[rent], days=rent_days[rent])))
         self.reserves.append(_reserve_history(f, pays, self.cal, self.R2))
         self.occs.append(occ)
-        self.feats.append(f.drop(columns=["notice", "at_fault"] + [c for c in ("replaced_day", "tax_rate", "told") if c in f]))
+        self.feats.append(f.drop(columns=["notice", "at_fault"] + [c for c in ("loan_balance", "replaced_day", "tax_rate", "told")
+                                                                    if c in f]))
         self.pays.append(pays)
         return occ
 
@@ -593,11 +613,12 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     k = np.where(cvg == "MED", np.minimum(R.poisson(MED_BILLS_MEAN, n), 6), k)
     k = np.where(total | (peril == "GLASS"), 0, k)
     k = np.where(has, np.minimum(k, np.maximum(main // 5_000 - 1, 0)), 0)      # at least ~$50 a payment
-    # a total loss on a financed or leased car pays off the lender (the ownership at the loss, from the vehicle)
+    # a total loss on a financed or leased car pays off the lender (the ownership at the loss, from the vehicle), and
+    # what its gap cover pays is the lender's too
     loan = f["ownership"].to_numpy() if "ownership" in f else np.full(n, "Owned")
+    gap = cvg == "GAP"
     R.random(n)        # (once drew whether a lender was paid; still drawn so the draws after it do not move)
-    split = has & total & (loan != "Owned")
-    leased = split & (loan == "Leased")
+    split = has & ((total & (loan != "Owned")) | gap)
     u_cost = R.random(n)                                             # how the replacement's price compares (below)
 
     # interim payments: physical damage is paid early on the estimate, injury advances mid-way, bills throughout
@@ -653,13 +674,20 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     crumb = main - np.bincount(i, int_cents, n).astype(np.int64) < least
     int_cents = np.where(crumb[i], 0, int_cents)
     fin_cents = main - np.bincount(i, int_cents, n).astype(np.int64)
-    # the lender's payoff and the owner's balance go out on the settlement day. The payoff is the loan balance,
-    # never more than the settlement; a lessor owns the car and takes all of it. When the lender takes the whole
-    # settlement its payment is the final one
-    owed = np.where(loan == "Leased", 1.0, np.minimum(R.uniform(*LOAN_PAYOFF_SHARE, n), 1.0))
-    lien = np.where(split, np.minimum(np.ceil(fin_cents * owed), fin_cents), 0).astype(np.int64)    # at least a cent
+    # the lender's payoff and the owner's balance go out on the settlement day. The payoff is the loan balance on the
+    # loss day (`loan_balance`, from simulate; at least the smallest payment, or the car counts as owned), never more
+    # than the settlement; a lessor owns the car and takes all of it, as a lender does where no balance is given, and
+    # gap cover is all the lender's. When the lender takes the whole settlement its payment is the final one
+    R.uniform(0.35, 1.20, n)        # (once the payoff as an assumed share of the settlement; still drawn, as above)
+    owed = np.round(f["loan_balance"].fillna(np.inf).to_numpy(dtype=float) * 100) if "loan_balance" in f else np.full(n, np.inf)
+    owed = np.where((loan == "Leased") | gap, np.inf, owed)
+    lien = np.where(split, np.minimum(owed, fin_cents), 0).astype(np.int64)
     lien = np.where(split & (fin_cents - lien < least), fin_cents, lien)        # and no balance of a few dollars to the owner
     lien_txn = np.where(split & (lien == fin_cents), "Final Payment", "Partial Payment")
+    # a supplement after a reopening goes first to a lender the settlement left short (a lessor takes all of it), the
+    # rest to the owner; neither is paid a few dollars (they go with the other's part)
+    short = np.where(split & ~gap, np.clip(owed - lien, 0, supp), 0).astype(np.int64)
+    short = np.where(short < least, 0, np.where(supp - short < least, supp, short))
 
     legs = [
         _legs(i, interim_day, int_cents, "Partial Payment", ref=np.arange(len(i))),
@@ -668,8 +696,8 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
         # the tax and fees go to the insured, who paid them, whoever took the settlement (a lender, a lessor)
         _legs(np.flatnonzero(taxed), tax_day[taxed], tax_cents[taxed], TAX_AND_FEES),
         # a leased car's whole settlement goes to the leasing company: any supplement too
-        _legs(np.flatnonzero(reopen), supp_day[reopen], supp[reopen], "Supplemental Payment",
-              role=np.where(leased[reopen], "lien", "")),
+        _legs(np.flatnonzero(short > 0), supp_day[short > 0], short[short > 0], "Supplemental Payment", role="lien"),
+        _legs(np.flatnonzero(supp > short), supp_day[supp > short], (supp - short)[supp > short], "Supplemental Payment"),
     ]
     # voided and reissued interim payments (net zero)
     # (before the settlement day: the reissue is not a second payment on the day the settlement goes out)

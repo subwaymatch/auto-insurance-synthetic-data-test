@@ -33,7 +33,7 @@ summary = """One row for each coverage claimed on a claim, with a separate row f
 claim_feature_id = "Primary key. Numbered in the order features were opened."
 claim_id = "The claim the feature belongs to."
 feature_number = "The claim number plus a two-digit suffix in the order features were opened on the claim, for example `24-0022944-02`."
-coverage_code = "`BI` (bodily injury liability), `PD` (property damage liability), `UM` (uninsured/underinsured motorist bodily injury), `MED` (medical payments), `COLL` (collision), `COMP` (comprehensive), `RENT` (rental reimbursement) or `TOW` (towing and labor)."
+coverage_code = "`BI` (bodily injury liability), `PD` (property damage liability), `UM` (uninsured/underinsured motorist bodily injury), `MED` (medical payments), `COLL` (collision), `COMP` (comprehensive), `RENT` (rental reimbursement), `TOW` (towing and labor) or `GAP` (loan/lease gap: on a total loss the company pays, what the loan or lease balance on the loss date exceeds the car's value by, up to 25% of that value, paid to the lienholder once the car itself is settled)."
 um_uim_type = "For `UM` features: `Uninsured` (the at-fault driver had no insurance or could not be identified) or `Underinsured` (their limit was too low). Blank for other coverages."
 claimant_number = "The injured person on a `BI`, `UM` or `MED` feature, numbered from 1 within the claim; each claimant is a separate feature. Always 1 for other coverages. The number identifies the person across the claim's injury coverages, so `(claim_id, claimant_number)` is one person: the insured car's people come first (claimant 1 is the driver, household members riding along, when they have a claim, are 2 and up, then the car's other occupants), so a driver's `MED` and `UM` features share a number, and `BI` claimants, people outside the car, are numbered after them. Numbers can skip a claimant who has no claim under this coverage or has not yet presented one."
 injured_driver_id = "On the policy's own people's features (medical payments, and uninsured or underinsured motorist claims by the driver or a household member riding along), the listed driver the feature is for: the driver at the wheel, or another listed driver of the household in the car. Blank on all other features, including bodily injury claimants and passengers who are not listed drivers."
@@ -60,7 +60,7 @@ payment_date = "Date the payment was issued or the recovery received, always a b
 payment_type = "`Loss`, `Expense`, `Salvage Recovery` (proceeds from selling a total-loss wreck) or `Subrogation Recovery` (money recovered from the at-fault party's insurer)."
 transaction_type = "For `Loss`: `Partial Payment` (an interim payment before the settlement, and the lienholder's payoff on a total loss when the owner is paid a balance the same day), `Final Payment` (completes the settlement), `Tax and Fees` (the sales tax and the title and transfer fees on a total loss, reimbursed to an insured who bought another vehicle within 30 days of the settlement, as 215 ILCS 5/154.9 requires: paid after the settlement, on proof of the purchase, and on top of the car's value), `Supplemental Payment` (after a reopening), `Void`, `Reissue` (a new check for a voided one: lost or misdirected within weeks, or never cashed and stale after six months) or `Unclaimed Property Remittance` (a check never cashed, voided and paid over to the State Treasurer three years on). For `Expense`: `DCC Expense` (defense and cost containment) or `A&O Expense` (adjusting and other). For recoveries: `Recovery`."
 amount = "Dollars, signed. Positive for payments and reissues; negative for voids and recoveries (money coming in). No loss payment is under $25: a physical damage loss that exceeds its deductible by less is closed without payment, and an interim payment that small is paid with the settlement. A feature's `Loss` rows add up to its paid loss. Dropping only the `Void` rows double counts voided payments."
-payee_type = "Who is paid: `Insured`, `Insured and Attorney` (the policy's own driver or household member on an uninsured motorist claim, jointly with their attorney from the day the attorney is retained), `Claimant`, `Claimant and Attorney` (a joint check, from the day the attorney is retained), `Vendor` (for medical payments, the medical provider), `Lienholder` (the lender or leasing company on a total loss of a financed or leased car) `Other Insurer` or `State Treasurer` (an uncashed check remitted as unclaimed property). On recoveries it is who paid the company: `Vendor` (a salvage auction) or `Other Insurer`."
+payee_type = "Who is paid: `Insured`, `Insured and Attorney` (the policy's own driver or household member on an uninsured motorist claim, jointly with their attorney from the day the attorney is retained), `Claimant`, `Claimant and Attorney` (a joint check, from the day the attorney is retained), `Vendor` (for medical payments, the medical provider), `Lienholder` (the lender or leasing company named on the vehicle, `insured_vehicle.lienholder_vendor_id`: on a total loss of a financed car it is paid the loan's balance on the loss date, never more than the settlement, and the owner the rest; a leasing company takes the whole settlement; gap cover pays it too), `Other Insurer` or `State Treasurer` (an uncashed check remitted as unclaimed property). On recoveries it is who paid the company: `Vendor` (a salvage auction) or `Other Insurer`."
 payee_name = "The name on the payment: the named insured on the payment date (or, on medical payments and uninsured motorist claims, the listed driver injured), the claimant, the claimant or insured and their law firm jointly, or the vendor. A payment due to someone who has died is made out to `Estate of` that person, always by check: a listed driver from the day after the death, and a claimant on a `Fatality` feature on every payment."
 vendor_id = "The vendor paid or recovered from, including the law firm on a joint payment, the lienholder, the other insurer and the State Treasurer. Blank for payments to the insured or to a claimant alone."
 payment_method = "`Check`, `EFT` (electronic funds transfer) or `Deposit` (a recovery received). A voided payment, its void and its reissue are always checks; a remittance to the State Treasurer is an EFT."
@@ -115,10 +115,10 @@ in_network = "`Y` for body shops (about 35%) and glass vendors (about 60%) in th
 
 [coverage]
 grain = "Coverage"
-summary = """The eight coverages a claim feature can be under, by the code `claim_feature.coverage_code` and the answer key's `unreported_claim.coverage_code` carry. Bodily injury, property damage, uninsured motorist and medical payments are policy-level liability and injury coverages; collision, comprehensive, rental and towing cover the insured car."""
+summary = """The nine coverages a claim feature can be under, by the code `claim_feature.coverage_code` and the answer key's `unreported_claim.coverage_code` carry. Bodily injury, property damage, uninsured motorist and medical payments are policy-level liability and injury coverages; collision, comprehensive, rental, towing and loan/lease gap cover the insured car."""
 
 [coverage.columns]
-coverage_code = "Primary key. `BI`, `PD`, `UM`, `MED`, `COLL`, `COMP`, `RENT` or `TOW`."
+coverage_code = "Primary key. `BI`, `PD`, `UM`, `MED`, `COLL`, `COMP`, `RENT`, `TOW` or `GAP`."
 coverage_name = "The coverage's name, as on the policy."
 
 [cause_of_loss]
@@ -244,17 +244,24 @@ expected_loss_coll = "Expected collision loss, in dollars, after the deductible 
 expected_loss_comp = "Expected comprehensive loss, in dollars, after the deductibles and net of expected salvage, leaving out catastrophe events. 0 without comprehensive cover."
 expected_loss_rent = "Expected rental reimbursement loss, in dollars, within the daily and per-claim limits. 0 without the cover."
 expected_loss_tow = "Expected towing and labor loss, in dollars, within the towing limit. 0 without the cover."
-expected_loss_total = "Sum of the eight coverages, rounded on its own, so it can differ from the sum of the rounded columns by a few cents. Coverage premiums in `exposure` are full-term rates: scale them by the row's earned days over its term's days before comparing coverage by coverage."
+expected_loss_gap = "Expected loan/lease gap loss, in dollars: the expected number of total losses the company pays times what the loan or lease balance exceeds the car's value by around the middle of the row's period, up to 25% of the value. 0 without the cover, and for a car whose loan is worth less than the car."
+expected_loss_total = "Sum of the nine coverages, rounded on its own, so it can differ from the sum of the rounded columns by a few cents. Coverage premiums in `exposure` are full-term rates: scale them by the row's earned days over its term's days before comparing coverage by coverage."
 true_annual_mileage = "Miles the vehicle was actually driven a year during the row, which drives its true claim frequency; `exposure.rated_annual_mileage` is what the customer reported. A move or a new main driver changes it on a new row."
 
 [insured_vehicle_truth]
 grain = "Insured vehicle"
-summary = """Each vehicle's true annual mileage and whether it belongs to the Kia and Hyundai theft-wave group."""
+summary = """Each vehicle's true annual mileage, whether it belongs to the Kia and Hyundai theft-wave group, its condition factor, and the loan or lease behind its lienholder: the insurer records who the lender is, not what is owed. The loan columns are filled for the cars financed or leased at their latest status (those with an `insured_vehicle.lienholder_vendor_id`) and blank for the rest."""
 
 [insured_vehicle_truth.columns]
 insured_vehicle_id = "Primary key, and the `insured_vehicle` described."
 true_annual_mileage = "Miles the vehicle is actually driven a year at its latest status (as `insured_vehicle.annual_mileage`), which drives its true claim frequency; `exposure_truth.true_annual_mileage` has it for each period. `insured_vehicle.annual_mileage` is the customer's report: this figure understated (by about 10% for the typical car), rounded to 500 and held between 1,000 and 30,000."
 kia_hyundai_theft_exposure = "`Y` for a Kia or Hyundai of model year 2011 to 2021, not electric, built without an immobiliser (`insured_vehicle.anti_theft_device` = `N`): the steel-key, turn-to-start cars the theft wave targeted. Their vehicle theft rate is multiplied by a yearly factor peaking at 6 in 2023. Students can rebuild the flag from `vehicle_model_year` and `insured_vehicle.anti_theft_device`; make and model year alone over-count it, since many of those series offered or fitted an immobiliser."
+condition_factor = "The car's own factor on its model year's value: condition, trim, options and history, fixed for the car (about 1 on average, mostly between 0.8 and 1.2). `exposure.vehicle_value` is the model year's value times this and a mileage adjustment."
+loan_start_date = "Day the loan or lease began: the day the household bought the car, never before its model year went on sale (October 1 of the year before). It is the vehicle's `added_date`, or earlier than the policy's inception."
+loan_term_months = "Term in months: 36, 48, 60, 72 or 84 for a loan (69 on average when taken out), 24, 36, 39 or 48 for a lease. One installment falls due each month from the start, on the same day of the month."
+loan_apr_pct = "Annual interest rate in percent, to two decimals (1.9 to 24): lower on a car bought new and for a better insurance score."
+loan_original_amount = "Dollars borrowed (a lease's capitalized cost), a share of the car's value the day it was bought: 40% to 140% for a loan, so some loans are worth more than the car from the first day."
+loan_balloon_amount = "Dollars still owed after the last installment: `0` for a loan, the residual value for a lease. The balance after k installments of a term of n months at monthly rate i = `loan_apr_pct` / 1200 is A(1+i)^k - P((1+i)^k - 1)/i, with A the amount, B this balloon and P = (A - B(1+i)^-n) i / (1 - (1+i)^-n); k counts whole months completed since `loan_start_date`. A total loss pays the lienholder that balance on the loss date, never more than the settlement."
 
 [location_truth]
 grain = "ZIP code"
@@ -296,7 +303,7 @@ unreported_claim_id = "Primary key. A row number that does not link to `claim`."
 policy_id = "The policy the loss falls under."
 exposure_id = "The exposure row (vehicle and endorsement period) in force at the loss."
 insured_vehicle_id = "The insured vehicle involved."
-coverage_code = "The coverage claimed: `BI`, `PD`, `UM`, `MED`, `COLL`, `COMP`, `RENT` or `TOW`, as in `claim_feature.coverage_code`."
+coverage_code = "The coverage claimed: `BI`, `PD`, `UM`, `MED`, `COLL`, `COMP`, `RENT`, `TOW` or `GAP`, as in `claim_feature.coverage_code`."
 cause_of_loss = "Cause code, as in `claim.cause_of_loss`, for example `AF_MV` or `GLASS`."
 loss_date = "Date of the loss, on or before the valuation date. Rows with the same `exposure_id`, `loss_date` and `cause_of_loss` are normally one loss, and may match a claim already in `claim`."
 eventual_report_date = "Date the feature is opened, after the valuation date; sometimes more than a year after the loss for injury claims. On a claim already in `claim`, it is later than that claim's `report_date`."

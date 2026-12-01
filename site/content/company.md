@@ -62,6 +62,7 @@ A Lakefront policy covers the household’s cars and drivers for six months (abo
 | Comprehensive | Deductible of $100, $250, $500 or $1,000, with optional full glass cover (no deductible for glass) |
 | Rental reimbursement | A daily limit and a per-claim maximum |
 | Towing and labor | Towing after a crash |
+| Loan/lease gap | On a financed or leased car with collision: on a total loss, what the loan or lease balance exceeds the car’s value by, up to 25% of the value, paid to the lender |
 
 [How auto insurance works](/auto-insurance/#coverages) explains what each coverage pays for.
 

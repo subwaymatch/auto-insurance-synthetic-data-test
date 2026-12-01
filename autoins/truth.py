@@ -72,16 +72,131 @@ def driver_multiplier(drv: pd.DataFrame, day, cal: Calendar) -> np.ndarray:
     return f * drv.latent.to_numpy()
 
 
-def actual_cash_value(msrp, model_year, day, cal: Calendar, level_day=None) -> np.ndarray:
+def used_car_level(cal: Calendar, day) -> np.ndarray:
+    """The used-car price level on `day` (config.USED_CAR_VALUE_INDEX): the calendar's inside the extract; before it,
+    the same index read back through config.USED_CAR_VALUE_INDEX_BEFORE (a loan taken out in 2019 financed a car at
+    2019's prices). The two meet on the first day."""
+    day = np.asarray(day)
+    table = {**C.USED_CAR_VALUE_INDEX_BEFORE, **C.USED_CAR_VALUE_INDEX}
+    years = np.array(sorted(table))
+    past = np.interp(cal.year_frac(day), years + 0.5, [table[y] for y in years])
+    return np.where(day >= 0, cal.used_car[np.clip(day, 0, cal.horizon)], past)
+
+
+def actual_cash_value(msrp, model_year, day, cal: Calendar, level_day=None, factor=1.0, history: bool = False) -> np.ndarray:
     """What a car is worth on `day` (config.RESIDUAL_VALUE), at the used-car prices of `level_day` (default: the
-    same day)."""
+    same day). `factor`: the particular car's own factor on its model year's value (car_factor: its condition and
+    its odometer); without it, the value is the model year's. `history`: price a day before the extract at the
+    used-car prices of its own time (used_car_level), not at the first day's."""
     age = (cal.year_frac(day) - np.asarray(model_year) + 0.5).clip(0)
     resid = np.exp(np.interp(age, C.RESIDUAL_VALUE_AGE, np.log(C.RESIDUAL_VALUE)))
-    level = cal.used_car[np.clip(day if level_day is None else level_day, 0, cal.horizon)]
+    at = day if level_day is None else level_day
+    level = used_car_level(cal, at) if history else cal.used_car[np.clip(at, 0, cal.horizon)]
     # the used-car market against the new-car prices the model year was sold at, felt fully from a year old
     new = np.interp(model_year, list(C.NEW_VEHICLE_PRICE_LEVEL), list(C.NEW_VEHICLE_PRICE_LEVEL.values()))
     level = 1 + (level / new - 1) * np.minimum(age, 1.0)
-    return np.maximum(np.asarray(msrp) * np.minimum(resid * level, C.NEW_VALUE_CAP), C.MIN_VEHICLE_VALUE)
+    return np.maximum(np.asarray(msrp) * np.minimum(resid * level, C.NEW_VALUE_CAP) * factor, C.MIN_VEHICLE_VALUE)
+
+
+# ---------------------------------------------------------------------------- one car against its model year
+# The columns a vehicle carries for its own value (population.equip_cars): `condition` (its condition factor),
+# `service_day` (the day it was first sold), and its odometer: `odo_at` miles on `odo_day`, the day it joined the
+# policy or the day its annual mileage last changed (simulate._redraw_mileage moves both), running on at `true_miles`.
+VALUE_COLUMNS = ["msrp", "model_year", "condition", "service_day", "odo_at", "odo_day", "true_miles"]
+
+
+def norm_miles(years_in_service) -> np.ndarray:
+    """The miles a car is expected to have run so many years after it was first sold (config.MILEAGE_NORM): the norm
+    a year for its first MILEAGE_NORM_YEARS years, a fraction of it a year from then on."""
+    years = np.maximum(np.asarray(years_in_service, dtype=float), 0.0)
+    return C.MILEAGE_NORM * (np.minimum(years, C.MILEAGE_NORM_YEARS)
+                             + C.MILEAGE_NORM_LATE * np.maximum(years - C.MILEAGE_NORM_YEARS, 0.0))
+
+
+def odometer(v, V, day) -> np.ndarray:
+    """Each car's odometer reading on `day`: its reading on its reference day plus the miles driven since at its
+    true annual mileage; before the reference day, the share of that reading it had run up by then, as the norm
+    builds up from the day it was first sold. `v`: the vehicle columns (VALUE_COLUMNS), `V`: which vehicles."""
+    day = np.asarray(day, dtype=float)
+    at, ref, first = v["odo_at"][V], v["odo_day"][V], v["service_day"][V]
+    earlier = at * np.clip(norm_miles((day - first) / 365.25) / np.maximum(norm_miles((ref - first) / 365.25), 1.0), 0.0, 1.0)
+    return np.where(day >= ref, at + v["true_miles"][V] * (day - ref) / 365.25, earlier)
+
+
+def mileage_factor(miles, years_in_service) -> np.ndarray:
+    """The mileage adjustment to a car's value (config.MILEAGE_*): a share of its value for every 1,000 miles its
+    odometer stands under (worth more) or over (worth less) the norm for the years since it was first sold; the
+    share for each 1,000 miles is smaller on a car past config.MILEAGE_VALUE_YEARS years, in proportion."""
+    years = np.asarray(years_in_service, dtype=float)
+    over = (np.asarray(miles, dtype=float) - norm_miles(years)) / 1000
+    rate = C.MILEAGE_VALUE_PER_1000 * np.minimum(1.0, C.MILEAGE_VALUE_YEARS / np.maximum(years, 1e-9))
+    return np.clip(1 - rate * over, *C.MILEAGE_VALUE_RANGE)
+
+
+def car_factor(v, V, day) -> np.ndarray:
+    """What each car is worth on `day` against its model year's value: its condition factor times the mileage
+    adjustment for its odometer that day. Two cars of one model year are not worth the same."""
+    years = np.maximum(np.asarray(day, dtype=float) - v["service_day"][V], 0.0) / 365.25
+    return v["condition"][V] * mileage_factor(odometer(v, V, day), years)
+
+
+def car_value(v, V, day, cal: Calendar, level_day=None, off: int = 0, history: bool = False) -> np.ndarray:
+    """The actual cash value of the particular cars V on `day`: the model year's value (actual_cash_value) times the
+    car's own factor. Everything that values a car uses this: the value on its exposure rows, a total-loss
+    settlement, the expected losses, and the deductibles worth insuring over. `off`: how many days `day` runs ahead of
+    the vehicle columns' day numbers (the warm-up's calendar begins earlier)."""
+    return actual_cash_value(v["msrp"][V], v["model_year"][V], day, cal, level_day,
+                             factor=car_factor(v, V, np.asarray(day) - off), history=history)
+
+
+# ---------------------------------------------------------------------------- loans, leases and gap cover
+NO_LOAN = -10 ** 9          # the loan start of a car bought without one
+
+
+def amortized_balance(amount, apr, term_months, months_paid, balloon=0.0) -> np.ndarray:
+    """What is still owed on a loan of `amount` at `apr` a year, repaid in `term_months` equal monthly instalments,
+    after `months_paid` of them: the standard amortization formula, amount (1 + i)^k - payment ((1 + i)^k - 1) / i
+    with i the monthly rate and the payment the one that leaves `balloon` owing after the last instalment (nothing
+    for a loan; a lease's residual value). Without interest the balance falls evenly. The full amount is owed until
+    the first instalment, and the balloon (or nothing) from the last one on. To the cent."""
+    amount, apr, n, balloon = (np.asarray(x, dtype=float) for x in (amount, apr, term_months, balloon))
+    n = np.maximum(n, 1.0)
+    k = np.clip(np.asarray(months_paid, dtype=float), 0.0, n)
+    i = np.where(apr > 0, apr / 12, 1.0)                      # (1.0: a stand-in where there is no interest)
+    grow_n, grow_k = (1 + i) ** n, (1 + i) ** k
+    payment = (amount - balloon / grow_n) * i / (1 - 1 / grow_n)
+    owed = np.where(apr > 0, amount * grow_k - payment * (grow_k - 1) / i, amount - (amount - balloon) * k / n)
+    return np.round(np.maximum(owed, 0.0), 2)
+
+
+def months_later(cal: Calendar, day, months) -> np.ndarray:
+    """The first day on which `months` whole months are completed since `day` (refdata.completed_months): the same
+    day of the month, or the 1st of the month after when that month is too short."""
+    d = cal.date(np.asarray(day)).astype("M8[D]")
+    m = d.astype("M8[M]") + np.asarray(months).astype("timedelta64[M]")
+    dom = (d - d.astype("M8[M]").astype("M8[D]")).astype(np.int64)
+    length = ((m + np.timedelta64(1, "M")).astype("M8[D]") - m.astype("M8[D]")).astype(np.int64)
+    return ((m.astype("M8[D]") + np.minimum(dom, length).astype("timedelta64[D]")) - cal.start.astype("M8[D]")).astype(np.int64)
+
+
+def loan_balance(v, V, day, cal: Calendar, off: int = 0) -> np.ndarray:
+    """What each car's lender or lessor is owed on `day`: the amortized balance of its loan or lease after the
+    instalments due by then (one a month from the day it was taken out), nothing for a car owned outright. `v`: the
+    vehicle columns, `V`: which vehicles; `off`: how many days `day` runs ahead of their day numbers (the warm-up)."""
+    day = np.asarray(day)
+    start = v["loan_start"][V]
+    has = (start > NO_LOAN) & (v["ownership"][V] != "Owned")
+    paid = cal.months_since(day, np.where(has, start + off, day))
+    return np.where(has, amortized_balance(v["loan_amount"][V], v["loan_apr"][V], v["loan_months"][V], paid, v["loan_balloon"][V]), 0.0)
+
+
+def gap_shortfall(balance, value) -> np.ndarray:
+    """What loan/lease gap cover pays on a total loss (config.GAP_MAX_SHARE): the loan or lease balance less the
+    car's actual cash value, up to a share of that value; nothing when that comes to less than the least a claim
+    pays. The deductible is the insured's own: the gap is measured from the car's value, not from the settlement."""
+    value = np.asarray(value, dtype=float)
+    short = np.round(np.minimum(np.asarray(balance, dtype=float) - value, C.GAP_MAX_SHARE * value), 2)
+    return np.where(short < C.MIN_CLAIM_PAYMENT, 0.0, short)
 
 
 def sales_tax_rate(region) -> np.ndarray:
@@ -383,9 +498,11 @@ def set_window(c: dict, cal: Calendar, s: np.ndarray, x: np.ndarray) -> None:
         c["expo"][k] = c["expo"][k] * c["nc"]
 
 
-def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarray, cost_day=None) -> dict:
+def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarray, cost_day=None, day_offset: int = 0) -> dict:
     """Everything needed to price or simulate vehicles V over the window [s, x).
-    cost_day fixes the cost level (used when fitting the rating plan); default is the window midpoint."""
+    cost_day fixes the cost level (used when fitting the rating plan); default is the window midpoint.
+    day_offset: how many days this calendar's day numbers run ahead of the vehicles' own (the warm-up's calendar
+    begins earlier: simulate._warm_up), for what is dated on the vehicle (its odometer, its loan)."""
     v, p, zt = st.v, st.p, st.zt
     pol = v["pol"][V]
     zi = v["zi"][V]
@@ -452,7 +569,9 @@ def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarr
     c["comp_ded"] = np.array(C.COMP_DEDUCTIBLES)[v["comp_ded_opt"][V]]
     c["glass_ded"] = np.where(v["full_glass"][V], 0, c["comp_ded"])
     c["has_rent"], c["rent_opt"], c["has_tow"] = v["has_rent"][V], v["rent_opt"][V], v["has_tow"][V]
-    c["acv"] = actual_cash_value(v["msrp"][V], v["model_year"][V], mid, cal, level_day=cost)
+    # the particular car's value (its condition and odometer), and what its lender is owed, at the window's midpoint
+    c["acv"] = car_value(v, V, mid, cal, level_day=cost, off=day_offset)
+    c["has_gap"], c["balance"], c["off"] = v["has_gap"][V], loan_balance(v, V, mid, cal, day_offset), day_offset
     age = (cal.year_frac(mid) - v["model_year"][V] + 0.5).clip(0)
     c["repair"] = (v["msrp"][V] / 32_000) ** 0.5 * np.where(adas, 1.12, 1.0) * np.where(v["segment"][V] == "ev", 1.15, 1.0) \
         * np.clip(1.05 - 0.012 * age, 0.80, 1.05)
@@ -493,6 +612,7 @@ def expected(c: dict, cal: Calendar) -> dict:
     coll = np.zeros(c["n"])
     tow_back = {}                                  # expected tows recovered by subrogation, per peril
     rentals = np.zeros((c["n"], 2))                # expected paid repairs and total losses that lead to a rental
+    totals = np.zeros(c["n"])                      # expected total losses the company pays (gap cover follows them)
     acv, ded, rep = col(c["acv"]), col(c["coll_ded"]), col(c["repair"])
     for k in DRIVING_PERILS:
         _, paid, total = collision(ZG, C.COLL_PERIL_SEV[k], rep, t["COLL"], acv, ded)
@@ -509,6 +629,7 @@ def expected(c: dict, cal: Calendar) -> dict:
         # recovered with the collision payment: the share of filed claims subrogated (NAF: only an insured other driver)
         recovered = C.P_SUBROGATION.get(k, 0.0) * MEAN_SUBRO * (C.P_FILE_COLL[k] * (1 - c["p_un"]) / filed if k == "NAF" else 1.0)
         rentals += (paid_n * (1 - recovered))[:, None] * np.stack([((paid > 0) & ~total).mean(1), ((paid > 0) & total).mean(1)], axis=1)
+        totals += c["has_coll"] * paid_n * ((paid > 0) & total).mean(1)
         tow_back[k] = c["has_coll"] * n[k] * C.P_FILE_COLL[k] * (1 - c["p_un"] if k == "NAF" else 1.0) * (1 - C.CWP["COLL"]) * (paid > 0).mean(1) \
             * C.P_SUBROGATION.get(k, 0.0) * MEAN_SUBRO
     E["COLL"] = c["has_coll"] * coll
@@ -523,11 +644,14 @@ def expected(c: dict, cal: Calendar) -> dict:
         if k != "GLASS":
             rentals += (n[k] * (1 - C.CWP["COMP"]))[:, None] * np.stack(
                 [((paid > 0) & ~total).mean(1), ((paid > 0) & total).mean(1)], axis=1)
+            totals += c["has_comp"] * n[k] * (1 - C.CWP["COMP"]) * ((paid > 0) & total).mean(1)
     E["COMP"] = c["has_comp"] * comp
     per_rental = RENTAL_MEAN[c["rent_opt"]]
     E["RENT"] = c["has_rent"] * C.RENTAL_USE_P * (1 - C.CWP["RENT"]) * (rentals * per_rental).sum(1)
     E["TOW"] = c["has_tow"] * (1 - C.CWP["TOW"]) * TOW_MEAN \
         * sum(n[k] * q - tow_back.get(k, 0.0) * q for k, q in C.TOW_P.items() if k in n)     # catastrophes aside
+    # gap cover: the shortfall as it stands at the window's midpoint, on each total loss the company pays
+    E["GAP"] = c["has_gap"] * (1 - C.CWP["GAP"]) * gap_shortfall(c["balance"], c["acv"]) * totals
     return E
 
 
@@ -696,6 +820,20 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         add(cov, ids[o], gross, paid, cwp, claimant=claimant, um_type="Uninsured" if cov == "UM" else "",
             cap=pp[o], room=pa[o], death=death, injured=injured)
 
+    def gap(ids, vi, day, paid_total):
+        """Loan/lease gap cover (config.GAP_*): on a total loss the company pays (`paid_total`), what the car's loan or
+        lease balance on the loss day exceeds its value by, up to a share of that value. It all goes to the lender
+        (claims._schedule), who has by then taken the whole settlement."""
+        m = np.flatnonzero(paid_total & c["has_gap"][vi])
+        if len(m) == 0:
+            return
+        owed = loan_balance(st.v, c["V"][vi[m]], day[m], cal, c.get("off", 0))
+        value = c["acv"][vi[m]]
+        short = gap_shortfall(owed, value)
+        hit = short > 0
+        add("GAP", ids[m][hit], (owed - value)[hit], short[hit], rng.random(int(hit.sum())) < C.CWP["GAP"],
+            cap=(C.GAP_MAX_SHARE * value)[hit])
+
     def collision_features(peril, ids, vi, day, file_p, subro_p, no_rental=None):
         # the damage to the insured car happens whether or not anyone claims it from us
         z = sev(ids, "COLL")
@@ -713,6 +851,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         subro = share * (paid - salvage)
         add("COLL", ids[keep], gross[keep], paid[keep], cwp[keep], total=paid_total[keep], salvage=salvage[keep],
             subro=subro[keep], retained=retained[keep], cap=np.maximum(c["acv"][vi] - c["coll_ded"][vi], 0.0)[keep])
+        gap(ids, vi, day, keep & paid_total & (paid > 0))
         paid_now = keep & (paid > 0)
         # the other driver's insurer that pays back the repair pays back the rental and the tow in the same share;
         # no rental when the crash killed everyone in the household who drives
@@ -905,6 +1044,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         ded = (c["glass_ded"] if peril == "GLASS" else c["comp_ded"])[vi]
         add("COMP", ids[keep], gross[keep], paid[keep], cwp[keep], total=paid_total[keep], salvage=salvage[keep],
             retained=retained[keep], cap=np.maximum(c["acv"][vi] - ded, 0.0)[keep])
+        gap(ids, vi, day, keep & paid_total & (paid > 0))
         paid_now = keep & ~cwp & (paid > 0) & (peril != "GLASS")
         rental(ids[paid_now], vi[paid_now], total[paid_now])
         cost = C.TOW_COST["median"] * np.exp(C.TOW_COST["sigma"] * rng.standard_normal(towed.sum()))
