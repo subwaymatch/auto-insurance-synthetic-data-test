@@ -464,6 +464,7 @@ class GeneratorTest(unittest.TestCase):
 
     def test_quote_funnel(self) -> None:
         q = self.read("quote")
+        q = q[q["quote_status"] != "Superseded"]        # one row per quote, its last version: conversion counts quotes
         self.assertTrue(0.10 < (q["bound"] == "Y").mean() < 0.35)
         ia = q[q["competitor_annual_premium"].notna()]
         cheap = ia["quoted_annual_premium"] < ia["competitor_annual_premium"]
