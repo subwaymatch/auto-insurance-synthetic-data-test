@@ -18,6 +18,7 @@ The book is in good shape. All five findings of the `v1.1.13` audit are fixed, t
    - [7 · Lower · Everyone was licensed as a teenager](#7--lower--everyone-was-licensed-as-a-teenager)
    - [8 · Small items](#8--small-items)
 4. [Which documented limitations can be implemented](#which-documented-limitations-can-be-implemented)
+   - [How much each item changes the dataset's size](#how-much-each-item-changes-the-datasets-size)
 5. [Reproduction](#reproduction)
 
 ## What the latest fixes achieved
@@ -188,11 +189,26 @@ The dictionary notes that "a few checks to people are never cashed". The chance 
 
 The uncashed share is the same in every size band of the default book (0.31% under \$100, 0.37% at \$5,000 and over). Payment `507370`, a \$31,271.45 collision settlement issued October 7, 2024, has been outstanding for 815 days. A \$24,733.78 check to an estate has been outstanding since March 13, 2023. The only voids in the data (62 and 60) cancel interim payments within about three weeks.
 
-People do lose small checks. A five-figure settlement left uncashed is followed up, and a carrier's bank reconciliation stale-dates old checks (commonly at 180 days), voids and reissues them, and eventually reports what is left as unclaimed property. I did not confirm Illinois' dormancy period for claim checks. The outstanding-check list is one of the audit exercises the documentation recommends, and these rows dominate it.
+People do lose small checks. A five-figure settlement left uncashed is followed up, and a carrier's bank reconciliation stale-dates old checks (commonly at 180 days) and voids and reissues them. The outstanding-check list is one of the audit exercises the documentation recommends, and these rows dominate it.
+
+**Illinois also sets a deadline.** Under the Revised Uniform Unclaimed Property Act the company must report what is still unclaimed and pay it to the State Treasurer, where the owner can find and claim it through the Treasurer's I-Cash site:
+
+- An instrument on which a business is directly liable is presumed abandoned three years after it was issued (765 ILCS 1026/15-201(3)). The statute does not name claim checks; I read them as falling under this item, and the catch-all in item 15 is also three years.
+- An insurer other than a life insurer files its report before November 1 each year, for the 12 months before July 1 (15-403(a)).
+- The company mails the owner a notice between 60 days and a year before filing, when the value is \$50 or more (15-501(a)).
+- It pays the property to the State Treasurer when it files (15-603(a)).
+
+In this extract, every check issued by June 30, 2023 and never cashed should therefore have left the outstanding list by November 1, 2026: 12 checks (\$43,907) in the default book, six of them already due in the 2025 report, and 5 checks (\$47,112) in seed 101. None has. I read the statute on FindLaw (text current to January 1, 2025) because the General Assembly's site was unavailable, so confirm the dates against the official text before coding them. [765 ILCS 1026/15-201][il_up201] · [15-403][il_up403] · [15-501][il_up501] · [15-603][il_up603] · [I-Cash][icash]
 
 **Cause.** `NEVER_CASHED_P = 0.004` is applied without regard to amount, and nothing voids a stale check. [Never-cashed draw][f6_code]
 
-**Fix and acceptance.** Let the never-cashed chance fall steeply with the amount, and stale-date what remains: after a stated period, a `Void` and a `Reissue` (most then clear), or after the dormancy period a void to an unclaimed-property account in the ledger. Acceptance: no check above \$1,000 to a person outstanding beyond the stale-date period; checks outstanding at the valuation date are mostly recent; the ledger still ties.
+**Fix and acceptance.** Three steps:
+
+1. Let the never-cashed chance fall steeply with the amount.
+2. Stale-date what remains: after a stated period, a `Void` and a `Reissue`, most of which then clear.
+3. Remit the rest to the state. A check still uncashed three years after issue gets a notice to the owner (a new `customer_contact` purpose for an insured; a claimant has no contact row today) 60 days to a year before the November 1 report, when it is \$50 or more. On the report date the check is voided and the same amount is paid to the Illinois State Treasurer, so the feature's paid loss does not change and the check is no longer outstanding.
+
+Acceptance: no check above \$1,000 to a person is outstanding beyond the stale-date period; no check to a person issued by June 30 of year Y − 3 is `Outstanding` after November 1 of year Y; every remitted check of \$50 or more to an insured has its notice in the 60-day-to-one-year window; paid loss by feature and the ledger tie-outs are unchanged.
 
 ---
 
@@ -274,7 +290,67 @@ Each is low in volume or rests on an assumption I could not benchmark. Counts ar
 | Claims from accidents before the warm-up year | Older injury claims still open on January 1, 2022 need terms and exposure rows that predate the extract, and the reference calendars start in 2021. The cheaper route is to publish prior-term stub rows only for policies with such a claim. Worth doing for reserving courses: it would fix 2022's bodily injury paid frequency (0.62 times national today) and the opening reserves. |
 | Billing accounts that span several policies | Needs the household's other policies to exist; the multi-policy flag is only a discount today. |
 | A journal entry for each transaction | A change of grain for the ledger (several million lines). The monthly summary already ties to every subledger. |
-| Trip-level telematics | About 32 million trip rows for the default book. Weekly summaries per car would give most of the teaching value at 1% of the size. |
+| Trip-level telematics | About 32 million trip rows for the default book. Summaries per car would give most of the teaching value: weekly ones are 5% of that row count and monthly ones 1%. |
+
+### How much each item changes the dataset's size
+
+The default book today, as CSV:
+
+| | Tables | Rows | Columns | Size |
+|---|---:|---:|---:|---:|
+| Data release | 34 | 3,941,493 | 411 | 407.4 MB |
+| Answer key | 9 | 888,234 | 49 | 37.0 MB |
+| Both | 43 | 4,829,727 | 460 | 444.4 MB |
+
+Three tables hold nearly two-thirds of the data release's bytes: `exposure` (103 MB, 47 columns), `billing_invoice` (101 MB) and `billing_receipt` (58 MB). A new column on any of them costs megabytes; new rows in the claim tables cost little. The published CSV zip is about 24% of the raw size, so divide the megabytes below by four for the download.
+
+The figures are estimates for the default book. Where an item needs a rate the generator does not have yet, the rate is stated and is an assumption; the row counts scale with it. Row counts I could derive from the current data (claims, features, cancellations, drivers reaching an age) are derived from it. Each new table or column also adds a dictionary entry, and the answer key follows its parent table (`exposure_truth` with `exposure`, `claim_feature_truth` with `claim_feature`).
+
+**Tier A**
+
+| Item | New tables | Existing tables: columns | Existing tables: rows | Size |
+|---|---|---|---|---:|
+| Claim handling history | 2: `claim_assignment` about 23,800 rows (one per claim plus about 700 moves when the 10 adjusters who left handed over their files); `claim_status_history` about 81,100 rows (40,310 opens, 40,005 closes, 757 reopens) | none | none | +4.8 MB |
+| Special investigations files | 1: `siu_referral`, 260 rows | none | none | under 0.1 MB |
+| Roadside assistance, at an assumed 8 calls per 100 car-years with towing cover (84,914 car-years) | none | `cause_of_loss` +1 row | about 6,800 claims: `claim` +29%, `claim_feature` +17%, `claim_payment` +11%, `claim_reserve_transaction` +13%, `customer_contact` +4% if acknowledged like other claims; about +54,000 rows in all | +4.1 MB |
+| License plates; mailing address | none | `insured_vehicle` +1, `policy` +1 | none | +1.2 MB |
+| Lienholder on the vehicle; amortized loan | none | `insured_vehicle` +1 to +3 (lender, loan start, payoff date), filled on the 21% financed or leased | none | +0.9 MB |
+| Medical diagnosis codes | optional `diagnosis_code` reference, 30 to 60 rows | `claim_feature` +2, filled on 5,575 injury features | none | +0.2 MB |
+| Car off the road while repaired | none | none | about 70 fewer claims (0.3%) | −0.1 MB |
+| Ledger: expenses, premium tax, investment income, bulk reserve | optional `ibnr_estimate`, about 1,500 rows (month, company, coverage) | none | `gl_account` +6 to +8 rows; `gl_journal` about +1,600 lines (+36%) | +0.3 MB |
+| Reinsurance | 2 to 3: `reinsurance_treaty` (1 to 3 rows), ceded premium by month and company (183 rows), `reinsurance_recovery` (a catastrophe layer: under 20 rows; a quota share at payment grain: about 61,400 rows) | none | `gl_account` +3 to +4 rows; `gl_journal` +700 to +1,100 lines | +0.1 to +3 MB |
+| **Tier A in all** | **+5 to +8** | **+5 to +7** | **+160,000 to +225,000 (3% to 5%)** | **+12 to +15 MB (3%)** |
+
+**Tier B**
+
+| Item | New tables | Existing tables: columns | Existing tables: rows | Size |
+|---|---|---|---|---:|
+| Reinstatement, at an assumed 30% of the 5,162 non-payment cancellations | none | `policy_term` +1 (reinstatement date) | Direct: about 1,550 each in `premium_transaction`, `billing_invoice`, `billing_receipt` and `customer_contact`, and about 2,600 in `exposure` where a gap in cover splits the rows. Indirect, and larger: the reinstated policies stay, adding 2,400 to 2,800 policy-years, so every term-driven table grows 2.3% to 2.8% (about 23,000 bills, 23,000 receipts, 11,000 exposure rows, 5,000 terms, 600 claims). About +90,000 to +105,000 rows in all. | +10 to +12 MB |
+| Score, payment plan and bundling over time | none | `policy_term` +3 (score, plan, multi-policy as rated each term), or `exposure` +1 | none directly; plan changes move bill counts by about 1% either way | +4.1 MB (or +1.8 MB on `exposure`) |
+| Retirement and first jobs: about 1,900 commuters turn 65 and about 860 children start commuting | none | none | none if declared at the next renewal (recommended). If booked mid-term: about 2,800 endorsements, 4,700 exposure rows, 2,800 contacts, 1,000 bills or refunds | 0, or +1.8 MB |
+| Comparative fault | none | `claim_feature` +0 to +1 | none; amounts change | +0.1 MB |
+| Deductible recovered by subrogation | none | none; one new payment type value | `claim_payment` +1,286 (+2.1%), one per subrogated collision feature | +0.2 MB |
+| Mid-term coverage changes, at an assumed 4% of policy-years | none | none; one new change reason | about 4,100 endorsements: `premium_transaction` +1.5%, `exposure` +6,900 (+1.5%), `customer_contact` +4,100, about 2,800 bills, refunds and receipts; about +25,000 rows in all | +2.8 MB |
+| Third-party claimants as people | 1: `claimant`, about 4,750 rows for injury claimants, about 11,900 with the owners of damaged property | `claim_feature` +1 to +3 (claimant, attorney, treating provider) | none | +0.5 to +1.0 MB |
+| Excluded drivers, at an assumed 2% of policies | none | `driver` +1 (status) | `driver` about +870 (+1.1%), `driver_incident` about +450, a few dozen denied claims | +0.7 MB |
+| Uninsured motorist property damage; gap cover | none | `coverage` +2 rows; `exposure` +4, `exposure_truth` +2, `insured_vehicle` +2 | about 140 features (90 and 50) and their payments and reserves | +9.5 MB, nearly all of it the columns on `exposure` |
+| Agency terminations, producer departures | 1: `policy_producer_history`, about 32,000 rows (28,461 first assignments plus about 3,500 transfers at an assumed 5% of producers leaving a year), or 3,500 rows if only transfers are kept | `agency` +1, `producer` +1 | none | +1.3 MB (or +0.2 MB) |
+| Quote revisions and declines, at an assumed 25% of prospects re-quoted once and 5% twice | none | `quote` +3 (prospect or version, status, decline reason) | `quote` about +41,600 (+35%) | +6.1 MB |
+| Trim, odometer and condition | none | `insured_vehicle` +2; optionally `exposure` +1 and `claim` +1 (odometer at each rating and at the loss) | none | +0.9 to +4.2 MB |
+| Tier changes at renewal | none | `policy_term` +1 (company) | none | +0.4 MB |
+| Calibration of section 3 | none | none | claim counts move 1% to 2% either way | about 0 |
+| **Tier B in all** | **+2** | **+20 to +27** | **+170,000 to +230,000 (3.5% to 5%)** | **+33 to +44 MB (7% to 10%)** |
+
+**Tier C**
+
+| Item | New tables | Existing tables: columns | Existing tables: rows | Size |
+|---|---|---|---|---:|
+| Claims from before the warm-up year | none | none | Small. At any date about 260 to 310 open features on 220 to 260 claims come from a loss before the policy's current term (mostly bodily injury). That gives about +250 claims, +300 features, +900 payments, +2,500 reserve changes and +500 stub term and exposure rows. Including the run-off of former customers raises it to about 375 claims and adds policy, driver and vehicle stubs. | +0.5 to +1 MB |
+| Billing accounts across policies | 1: `billing_account`, up to 43,368 rows; a stub table for the other policies (18,481 households have one) | `policy`, `billing_invoice`, `billing_receipt` +1 each (account) | Identifier only: none. With the other policies' bills: about +380,000 bills and +385,000 receipts (+43%) | +15 MB, or +85 MB with the bills |
+| A journal entry per transaction | none | `gl_journal` +1 to +2 (source key) | `gl_journal` from 4,416 lines to about 3.2 to 3.4 million: two to four lines for each of 267,414 premium transactions, 896,123 receipts, 61,434 claim payments and 104,546 reserve changes | +320 to +340 MB (+80% of the data release) |
+| Trip-level telematics | 1: `telematics_trip`, 32.3 million rows. Alternatives: daily 11.8 million, weekly 1.69 million, monthly 388,000 | none | none | 2.6 GB as trips (six times today's release); weekly +118 MB; monthly +27 MB |
+
+**Taken together.** Tiers A and B add about 7 to 10 tables, 25 to 34 columns on existing tables and 330,000 to 455,000 rows (7% to 9%), for about +45 to +60 MB of CSV (10% to 13%). That leaves the release near 500 MB raw, and its two CSV zips at about 125 MB together (110 MB today). The size risk is all in Tier C: a journal entry per transaction nearly doubles the release, and trip-level telematics multiplies it by six. Two cheaper choices keep most of the realism: columns that change once a term belong on `policy_term` (196,682 rows), not `exposure` (447,737 rows of 230 bytes), and telematics detail is best published as monthly summaries.
 
 ### Leave out
 
@@ -499,3 +575,8 @@ External sources for the benchmarks: [FHWA Highway Statistics, Table VM-1][fhwa]
 [fhwa]: https://www.fhwa.dot.gov/policyinformation/statistics/2023/vm1.cfm
 [il_154]: https://ilga.gov/legislation/ilcs/documents/021500050K154.9.htm
 [il_919]: https://www.law.cornell.edu/regulations/illinois/Ill-Admin-Code-tit-50-SS-919.80
+[il_up201]: https://codes.findlaw.com/il/chapter-765-property/il-st-sect-765-1026-15-201/
+[il_up403]: https://codes.findlaw.com/il/chapter-765-property/il-st-sect-765-1026-15-403/
+[il_up501]: https://codes.findlaw.com/il/chapter-765-property/il-st-sect-765-1026-15-501/
+[il_up603]: https://codes.findlaw.com/il/chapter-765-property/il-st-sect-765-1026-15-603/
+[icash]: https://illinoistreasurer.gov/home/individuals/unclaimed-property/
