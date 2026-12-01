@@ -95,10 +95,15 @@ FIRST_CHECK_NUMBER = 3_418_207
 
 def _people(ref, r: np.random.Generator, zi: np.ndarray, birth_year: np.ndarray):
     """First name, surname and sex for people living in ZIPs zi (names.py: realistic for the place)."""
+    return _people_and_sex(ref, r, zi, birth_year)[:3]
+
+
+def _people_and_sex(ref, r: np.random.Generator, zi: np.ndarray, birth_year: np.ndarray):
+    """As _people (the same draws in the same order), with whether each person is male."""
     ns = ref.names
     group = ns.draw_group(r, ns.zip_mix(ref.zips.iloc[zi]))
     male = r.random(len(zi)) < 0.5
-    return ns.first_name(r, group, male, birth_year), ns.surname(r, group), group
+    return ns.first_name(r, group, male, birth_year), ns.surname(r, group), group, male
 
 
 def employees(cfg: C.Config, cal, ref, claims_by_office: pd.Series) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -246,7 +251,7 @@ def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray)
 
 def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, claims: pd.DataFrame, office: np.ndarray,
             claim_zi: np.ndarray, insured_name: np.ndarray, party_name: np.ndarray, close_day: np.ndarray, emp: pd.DataFrame,
-            desks: pd.DataFrame, vend: pd.DataFrame) -> tuple[dict, np.ndarray]:
+            desks: pd.DataFrame, vend: pd.DataFrame, same_person: np.ndarray = None) -> tuple[dict, np.ndarray]:
     """Payee, method, cheque number, clearing and approval for every payment row of `pays` (as cut off at the
     valuation date and sorted for the claim_payment table), and each claim's current adjuster.
 
@@ -258,7 +263,11 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     listed driver a feature is for (feats.injured: the driver, or a household member riding along), else the driver
     involved, or the named insured when no driver was. Uninsured motorist cover is the policy's own: its first
     claimant is the driver, paid as the insured (jointly with their attorney once one is retained), as is any of the
-    household riding along; the others are the car's other occupants. Returns (columns for the payment table, adjuster employee index per claim)."""
+    household riding along; the others are the car's other occupants. `same_person` (claim_files.same_people), when
+    given, names for each person of claimant_person the person they are: themselves, or an earlier claim's claimant,
+    whose name they then carry. Returns (columns for the payment table, adjuster employee index per claim); the
+    columns' "files" entry holds what the claim files are built from (claim_files.build): each claim's desk, each
+    feature's person and law firm, and the people's names, sex, birth year and ZIP."""
     R = stream(cfg.seed, "payment detail")
     V = cal.valuation_day
     nC, nF = len(claims), len(feats)
@@ -308,14 +317,21 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     vendor[m] = _pick_vendor(vend, "Other Insurer", zi[m], ref, R)
     m = np.isin(kind, ["Claimant and Attorney", "Insured and Attorney"])
     vendor[m] = _pick_vendor(vend, "Plaintiff Law Firm", zi[m], ref, R)
+    firm = np.where(m, vendor, -1)                       # the law firm of each represented injury feature
 
     # claimants are people: the same person for every coverage they claim under on one claim
     who = claimant_person(f.claim_id.to_numpy(), cvg, f.claimant.to_numpy())
     n_who = who.max() + 1 if nF else 0
     first_zi = np.zeros(n_who, dtype=np.int64)
     first_zi[who] = zi
-    fn, ln, _ = _people(ref, R, first_zi, R.integers(1945, 2006, n_who))
-    claimant_name = (pd.Series(fn).str.title() + " " + pd.Series(ln).str.title()).to_numpy()
+    born = R.integers(1945, 2006, n_who)
+    fn, ln, _, male = _people_and_sex(ref, R, first_zi, born)
+    # a few people outside the policy are the same person as a claimant of an earlier claim (claim_files.same_people):
+    # they carry that person's name, sex, birth year and ZIP
+    same = np.arange(n_who) if same_person is None else np.asarray(same_person)
+    people = pd.DataFrame(dict(first_name=pd.Series(fn).str.title(), last_name=pd.Series(ln).str.title(), male=male, born=born,
+                               zi=first_zi)).iloc[same].reset_index(drop=True).assign(same=same)
+    claimant_name = (people.first_name + " " + people.last_name).to_numpy()
     # a claimant killed in the crash (a bodily injury fatality) is paid through their estate, on every feature they claim
     # under (as a listed driver who dies is: tables.name_on); a payment to an estate is a cheque (below)
     if "injury_type" in f:
@@ -457,6 +473,7 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     # has no contact record here
     told = remit & (payee == "Insured") & (amount >= UNCLAIMED["notice_min"]) & (notice_day <= V)
     notices = pd.DataFrame(dict(claim_id=p.claim_id.to_numpy()[told], day=notice_day[told]))
+    cols["files"] = dict(desk=desk, person=who, people=people, firm=firm)          # for claim_files.build
     return out, cols, adjuster, notices
 
 

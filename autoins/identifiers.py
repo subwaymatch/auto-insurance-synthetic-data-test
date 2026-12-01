@@ -68,6 +68,10 @@ KEY_SYSTEMS = {
     # (last, so that the counters of the tables above draw what they drew before this table existed; a policy's first
     # row is made the day the policy is written, not on from_date: _assigned)
     "policy_producer_history": ("from_date", C.FOUNDED),
+    # the claim files (claim_files.py), keyed by the claims system. Listed last, so that the counters above draw the
+    # same numbers as before these tables existed. A claimant's record is set up when their first feature is opened
+    "claim_assignment": ("assigned_date", "2012-10-01"), "claim_status_history": ("status_date", "2012-10-01"),
+    "siu_referral": ("referral_date", "2012-10-01"), "claimant": (None, "2012-10-01"),
 }
 
 
@@ -290,6 +294,9 @@ def surrogate_keys(cfg: C.Config, cal, T: dict, K: dict) -> None:
             created = assigned
         elif table == "agency_statement":                       # a statement is drawn up when its month closes
             created = day(pd.to_datetime(t[col] + "-01") + pd.offsets.MonthEnd(0))
+        elif table == "claimant":                                # set up when the person's first feature was opened
+            f = both["claim_feature"].dropna(subset=["claimant_id"])
+            created = day(f.groupby(f.claimant_id.astype(np.int64)).open_date.min().reindex(t[pk]))
         elif col:
             created = day(t[col])
             assert (created > np.iinfo(np.int64).min).all(), f"{table}.{col} dates its records' creation, so it cannot be blank"
