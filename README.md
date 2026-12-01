@@ -387,11 +387,11 @@ column of the previous layout (`risk_fact`, `claims_fact`, "Policy Number" and s
 | File | One row per | Notes |
 |---|---|---|
 | `policy` | Policy | Policy number, location, agency and producer, company, original inception date, named insured, homeowner, multi-policy and prior-insurance flags, insurance score, payment plan and status, at its latest status |
-| `policy_term` | Policy term (6 or 12 months) | Dates (including the offer and rating dates), cancellation or non-renewal and its reason, and the premium written at the start of the term |
-| `premium_transaction` | Premium transaction | New business, renewal, endorsement or cancellation, with effective and processed dates (the later of the two is the accounting date), the written premium booked, and the commission rate and amount |
+| `policy_term` | Policy term (6 or 12 months) | The company, payment plan and insurance score the term was written on, dates (including the offer and rating dates), cancellation or non-renewal and its reason, and the premium written at the start of the term |
+| `premium_transaction` | Premium transaction | New business, renewal, endorsement, cancellation or reinstatement, with effective and processed dates (the later of the two is the accounting date), the written premium booked, the premium the waiver rule waived, and the commission rate and amount |
 | `billing_invoice` | Bill | Each bill sent: paid in full, down payment, installment, endorsement or final balance; issue and due dates, premium, installment and late fees, status (paid, open, canceled, written off), paid and write-off dates |
 | `billing_receipt` | Cash movement | Each payment received (with its method), bank draft returned unpaid, and refund, tied to its bill |
-| `quote` | Quote | Every new-business quote, bound or not: quote number, prospect profile, quoted premium, the competing premium on independent-agent quotes, and the policy it became |
+| `quote` | Version of a quote | Every new-business quote, bound or not, with its earlier versions: quote number and version, status (bound, not taken, declined, superseded) and decline reason, prospect profile, quoted premium, the competing premium on independent-agent quotes, and the policy it became |
 | `driver` | Driver | Driver number and role on the policy, demographics, license state and masked license number, date first licensed; good-student status when added; added and removed dates and reason; SR-22 filing |
 | `driver_incident` | Violation or at-fault accident | Motor vehicle record, prior carrier, or the company's own claim (including at-fault claims settled before the extract), with the conviction date and the date the insurer learned of it |
 | `vehicle_model_year` | Make, model and model year | 12,176 model years (1981 to 2026) of 1,209 models from 81 makes: body type, size class, segment, fuel, drive, engine, price new, VIN pattern and rating symbols |
@@ -404,19 +404,25 @@ column of the previous layout (`risk_fact`, `claims_fact`, "Policy Number" and s
 | `claim_feature` | Coverage (and injured claimant) on a claim | Feature number, coverage, claimant number (and the listed driver injured, for the policy's own people), status, open, close and reopen dates, uninsured or underinsured motorist type and the other insurer's payment, injury type, attorney and suit dates, total loss and owner-retained salvage |
 | `claim_payment` | Payment or recovery | Loss and expense payments (expense split into DCC and A&O) and salvage and subrogation recoveries; payee type and name, vendor, method (check, EFT or deposit), check number, status (cleared, outstanding, voided) and cleared date, and who approved it; supports paid development triangles |
 | `claim_reserve_transaction` | Reserve change | Every change to a feature's loss or expense reserve, with the balance after it; with the payments, supports incurred development triangles |
+| `claim_assignment`, `claim_status_history` | Handler of a claim over a period; status change of a feature | Who held each claim from its report to its close and why it changed hands; each feature's opens, closes and reopenings |
+| `siu_referral` | Special investigations file | Investigator, reason for the referral, close date and outcome of each referred claim |
+| `claimant` | Claimant outside the policy | Name, sex, date of birth and home ZIP of bodily injury claimants, owners of damaged property and uninsured motorist occupants who are not listed drivers; a few are on two claims |
 | `employee` | Claims employee | Adjusters, supervisors, the claims manager and investigators: office, title, hire and termination dates, payment authority, supervisor |
 | `vendor` | Vendor | Body shops, glass, rental and towing companies, medical providers, appraisers, law firms, salvage auctions, lienholders and other insurers (all fictional), with type, place and repair-network flag |
 | `location` | ZIP code | County, region, rating territories |
 | `zip_demographics` | ZIP code | Census age, race and ethnicity, tenure, commuting |
-| `agency`, `producer` | Agency; producer | Agency code, channel, place, appointment date and commission rates; the licensed agents at each agency, its owner first |
+| `agency`, `producer` | Agency; producer | Agency code, channel, place, appointment and termination dates and commission rates; the licensed agents at each agency, its owner first, with start and end dates |
+| `policy_producer_history` | Producer servicing a policy over a period | The producer who wrote each agent-written policy and each transfer of it to a colleague when its producer left |
 | `agency_statement` | Agency and month | The written premium and commission an agency's business booked in the month, and the day the commission was paid |
-| `gl_account` | General ledger account | The chart of accounts: number, name, type, normal balance, financial statement |
+| `gl_account` | General ledger account | The chart of accounts (33 accounts): number, name, type, normal balance, financial statement |
 | `gl_journal` | Journal line | Monthly journal entries by underwriting company: accounting period, posting date, journal type, the subledger table it summarizes, account, debit and credit |
+| `ibnr_estimate` | Month end, company, coverage group and accident year | The bulk reserve estimate behind the ledger: earned premium, reported incurred, a priori loss ratio, share reported and the IBNR estimate |
+| `reinsurance_treaty`, `reinsurance_cession`, `reinsurance_recovery` | Treaty; treaty, company and month; recovery | A quota share and a catastrophe excess of loss: their terms, the premium, commission and reserves ceded each month, and each recovery with the claim payment or catastrophe behind it |
 | `underwriting_company`, `claim_office` | | Fictional names; each company's code and NAIC-style number |
 | `coverage`, `cause_of_loss` | Coverage; cause of loss | The name of each `coverage_code` and the description of each `cause_of_loss` |
 | `catastrophe` | Catastrophe | Ten real storms from NOAA's Storm Events Database (hail, derechos and flash floods); the claims on them are simulated |
 | `rate_change` | Rate change | Filed overall changes |
-| `customer_contact` | Customer contact | Tied to renewals, policy changes, billing (past-due and cancellation notices), cancellations and claims |
+| `customer_contact` | Customer contact | Tied to renewals, policy changes, billing (past-due and cancellation notices), cancellations, reinstatements and claims |
 
 Keys: `policy_id`, `policy_term_id`, `driver_id`, `insured_vehicle_id`, `vehicle_model_year_id`,
 `location_id`, `exposure_id`, `claim_id`, `claim_feature_id`, `enrollment_id`, `renewal_offer_id`, `agency_id`,
