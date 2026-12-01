@@ -3,7 +3,7 @@ title: Data model
 nav: 4
 nav_title: Data Model
 eyebrow: The data
-lede: How the 34 tables fit together, which ones hold history, and how to join them without counting anything twice.
+lede: How the 43 tables fit together, which ones hold history, and how to join them without counting anything twice.
 wide: true
 description: The Lakefront data model: a diagram of how the tables link, their keys, current versus historical values, dates and the valuation cut-off, and safe ways to join them.
 ---

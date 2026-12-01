@@ -1,0 +1,11 @@
+treaty_id,treaty_type,treaty_year,effective_date,expiration_date,company_id,cession_pct,ceding_commission_pct,retention_amount,limit_amount,annual_premium,subject_premium
+QS-2022,Quota Share,2022,2022-01-01,2022-12-31,3,25.0,25.0,,,,
+XOL-2022,Catastrophe Excess of Loss,2022,2022-01-01,2022-12-31,,,,790000.0,3200000.0,320000.0,31742294.86
+QS-2023,Quota Share,2023,2023-01-01,2023-12-31,3,25.0,25.0,,,,
+XOL-2023,Catastrophe Excess of Loss,2023,2023-01-01,2023-12-31,,,,870000.0,3500000.0,350000.0,34658433.42
+QS-2024,Quota Share,2024,2024-01-01,2024-12-31,3,25.0,25.0,,,,
+XOL-2024,Catastrophe Excess of Loss,2024,2024-01-01,2024-12-31,,,,1000000.0,4000000.0,400000.0,40303876.0
+QS-2025,Quota Share,2025,2025-01-01,2025-12-31,3,25.0,25.0,,,,
+XOL-2025,Catastrophe Excess of Loss,2025,2025-01-01,2025-12-31,,,,1100000.0,4600000.0,460000.0,45534531.7
+QS-2026,Quota Share,2026,2026-01-01,2026-12-31,3,25.0,25.0,,,,
+XOL-2026,Catastrophe Excess of Loss,2026,2026-01-01,2026-12-31,,,,1300000.0,5000000.0,500000.0,50167036.81

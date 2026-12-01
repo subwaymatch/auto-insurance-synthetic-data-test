@@ -96,6 +96,12 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
     wreck reported before the renewal takes effect revises the renewal, a claimant killed in a crash is paid through
     their estate, a replacement arriving on a renewal date joins the telematics program, and contacts stop when a
     cancellation is on the books, not from its backdated date.
+21. **Unreleased, An audit of v1.1.14 and the limitations that could be built ([PR #23](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/23)).** Seven
+    audit findings fixed (first notice before a wrecked car's removal, mileage at real levels, tax and fees on a total
+    loss, a premium waiver rule, payments in the order made, stale checks and unclaimed property, licensing ages),
+    and 23 documented limitations built: reinstatement, coverage changes, an account that moves over the years,
+    roadside assistance, two more coverages, excluded drivers, loans and lienholders, comparative fault, claim
+    files, quote versions, producer and agency departures, an income statement and reinsurance. Nine new tables.
 
 ### Releases
 
@@ -120,10 +126,171 @@ published files; it is given where the changelog recorded it.
 | [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
 | [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
 | [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
-| Unreleased | | | this branch | 43,368 policies to 2026-12-31 | `CONTENT_HASH_PENDING` |
+| Unreleased | | | #23 | 43,368 policies to 2026-12-31 | `1fbc42682560c17c` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
+
+## Unreleased: An audit of v1.1.14, and the limitations that could be built ([PR #23](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/23))
+
+An audit of v1.1.14 (default run and seed 101; [docs/realism-audit-v1.1.14.md](docs/realism-audit-v1.1.14.md)) found
+seven issues and reviewed which of the documented limitations could be built. This stage fixes the seven and builds
+every limitation the review rated feasible, except the four structural ones (see "Left out"). Figures are for the
+default run after these changes (content hash `1fbc42682560c17c`): 43 data tables (were 34), 461 MB (was 390 MB),
+30,310 claims, 322 checks. `docs/review_response.md` ("Audit of v1.1.14") answers each finding with before and after
+counts for both seeds.
+
+### The audit's findings
+
+- **First notice before a wrecked car leaves.** A car destroyed in a crash with no claim under its own coverages was
+  taken off the policy, the other cars re-rated and a pending renewal revised before the claim's first notice (278 of
+  1,890 such cars). The household's call to take the car off is now that first notice, as is the family's report of a
+  listed driver killed in a crash: no removal is booked before `claim.report_date` (0 of 2,050).
+- **Mileage at real levels.** Cars averaged 6,600 true miles a year, with a reported median of 4,500. They now average
+  9,690 (FHWA Table VM-1: 11,026 for the nation's light-duty vehicles in 2023) and the reported median is 7,500. The
+  mileage the base frequencies apply at moved with it, so frequency keeps its level.
+- **Tax and fees on a total loss.** An insured who replaces the car within 30 days of the settlement is reimbursed
+  the sales tax on its value (7% to 7.25% by county, assumed) and $190 of title and transfer fees, as Illinois requires
+  (215 ILCS 5/154.9): a new `Tax and Fees` payment once the purchase is shown, on 2,232 of 3,689 settled total losses
+  ($1.98 million). The answer key's expected losses include it.
+- **A premium waiver rule.** 3,114 endorsements, 1,229 bills and 1,077 refund checks were for less than $5 (one bill
+  for $0.01). An additional or return premium under $5 is now waived, and a change or cancellation that would leave
+  less than $5 on the account is written for the amount that settles it: `premium_transaction.waived_premium` (3,424
+  transactions, $8,141). No bill and no refund is under $5.
+- **Payments in the order made.** Same-day payments were numbered by amount, so 527 partial payments followed their
+  feature's final payment and one payee was paid twice on 456 feature-days. They are now numbered interim payment,
+  lienholder payoff, final payment, tax and fees, supplement, and a feature pays a payee once a day.
+- **Stale checks and unclaimed property.** A check to a person was never cashed with the same 0.4% chance whatever
+  its size, and stayed outstanding for years (34 checks, one for $31,271). The chance now falls with the amount; a
+  check of $250 or more is voided and reissued about six months on; a smaller one is voided and remitted to the
+  Illinois State Treasurer (`Unclaimed Property Remittance`, payee type `State Treasurer`, vendor type `Government
+  Agency`) with the report filed before November 1 of the year it has been outstanding three years by June 30
+  (765 ILCS 1026), after an `Unclaimed Property Notice` to an insured owed $50 or more.
+- **Licensing ages.** 61% of drivers were first licensed before 17 and 2% at 21 or later. The age is now drawn from
+  the share of people licensed by each age (FHWA Table DL-20), later where more commute by transit: of drivers 25 and
+  over, 32% were licensed before 17 and 20% at 21 or later.
+- **Smaller items.** No loss payment is under $25 (a physical damage loss that exceeds its deductible by less is closed
+  without payment, and an interim payment that small is paid with the settlement). A collision deductible is at most
+  half the car's value when rated and steps down at renewal as the car loses value. The dictionary now says that a
+  feature is open with nothing outstanding between its final payment and its close.
+
+### Policies, billing and renewals
+
+- **Reinstatement.** About three in ten households canceled for non-payment pay everything past due within about 30
+  days and are reinstated with no lapse: a `Reinstatement` transaction, effective the cancellation date and booked
+  when the payment is posted, puts back the premium and commission the `Cancellation` returned (1,085 of 5,095
+  non-payment cancellations). The missed bill carries a $25 reinstatement fee, no bill or notice goes out while the
+  policy stands canceled, and the customer gets a `Reinstatement Notice`.
+- **Mid-term coverage changes.** A new endorsement reason, `Coverage Change`: a deductible or the liability limits a
+  step up or down, rental, towing or full glass added, or collision dropped on an older owned car (4,629
+  endorsements, 4.2 per 100 policy-years, assumed).
+- **The account over the years.** The insurance score is ordered again about every other year and drifts around the
+  household's own level; before each renewal the company reviews which of its three companies the policy belongs
+  in (3.1% of renewals move one company, the policy keeping its number); customers change payment plan at 2.4% of
+  renewals and buy or drop other policies at renewals and when a home is bought or sold. New columns
+  `policy_term.company_id`, `payment_plan` and `insurance_score`; the `policy` columns are the latest status, and each
+  term is billed on its own plan.
+- **A revised offer is decided again.** A customer sent a revised renewal offer decides on that one; the answer key's
+  acceptance probability is the revised offer's.
+- **First jobs and retirement.** Drivers start and stop work as they age, at the rates that keep an assumed share in
+  work at each age, and declare it at the next renewal with the car's use and mileage.
+- **Quote versions and declines.** `quote` has one row per version: about 25% of quotes are revised once and 5% twice,
+  one change at a time, and underwriting declines 2.5%. New columns `original_quote_id`, `quote_version`,
+  `quote_status` and `decline_reason`; the table grows from 118,808 to 160,069 rows, and conversion is counted per
+  quote (leave out `Superseded` rows).
+- **Producers and agencies leave.** A producer other than an agency's principal has an assumed 5% chance a year of
+  leaving (`producer.end_date`), and the policies they service pass to colleagues: the new table
+  `policy_producer_history`. Agencies are terminated at an assumed 1.5% a year (`agency.termination_date`, 10 of 136):
+  from then on an agency gives no quotes and writes no new business, while its book stays with it and renews.
+
+### Vehicles, drivers and coverages
+
+- **Plates and a mailing ZIP.** `insured_vehicle.license_plate` (Illinois passenger formats) and
+  `policy.mailing_zip_code` (another ZIP than the garaging one for 2.9% of policies). Neither is rated.
+- **Lienholder and loan.** A financed or leased car names its lender (`insured_vehicle.lienholder_vendor_id`) and
+  carries a loan or lease from the day it was bought, its terms in the answer key. A total loss pays the lienholder
+  the amortized balance on the loss date, in place of an assumed share of the settlement, and a loan is paid off at
+  the first renewal after its last installment.
+- **Odometer and condition.** `insured_vehicle.odometer_at_inception`, and a car's value is its model year's value
+  times a condition factor of its own and an adjustment for its odometer, so two cars of one model year no longer
+  settle for the same amount.
+- **Loan/lease gap cover.** A new coverage, `GAP` (`gap_coverage`, `gap_premium`: 6% of the car's collision and
+  comprehensive premiums), carried by 14.5% of financed and leased cars. On a total loss it pays the lienholder what
+  the balance exceeds the car's value by, up to 25% of the value.
+- **Uninsured motorist property damage.** A new coverage, `UMPD` (`umpd_coverage`, `umpd_premium`), on 35% of the
+  car-years without collision: damage from a not-at-fault crash with an identified uninsured driver, up to $15,000
+  or the car's value, less $250.
+- **Roadside assistance.** Towing and labor answers roadside calls under a new cause of loss, `ROADSIDE`: 6,837
+  claims, 8.0 a year per 100 cars with the cover (assumed), more as cars age, paid mostly to the tow operator. The
+  towing premium rises with it, and a roadside call counts as a claim on no record.
+- **Excluded drivers.** 2.0% of policies list an excluded household member (`driver.driver_status` = `Excluded`),
+  never rated. A crash with one at the wheel is reported and denied: every feature closes without payment and the new
+  column `claim.denial_reason` reads `Excluded Driver` (28 claims).
+
+### Claims
+
+- **Comparative fault.** The insured's share of fault is drawn with the crash and the money follows it, under
+  Illinois' modified comparative negligence (735 ILCS 5/2-1116): liability pays the other party's damages times
+  `claim.insured_fault_pct` (1,982 of 6,732 paid liability features are on a shared fault), and subrogation recovers
+  at most the other party's share. The property damage and bodily injury severity medians were rescaled so expected
+  paid losses stay level.
+- **The deductible recovered by subrogation.** When subrogation recovers on a collision claim the insured's deductible
+  comes back with it, pro rata (215 ILCS 5/143b): the recovery is recorded gross, and the insured is paid a new
+  `Deductible Reimbursement` the same day (1,334 payments, $871,537). Net paid loss is unchanged.
+- **A car in the shop is off the road.** A car being repaired under a paid collision or comprehensive claim (glass
+  aside) has no crash or animal strike until the repair is done, about 12 days on average.
+- **Claim files.** New tables `claim_assignment` (who held each claim and when: 597 reassignments on 385 claims),
+  `claim_status_history` (each feature's opens, closes and reopenings), `siu_referral` (investigator, reason, close
+  and outcome of each referred claim) and `claimant` (8,876 people outside the policy; 125 are on a second,
+  unrelated claim). `claim_feature` gains `claimant_id`, `attorney_vendor_id`, and an ICD-10-CM `diagnosis_code`
+  and `body_part` on injury features. No fraud is planted.
+
+### The ledger and reinsurance
+
+- **An income statement.** The ledger adds general expenses (13% of earned premium, assumed), Illinois' 0.5% premium
+  tax, investment income on cash at an assumed yield, and a bulk reserve posted each month from the new table
+  `ibnr_estimate`: a Bornhuetter-Ferguson estimate by company, coverage group and accident year that uses only what
+  was known at each month end ($2.9 million at the valuation date). `gl_account` grows from 19 to 33 accounts.
+- **Reinsurance.** New tables `reinsurance_treaty`, `reinsurance_cession` and `reinsurance_recovery`: a 25% quota
+  share on Prairie Path Casualty and a catastrophe excess of loss for the group, which two of the ten storms reach
+  ($689,099 recovered).
+
+### Calibration, checks and tests
+
+- The links from a household's hidden stability to its payment plan and tenure were strengthened
+  (`STABILITY_ON`), toward the real portfolio of `docs/real_data_comparison.md`; most of that gap is structural
+  (a third of claims are comprehensive, which no driver characteristic predicts) and remains.
+- The answer key's expected loss ratios with catastrophes are 82.3%, 79.1%, 68.5% and 65.5% for 2022 to 2025 (were
+  81.2%, 78.5%, 67.7% and 64.5%): tax and fees and more inexperienced adult drivers add about a point. The default
+  seed's own draw is heavier than before: 87.8%, 81.6%, 67.8%, 69.2% and 70.8% by accident year, 74.3% overall (was
+  69.3%); seed 101 runs 71.0% overall.
+- `validate.py` runs 322 checks (was 220), all passing on the default run and seed 101. The test suite has 222 tests.
+
+### Left out
+
+- The four structural items of the review: claims from accidents before the warm-up year, billing accounts spanning
+  several policies, a journal entry for each transaction, and trip-level telematics data.
+- Reinstatement after a gap in cover; a longer notice lag for deaths; a retune of the large-loss tail and of the share
+  of bodily injury claims paid at the limit, which have no US benchmark. `docs/limitations.md` lists them.
+
+### Compatibility
+
+- New tables: `policy_producer_history`, `claim_assignment`, `claim_status_history`, `siu_referral`, `claimant`,
+  `ibnr_estimate`, `reinsurance_treaty`, `reinsurance_cession`, `reinsurance_recovery`.
+- New columns: `policy.mailing_zip_code`; `policy_term.company_id`, `payment_plan`, `insurance_score`;
+  `premium_transaction.waived_premium`; `quote.original_quote_id`, `quote_version`, `quote_status`, `decline_reason`;
+  `driver.driver_status`; `insured_vehicle.license_plate`, `odometer_at_inception`, `lienholder_vendor_id`,
+  `umpd_coverage`, `gap_coverage`; `exposure.umpd_coverage`, `umpd_premium`, `gap_coverage`, `gap_premium`;
+  `claim.denial_reason`; `claim_feature.claimant_id`, `attorney_vendor_id`, `diagnosis_code`, `body_part`;
+  `agency.termination_date`; `producer.end_date`; in the answer key, `expected_loss_umpd`, `expected_loss_gap` and
+  the loan and condition columns of `insured_vehicle_truth`.
+- New values: transaction types `Reinstatement` (premium) and `Tax and Fees`, `Deductible Reimbursement` and
+  `Unclaimed Property Remittance` (claim payments); payee type `State Treasurer`; vendor type `Government Agency`;
+  coverage codes `UMPD` and `GAP`; cause of loss `ROADSIDE`; change reasons `Coverage Change` and `Past Due Paid`;
+  contact purposes `Reinstatement Notice` and `Unclaimed Property Notice`.
+- `policy.company_id`, `payment_plan`, `insurance_score` and `multi_policy` are now the latest status. `total_premium`
+  sums ten coverages. A subrogation recovery on a collision feature is gross of the deductible passed on. Every
+  surrogate key and most figures change, as the random draws do.
 
 ## 2026-11-30, [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14): An audit of v1.1.13 ([PR #22](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/22))
 

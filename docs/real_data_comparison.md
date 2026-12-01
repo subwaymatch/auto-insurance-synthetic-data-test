@@ -20,6 +20,17 @@ the follow-up to the dataset realism audit (a warm-up year of claims, real storm
 a rating plan fitted to simulated experience with credibility).
 "Was" marks the figure before the first of those rounds of changes, or before the second where it says so.
 
+
+> **Figures in this document are for v1.1.14** unless marked. The stage after it added roadside assistance calls
+> (a fifth of all claims with a cost, and small ones), two coverages, comparative fault and more, which move the
+> comparison. On the current default run (`python scripts/compare_real_data.py`): installment payers claim 1.08
+> times as often as others, other things equal (real 1.61); customers of ten years or more 0.86 times (real 0.69);
+> independent-agent business 1.04 times (real brokers 1.02); the costliest 1% of claim-years make up 19.6% of cost
+> (real 23.8%); the model on the shared factors has a Gini of 0.087 on held-out synthetic claims (real 0.222),
+> lower than before because roadside calls depend on the car's age alone; drivers under 25 claim 1.25 times the
+> average (real 1.37), drivers licensed under five years 1.26 times (1.37) and urban vehicles 1.11 times (1.14);
+> a term with a claim is 1.45 times as likely to end the policy (real 1.45).
+
 ## Verdict
 
 **The synthetic data is useful and looks realistic where a fair comparison is possible. Of the gaps this note

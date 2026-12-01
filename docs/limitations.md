@@ -13,8 +13,8 @@ Figures are for the default run: seed 20250101, 43,368 policies, 1 January 2022 
 ## In brief
 
 The data is a realistic teaching dataset, checked for internal consistency: a regional insurer's Chicago-area auto
-book with policies, drivers, vehicles, premiums, bills and cash, claims, payments, reserves, quotes,
-telematics and a general ledger, calibrated to national frequency and severity, to the industry's loss
+book with policies, drivers, vehicles, premiums, bills and cash, claims and their files, payments, reserves,
+quotes, telematics, a general ledger and a small reinsurance program, calibrated to national frequency and severity, to the industry's loss
 ratios and to Illinois' average premiums by coverage. Its people, policies and claims are simulated, and
 most of its rating plan is fitted to claims simulated from the generator's own truth, so it is cleaner and
 more predictable than real data. Compared with a real insurer's portfolio, its risk relationships and cost
@@ -68,24 +68,29 @@ business is accidental; vehicle symbols are this dataset's own scales.
 `docs/real_data_comparison.md` compares the book with a real motor portfolio (Lledó and Pavía, Mendeley
 Data 2024, CC BY 4.0; almost certainly a Spanish insurer, 2015 to 2018). The two markets, currencies and
 products differ, so only shapes are compared, not levels. Where a fair comparison is possible the synthetic
-data looks realistic: drivers under 25 claim 1.37 times the book average in the real data and 1.26 times
-in the synthetic, newly licensed drivers 1.37 and 1.31 times, urban vehicles 1.14 and 1.14 times, and
+data looks realistic: drivers under 25 claim 1.37 times the book average in the real data and 1.25 times
+in the synthetic, newly licensed drivers 1.37 and 1.26 times, urban vehicles 1.14 and 1.11 times, and
 claim costs and premiums spread alike. These differences remain:
 
 1. **Tenure protects less.** Long-standing customers are safer than new ones, but less than in the real book
-   (0.69 times the claim frequency after ten years in the real data, 0.85 in the synthetic, other things
-   equal). Claims do now cost customers as in the real book: a real contract with a claim is 1.45 times as
-   likely to end as one without, a synthetic one 1.51 times, and 508 of 11,195 synthetic non-renewals are the
+   (0.69 times the claim frequency after ten years in the real data, 0.86 in the synthetic, other things
+   equal). Claims do cost customers as in the real book: a real contract with a claim is 1.45 times as
+   likely to end as one without, a synthetic one 1.45 times, and 540 of 11,976 synthetic non-renewals are the
    company's decision.
 2. **Payment plan carries less risk.** Real half-yearly payers claim 1.61 times as often as annual payers,
-   other things equal; synthetic installment payers 1.09 times.
+   other things equal; synthetic installment payers 1.08 times. The links from a household's stability to its
+   payment plan and tenure were strengthened after the audit of v1.1.14; little moved, because the gap is
+   structural: stability acts on at-fault crashes, and half of the claims with a cost are comprehensive losses
+   or roadside calls that no household trait predicts.
 3. **The largest claims are smaller.** The costliest 1% of claim-years make up 24% of real claim cost and
-   17% of synthetic. US policy limits explain part of this; the synthetic large-loss tail is not
+   20% of synthetic (it was 16% before roadside calls added many small claims). Of paid bodily injury claims on
+   25/50 policies, about a third pay exactly the $25,000 limit: the severity shape is assumed. US policy limits explain part of this; the synthetic large-loss tail is not
    checked against US data (no US figure on comparable terms is published; see [benchmarks.md](benchmarks.md)).
-4. **Channel makes less difference.** Real broker business runs 12% above average frequency; synthetic
-   independent-agent business runs at the average, and 2% above exclusive-agent business with other things equal.
+4. **Channel makes less difference.** Real broker business runs 12% above average frequency and synthetic
+   independent-agent business 2% above; with other things equal the two are alike (1.02 and 1.04 times).
 5. **Shared factors carry less predictive signal.** A simple model on the factors both books record ranks
-   held-out real claims better (Gini 0.22) than synthetic ones (0.106), because of points 1, 2 and 4 and
+   held-out real claims better (Gini 0.22) than synthetic ones (0.087; 0.108 before roadside calls, which
+   depend on the car's age alone, were counted as claims), because of points 1, 2 and 4 and
    because 30% of synthetic claims are comprehensive (glass, theft, weather), which the driver's
    characteristics barely predict.
 
@@ -258,6 +263,9 @@ Those synthetic figures are plausible but unverified.
 
 **Policies and households**
 
+- A death is on the policy's books within days (nine in ten within a week), as any change is. Insurers usually
+  hear of a death weeks or months later, from the estate, returned mail or the renewal; a longer lag would need
+  the renewal chronology to treat a death as it treats a write-off reported late.
 - Mover, divorce, marriage, mortality, licensing and vehicle-ownership rates come from public data; how
   often households add or sell cars, how often a leaving driver takes a car, and the shapes by age are
   judgment calls.
