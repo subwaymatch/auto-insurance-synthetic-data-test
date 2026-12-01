@@ -65,8 +65,10 @@ CHANNEL_P = [0.45, 0.25, 0.30]
 STABILITY_FREQ = 0.30                 # log at-fault propensity per unit of stability (lower is safer)
 STABILITY_SHIFT = {"opening": 0.30, "new": -0.30}      # the book in force at the start has already been selected
 STABILITY_CHANNEL = {"Independent Agent": -0.05, "Exclusive Agent": 0.20, "Direct": -0.15}
-STABILITY_ON = dict(homeowner=1.00, married=0.25, multi_policy=0.70, prior_insurance=1.00, paid_in_full=0.16,
-                    eft=0.20, tenure=0.40, score=0.25)     # log-odds (or as noted in population.py) per unit
+STABILITY_ON = dict(homeowner=1.00, married=0.25, multi_policy=0.70, prior_insurance=1.00, paid_in_full=0.30,
+                    eft=0.20, tenure=0.60, score=0.25)     # log-odds (or as noted in population.py) per unit
+# (paid_in_full and tenure were raised from 0.16 and 0.40 after the audit of v1.1.14: TUNED toward the real portfolio
+# of docs/real_data_comparison.md, where installment payers and newer customers claim more than here)
 STABILITY_RETENTION = 0.45            # renewal logit per unit of stability
 STABILITY_CANCEL = {"nonpay": -0.55, "request": -0.30}    # log mid-term cancellation rate per unit
 # Channel and agency effects beyond stability (ASSUMED). Independent agents place harder-to-place risks; direct

@@ -447,7 +447,8 @@ class GeneratorTest(unittest.TestCase):
         self.assertLess(gap.max(), 0.005)
         done = term[term["expiration_date"] < "2026-04-01"]          # every change to these terms has been processed
         earned = done["earned_premium_before_extract"] + done["earned_premium"]
-        booked = done["written_premium"] + done["endorsement_premium"] + done["return_premium"]
+        # (with what the waiver rule did not charge or return: a few dollars on a change or a cancellation)
+        booked = done["written_premium"] + done["endorsement_premium"] + done["return_premium"] + done["waived_premium"]
         self.assertLess((earned - booked).abs().max(), 0.05 + 0.01 * done["vehicles_at_term_start"].max())
 
     def test_reserve_history_rebuilds_past_incurred(self) -> None:
@@ -631,7 +632,7 @@ class GeneratorTest(unittest.TestCase):
         inv, rec, pol, tx = self.read("billing_invoice"), self.read("billing_receipt"), self.read("policy"), self.read("premium_transaction")
         self.assertTrue({"Paid in Full", "Down Payment", "Installment", "Endorsement", "Final Balance"} <= set(inv["invoice_type"]))
         self.assertTrue({"Payment", "Refund"} <= set(rec["receipt_type"]))
-        plan = pol.set_index("policy_id")["payment_plan"].reindex(inv["policy_id"]).to_numpy()
+        plan = self.read("policy_term").set_index("policy_term_id")["payment_plan"].reindex(inv["policy_term_id"]).to_numpy()   # each term's own
         self.assertTrue((inv.loc[inv["invoice_type"] == "Paid in Full", "installment_fee"] == 0).all())
         self.assertTrue((inv.loc[(inv["invoice_type"] == "Installment") & (plan == "Monthly Bill"), "installment_fee"] == 5).all())
         self.assertTrue((rec.loc[rec["receipt_type"] == "Refund", "amount"] < 0).all())
