@@ -92,7 +92,7 @@ were 34). Loss ratios by accident year are 87.8%, 81.6%, 67.8%, 69.2% and 70.8% 
 79.1%, 68.5% and 65.5% for 2022 to 2025 (were 81.2%, 78.5%, 67.7% and 64.5%), so about a point of the rise is level
 (tax and fees, and more inexperienced adult drivers) and the rest is the default seed's draw: seed 101 runs 81.0%,
 77.3% without catastrophes, and 71.0% overall. 30,310 claims (were 23,102; 6,837 of the new ones are roadside
-assistance calls). `validate.py` runs 322 checks (were 220), all passing on the default run and seed 101. The test
+assistance calls). `validate.py` runs 322 checks (were 220), all passing on the default run and on seeds 101, 7, 11, 23 and 42. The test
 suite has 222 tests (221 pass, and one needs `pyarrow`). The default run's files total 461 MB (were 390 MB).
 
 ## Audit of v1.1.13 (29 November 2026)

@@ -264,7 +264,8 @@ counts for both seeds.
   81.2%, 78.5%, 67.7% and 64.5%): tax and fees and more inexperienced adult drivers add about a point. The default
   seed's own draw is heavier than before: 87.8%, 81.6%, 67.8%, 69.2% and 70.8% by accident year, 74.3% overall (was
   69.3%); seed 101 runs 71.0% overall.
-- `validate.py` runs 322 checks (was 220), all passing on the default run and seed 101. The test suite has 222 tests.
+- `validate.py` runs 322 checks (was 220), all passing on the default run and on seeds 101, 7, 11, 23 and 42
+  (overall loss ratios 67.4% to 74.4%: `docs/benchmarks.md`). The test suite has 222 tests.
 
 ### Left out
 

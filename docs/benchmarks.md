@@ -48,53 +48,69 @@ area, so even a checked figure only says the data is in a plausible range.
 
 | figure | mean | range | band | seeds inside |
 |---|--:|--:|--:|--:|
-| BI frequency per 100 car-years (tuning band) | 0.79 | 0.75 to 0.84 | 0.70 to 1.15 | 5 of 5 |
-| BI average paid loss (tuning band) | 25,517 | 24,314 to 27,401 | 20,000 to 30,000 | 5 of 5 |
-| PD frequency per 100 car-years (tuning band) | 2.70 | 2.59 to 2.78 | 2.40 to 3.40 | 5 of 5 |
-| PD average paid loss (tuning band) | 6,893 | 6,811 to 6,955 | 5,800 to 7,400 | 5 of 5 |
-| COLL frequency per 100 car-years (tuning band) | 5.30 | 5.20 to 5.41 | 4.00 to 6.20 | 5 of 5 |
-| COLL average paid loss (tuning band) | 6,446 | 6,300 to 6,507 | 5,400 to 7,400 | 5 of 5 |
-| COMP frequency per 100 car-years (tuning band) | 6.15 | 6.09 to 6.22 | 4.60 to 6.80 | 5 of 5 |
-| COMP average paid loss (tuning band) | 2,857 | 2,826 to 2,893 | 2,200 to 3,400 | 5 of 5 |
-| non-catastrophe incurred vs answer-key expected (all coverages) | 1.01 | 0.96 to 1.04 | 0.93 to 1.07 | 5 of 5 |
-| BI frequency relative to national, like for like | 1.13 | 1.04 to 1.29 | 0.85 to 1.45 | 5 of 5 |
-| BI severity relative to national, like for like | 0.97 | 0.93 to 1.02 | 0.85 to 1.15 | 5 of 5 |
-| PD frequency relative to national, like for like | 1.09 | 1.05 to 1.14 | 0.85 to 1.45 | 5 of 5 |
-| PD severity relative to national, like for like | 1.04 | 1.04 to 1.06 | 0.85 to 1.15 | 5 of 5 |
-| COLL frequency relative to national, like for like | 1.30 | 1.28 to 1.34 | 0.85 to 1.45 | 5 of 5 |
-| COLL severity relative to national, like for like | 0.92 | 0.89 to 0.94 | 0.85 to 1.15 | 5 of 5 |
-| COMP frequency relative to national, like for like | 1.22 | 1.20 to 1.25 | 0.85 to 1.45 | 5 of 5 |
-| COMP severity relative to national, like for like | 1.00 | 0.98 to 1.04 | 0.85 to 1.15 | 5 of 5 |
-| liability premium per insured car-year relative to Illinois, 2022-2024 | 1.03 | 0.99 to 1.06 | 0.90 to 1.30 | 5 of 5 |
-| collision premium per insured car-year relative to Illinois, 2022-2024 | 0.85 | 0.82 to 0.87 | 0.80 to 1.20 | 5 of 5 |
-| comprehensive premium per insured car-year relative to Illinois, 2022-2024 | 0.89 | 0.88 to 0.90 | 0.75 to 1.20 | 5 of 5 |
-| 2022 loss ratio excluding catastrophes relative to its expected | 1.01 | 0.96 to 1.05 | 0.85 to 1.15 | 5 of 5 |
-| 2023 loss ratio excluding catastrophes relative to its expected | 1.06 | 0.98 to 1.21 | 0.85 to 1.15 | 4 of 5 |
-| 2024 loss ratio excluding catastrophes relative to its expected | 1.01 | 0.96 to 1.05 | 0.85 to 1.15 | 5 of 5 |
-| 2025 loss ratio excluding catastrophes relative to its expected | 0.99 | 0.95 to 1.02 | 0.85 to 1.15 | 5 of 5 |
-| 2022 expected loss ratio (answer key) plus catastrophes vs industry | 80.6% | 79.9% to 81.2% | 74.0% to 85.0% | 5 of 5 |
-| 2023 expected loss ratio (answer key) plus catastrophes vs industry | 77.8% | 77.2% to 78.5% | 68.0% to 80.0% | 5 of 5 |
-| 2024 expected loss ratio (answer key) plus catastrophes vs industry | 67.5% | 66.9% to 68.3% | 59.0% to 70.0% | 5 of 5 |
-| 2025 expected loss ratio (answer key) plus catastrophes vs industry | 64.0% | 63.4% to 64.7% | 55.0% to 67.0% | 5 of 5 |
-| overall loss ratio | 71.8% | 69.3% to 74.2% | 62.0% to 76.0% | 5 of 5 |
+| share of quotes revised before the customer decided | 29.3% | 29.1% to 29.5% | 26.0% to 33.0% | 5 of 5 |
+| share of quotes declined by underwriting | 2.5% | 2.4% to 2.6% | 1.5% to 3.5% | 5 of 5 |
+| licensed before 17 | 31.5% | 31.2% to 31.8% | 22.0% to 45.0% | 5 of 5 |
+| licensed at 21 or later | 19.7% | 19.5% to 19.9% | 8.0% to 30.0% | 5 of 5 |
+| mean true annual mileage | 9,674 | 9,594 to 9,735 | 9,000 to 11,500 | 5 of 5 |
+| reinstated share of non-payment cancellations | 21.6% | 21.3% to 22.1% | 12.0% to 35.0% | 5 of 5 |
+| coverage changes per 100 policy-years | 4.18 | 4.09 to 4.27 | 3.00 to 6.50 | 5 of 5 |
+| median age at retirement | 64.00 | 64.00 to 64.00 | 58.00 to 69.00 | 5 of 5 |
+| payment plan changes at renewal | 2.4% | 2.4% to 2.5% | 1.0% to 4.5% | 5 of 5 |
+| company changes at renewal | 3.1% | 3.0% to 3.1% | 1.0% to 5.0% | 5 of 5 |
+| score reordered at renewal | 28.2% | 28.0% to 28.3% | 15.0% to 45.0% | 5 of 5 |
+| roadside assistance claims a year per 100 cars with towing and labor cover (assumed: about 8) | 7.98 | 7.92 to 8.05 | 6.50 to 9.50 | 5 of 5 |
+| share of car-years without collision that carry uninsured motorist property damage (assumed: 35%) | 34.6% | 34.0% to 35.3% | 25.0% to 45.0% | 5 of 5 |
+| share of policies that list an excluded driver (assumed: 2%) | 2.0% | 2.0% to 2.1% | 1.2% to 3.0% | 5 of 5 |
+| share of policies mailed to another ZIP code than the garaging one | 2.9% | 2.8% to 3.0% | 1.5% to 4.5% | 5 of 5 |
+| odometer miles per year of age | 8,073 | 8,051 to 8,102 | 6,000 to 11,000 | 5 of 5 |
+| BI frequency per 100 car-years (tuning band) | 0.78 | 0.74 to 0.85 | 0.70 to 1.15 | 5 of 5 |
+| BI average paid loss (tuning band) | 25,052 | 23,985 to 25,634 | 20,000 to 30,000 | 5 of 5 |
+| PD frequency per 100 car-years (tuning band) | 2.78 | 2.71 to 2.90 | 2.40 to 3.40 | 5 of 5 |
+| PD average paid loss (tuning band) | 6,831 | 6,762 to 6,939 | 5,800 to 7,400 | 5 of 5 |
+| COLL frequency per 100 car-years (tuning band) | 5.44 | 5.37 to 5.57 | 4.00 to 6.20 | 5 of 5 |
+| COLL average paid loss (tuning band) | 6,737 | 6,666 to 6,796 | 5,400 to 7,400 | 5 of 5 |
+| COMP frequency per 100 car-years (tuning band) | 6.08 | 6.01 to 6.11 | 4.60 to 6.80 | 5 of 5 |
+| COMP average paid loss (tuning band) | 2,945 | 2,907 to 2,978 | 2,200 to 3,400 | 5 of 5 |
+| non-catastrophe incurred vs answer-key expected (all coverages) | 0.99 | 0.96 to 1.03 | 0.93 to 1.07 | 5 of 5 |
+| BI frequency relative to national, like for like | 1.14 | 1.09 to 1.19 | 0.85 to 1.45 | 5 of 5 |
+| BI severity relative to national, like for like | 0.93 | 0.89 to 0.97 | 0.85 to 1.15 | 5 of 5 |
+| PD frequency relative to national, like for like | 1.14 | 1.11 to 1.18 | 0.85 to 1.45 | 5 of 5 |
+| PD severity relative to national, like for like | 1.04 | 1.01 to 1.06 | 0.85 to 1.15 | 5 of 5 |
+| COLL frequency relative to national, like for like | 1.35 | 1.31 to 1.37 | 0.85 to 1.45 | 5 of 5 |
+| COLL severity relative to national, like for like | 0.94 | 0.92 to 0.97 | 0.85 to 1.15 | 5 of 5 |
+| COMP frequency relative to national, like for like | 1.21 | 1.19 to 1.22 | 0.85 to 1.45 | 5 of 5 |
+| COMP severity relative to national, like for like | 1.03 | 0.94 to 1.08 | 0.85 to 1.15 | 5 of 5 |
+| liability premium per insured car-year relative to Illinois, 2022-2024 | 1.05 | 0.99 to 1.10 | 0.90 to 1.30 | 5 of 5 |
+| collision premium per insured car-year relative to Illinois, 2022-2024 | 0.88 | 0.85 to 0.92 | 0.80 to 1.20 | 5 of 5 |
+| comprehensive premium per insured car-year relative to Illinois, 2022-2024 | 0.92 | 0.89 to 0.94 | 0.75 to 1.20 | 5 of 5 |
+| 2022 loss ratio excluding catastrophes relative to its expected | 1.01 | 0.97 to 1.07 | 0.85 to 1.15 | 5 of 5 |
+| 2023 loss ratio excluding catastrophes relative to its expected | 1.02 | 0.95 to 1.10 | 0.85 to 1.15 | 5 of 5 |
+| 2024 loss ratio excluding catastrophes relative to its expected | 1.00 | 0.95 to 1.07 | 0.85 to 1.15 | 5 of 5 |
+| 2025 loss ratio excluding catastrophes relative to its expected | 1.01 | 0.96 to 1.06 | 0.85 to 1.15 | 5 of 5 |
+| 2022 expected loss ratio (answer key) plus catastrophes vs industry | 80.7% | 78.9% to 82.3% | 74.0% to 85.0% | 5 of 5 |
+| 2023 expected loss ratio (answer key) plus catastrophes vs industry | 77.6% | 75.6% to 79.2% | 68.0% to 80.0% | 5 of 5 |
+| 2024 expected loss ratio (answer key) plus catastrophes vs industry | 67.7% | 66.3% to 69.2% | 59.0% to 70.0% | 5 of 5 |
+| 2025 expected loss ratio (answer key) plus catastrophes vs industry | 64.4% | 62.8% to 66.2% | 55.0% to 67.0% | 5 of 5 |
+| overall loss ratio | 71.0% | 67.4% to 74.4% | 62.0% to 76.0% | 5 of 5 |
 | first month's exposure relative to the first year's average | 0.97 | 0.97 to 0.98 | 0.85 to 1.15 | 5 of 5 |
-| share of drivers with no violation in 3 years | 88.4% | 88.3% to 88.5% | 78.0% to 90.0% | 5 of 5 |
-| share of drivers with no at-fault accident in 3 years | 93.4% | 93.2% to 93.6% | 86.0% to 95.0% | 5 of 5 |
-| annualized policy retention | 81.4% | 81.1% to 81.7% | 78.0% to 90.0% | 5 of 5 |
-| new business expected loss ratio above renewals (points) | 9.31 | 8.31 to 9.76 | 5.00 to 16.00 | 5 of 5 |
-| spread of expected loss ratio across agencies with 500+ car-years (90th less 10th percentile, points) | 15.71 | 13.93 to 17.09 | 6.00 to 25.00 | 5 of 5 |
+| share of drivers with no violation in 3 years | 87.9% | 87.8% to 88.0% | 78.0% to 90.0% | 5 of 5 |
+| share of drivers with no at-fault accident in 3 years | 93.1% | 92.9% to 93.4% | 86.0% to 95.0% | 5 of 5 |
+| annualized policy retention | 81.5% | 81.3% to 81.6% | 78.0% to 90.0% | 5 of 5 |
+| new business expected loss ratio above renewals (points) | 8.88 | 8.15 to 9.80 | 5.00 to 16.00 | 5 of 5 |
+| spread of expected loss ratio across agencies with 500+ car-years (90th less 10th percentile, points) | 14.79 | 13.46 to 16.09 | 6.00 to 25.00 | 5 of 5 |
 | quotes in February to April relative to October to December | 1.20 | 1.20 to 1.21 | 1.08 to 1.40 | 5 of 5 |
-| conversion after a rate increase relative to before it | 0.80 | 0.78 to 0.84 | 0.60 to 0.92 | 5 of 5 |
-| terms with a claim end the policy more often than terms without (ratio) | 1.53 | 1.50 to 1.57 | 1.20 to 1.70 | 5 of 5 |
-| share of non-renewals that are the company's decision | 4.6% | 4.3% to 4.9% | 3.0% to 15.0% | 5 of 5 |
-| renewal rate of exclusive-agent customers above direct customers (points) | 4.01 | 3.63 to 4.40 | 1.00 to 8.00 | 5 of 5 |
-| share of paid bodily injury settlements that are whole-dollar amounts | 86.2% | 85.9% to 87.0% | 75.0% to 95.0% | 5 of 5 |
-| crashes on Thursdays and Fridays relative to Sundays and Mondays | 1.17 | 1.12 to 1.20 | 1.05 to 1.28 | 5 of 5 |
+| conversion after a rate increase relative to before it | 0.81 | 0.78 to 0.84 | 0.60 to 0.92 | 5 of 5 |
+| terms with a claim end the policy more often than terms without (ratio) | 1.64 | 1.63 to 1.66 | 1.20 to 1.70 | 5 of 5 |
+| share of non-renewals that are the company's decision | 4.2% | 4.0% to 4.5% | 3.0% to 15.0% | 5 of 5 |
+| renewal rate of exclusive-agent customers above direct customers (points) | 4.27 | 3.90 to 4.68 | 1.00 to 8.00 | 5 of 5 |
+| share of paid bodily injury settlements that are whole-dollar amounts | 87.5% | 86.6% to 88.4% | 75.0% to 95.0% | 5 of 5 |
+| crashes on Thursdays and Fridays relative to Sundays and Mondays | 1.16 | 1.14 to 1.19 | 1.05 to 1.28 | 5 of 5 |
 
-Every integrity check passes on every seed, and every calibration band holds on all five but one: seed 7's 2023 loss
-ratio, without catastrophes, runs 1.21 times its expected, above the band's 1.15. That year has an unusually heavy
-run of bodily injury claims (428 paid claimants, against 285 to 374 in the other seed-years of 2022 to 2025), spread
-over the year and over ordinary claims; claim luck of this size is why the band is a band. The calibration figures that matter most for analysis are the frequencies, severities and loss ratios;
+Every integrity check passes on every seed, and every calibration band holds on all five. The overall loss ratio
+runs from 67.4% to 74.4%: the default seed, at 74.3%, drew the heaviest years of the five (2022 and 2025), which is
+claim luck of the size the bands allow for. The calibration figures that matter most for analysis are the
+frequencies, severities and loss ratios;
 their spread across seeds is claim luck and the draw of the book at this size, and it is the yardstick for any
 difference a case study finds between segments of one build.
 
@@ -102,26 +118,26 @@ difference a case study finds between segments of one build.
 
 | figure | mean | range | published | source |
 |---|--:|--:|--:|--:|
-| total-loss share, paid collision and comprehensive claims (glass apart) | 27.8% | 27.2% to 28.3% | 22.1% (2024), 22.8% (2025) | CCC Crash Course, US: all appraised vehicle claims |
-| total-loss share, paid collision claims | 31.9% | 31.2% to 32.7% | - | no US figure for collision alone |
-| total losses on cars 7+ model years old | 80.0% | 79.2% to 81.1% | 72% | CCC Crash Course, US, 2025 |
-| average value of cars paid as total losses ($) | 10,365 | 10,207 to 10,543 | 13,400 to 13,700 | CCC Crash Course, US, 2024-25 (used in setting values) |
-| closed liability and medical payments claims without payment | 42.3% | 41.6% to 42.7% | about 45% | WSJ analysis of NAIC filings, 2025 (tuned) |
-| closed collision and comprehensive claims without payment | 15.4% | 15.1% to 15.5% | just under 25% | WSJ analysis of NAIC filings, 2025 (tuned) |
-| closed collision claims without payment | 22.7% | 21.8% to 23.2% | - | (collision alone) |
-| average age of insured cars in force, last full year (years) | 10.66 | 10.60 to 10.73 | 12.6 (2024), 12.8 (2025) | S&P Global Mobility, US light vehicles in operation |
-| share of claim cost in the costliest 1% of risk rows with a claim | 16.6% | 15.5% to 17.5% | - | no US figure on these terms |
-| coefficient of variation of claim cost per risk row with a claim | 2.19 | 2.08 to 2.28 | - | no US figure on these terms |
-| bodily injury claimants paid the full per-person limit | 21.2% | 20.2% to 22.8% | - | no public US figure |
-| bodily injury paid per claimant, median ($) | 17,506 | 16,667 to 17,986 | - | no public US figure |
-| bodily injury paid per claimant, 90th percentile ($) | 51,200 | 50,000 to 54,000 | - | no public US figure |
-| bodily injury paid per claimant, 99th percentile ($) | 139,289 | 100,000 to 232,552 | - | no public US figure |
+| total-loss share, paid collision and comprehensive claims (glass apart) | 28.5% | 28.2% to 29.0% | 22.1% (2024), 22.8% (2025) | CCC Crash Course, US: all appraised vehicle claims |
+| total-loss share, paid collision claims | 33.0% | 32.6% to 33.5% | - | no US figure for collision alone |
+| total losses on cars 7+ model years old | 79.2% | 78.5% to 80.2% | 72% | CCC Crash Course, US, 2025 |
+| average value of cars paid as total losses ($) | 10,914 | 10,574 to 11,067 | 13,400 to 13,700 | CCC Crash Course, US, 2024-25 (used in setting values) |
+| closed liability and medical payments claims without payment | 43.0% | 42.4% to 43.5% | about 45% | WSJ analysis of NAIC filings, 2025 (tuned) |
+| closed collision and comprehensive claims without payment | 15.7% | 15.5% to 16.1% | just under 25% | WSJ analysis of NAIC filings, 2025 (tuned) |
+| closed collision claims without payment | 22.6% | 22.2% to 23.0% | - | (collision alone) |
+| average age of insured cars in force, last full year (years) | 10.68 | 10.66 to 10.71 | 12.6 (2024), 12.8 (2025) | S&P Global Mobility, US light vehicles in operation |
+| share of claim cost in the costliest 1% of risk rows with a claim | 19.1% | 17.7% to 19.7% | - | no US figure on these terms |
+| coefficient of variation of claim cost per risk row with a claim | 2.49 | 2.35 to 2.57 | - | no US figure on these terms |
+| bodily injury claimants paid the full per-person limit | 20.1% | 19.5% to 21.0% | - | no public US figure |
+| bodily injury paid per claimant, median ($) | 16,403 | 15,200 to 17,000 | - | no public US figure |
+| bodily injury paid per claimant, 90th percentile ($) | 51,120 | 50,000 to 53,600 | - | no public US figure |
+| bodily injury paid per claimant, 99th percentile ($) | 140,330 | 100,000 to 165,750 | - | no public US figure |
 
 What they show:
 
 - **Total losses are too common, and on older, cheaper cars.** About 28% of paid collision and comprehensive
-  claims (glass apart) are total losses, against 22.1% to 22.8% of CCC's appraisals; 80% of total losses are
-  on cars seven or more model years old (CCC: 72%), and the average car written off is worth about $10,400
+  claims (glass apart) are total losses, against 22.1% to 22.8% of CCC's appraisals; 79% of total losses are
+  on cars seven or more model years old (CCC: 72%), and the average car written off is worth about $10,900
   (CCC: $13,400 to $13,700). CCC's count also includes third-party property damage appraisals and claims
   appraised but not paid, which are more often repairable, so part of the gap is definition. The rest is the
   generator's damage model: a repair bill depends mostly on the car's original price, falling only mildly with
