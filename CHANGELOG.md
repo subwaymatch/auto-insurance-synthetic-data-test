@@ -91,7 +91,7 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
     then cancelled from its first day, one claimant number is one person on a claim, an injury is coded from its harm
     rather than from whether it pays, and the five-year rule's conviction window runs from the court date in calendar
     months.
-20. **Unreleased, An audit of v1.1.13.** The telematics program works from the policy as the company knew it (a car
+20. **2026-11-30, [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14): An audit of v1.1.13 ([PR #22](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/22)).** The telematics program works from the policy as the company knew it (a car
     written off but not yet reported is scored, and a renewal issued before the report keeps its discount), a kept
     wreck reported before the renewal takes effect revises the renewal, a claimant killed in a crash is paid through
     their estate, a replacement arriving on a renewal date joins the telematics program, and contacts stop when a
@@ -119,12 +119,13 @@ published files; it is given where the changelog recorded it.
 | [v1.1.11](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.11) | 2026-11-25 | `04e6659` | #19 | 43,368 policies to 2026-12-31 | `f50d197acf7a40b4` |
 | [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
 | [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
-| Unreleased | | | this branch | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
+| [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
+| Unreleased | | | this branch | 43,368 policies to 2026-12-31 | `CONTENT_HASH_PENDING` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
 
-## Unreleased: an audit of v1.1.13
+## 2026-11-30, [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14): An audit of v1.1.13 ([PR #22](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/22))
 
 An audit of v1.1.13 (default run and seed 101; [docs/realism-audit-v1.1.13.md](docs/realism-audit-v1.1.13.md)) found
 five issues, all side effects of what the insurer knew and when; both books passed every check. Figures are for the
