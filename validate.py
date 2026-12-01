@@ -2421,6 +2421,24 @@ def integrity_coverage_changes(rep, t: dict, valuation) -> None:
              key="coverage changes per 100 policy-years")
 
 
+def calibration_work_changes(rep, t: dict) -> None:
+    """First jobs and retirement: at a renewal, a car whose main driver and address are unchanged can go from commute
+    to pleasure use (its driver has retired) or the other way (a first job); the retirements are people in their
+    sixties."""
+    risk = t["exposure"]
+    e0 = risk[risk["endorsement_number"] == 0].sort_values(["insured_vehicle_id", "coverage_start_date"])
+    prev = e0.groupby("insured_vehicle_id")[["rated_primary_use", "driver_id", "location_id"]].shift()
+    same = prev["rated_primary_use"].notna() & (prev["driver_id"] == e0["driver_id"]) & (prev["location_id"] == e0["location_id"])
+    stop = same & (prev["rated_primary_use"] == "Commute") & (e0["rated_primary_use"] == "Pleasure")
+    start = same & (prev["rated_primary_use"] == "Pleasure") & (e0["rated_primary_use"] == "Commute")
+    if stop.sum() >= 20:
+        rep.band("median age of the main driver when a car goes from commute to pleasure use at a renewal (retirement)",
+                 float(e0.loc[stop, "rated_driver_age"].median()), (58, 69), "{:.0f}", key="median age at retirement")
+    rep.check("at renewals some cars go from commute to pleasure use and others the other way, their driver and address "
+              "unchanged (retirements and first jobs)", bool(stop.any()) and bool(start.any()),
+              f"{int(stop.sum()):,} to pleasure, {int(start.sum()):,} to commute, of {int(same.sum()):,} renewals of a car")
+
+
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
     """A collision with an animal happens while someone drives the car: its claim names one of the car's drivers, drawn
     as for other crashes, not the named insured by default."""
@@ -2712,6 +2730,7 @@ def main() -> None:
     integrity_audit_v1114(rep, t, valuation, truth)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
+    calibration_work_changes(rep, t)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",

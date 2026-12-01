@@ -304,6 +304,11 @@ MILEAGE_ELASTICITY = 0.45             # frequency ~ (miles / MILEAGE_REFERENCE) 
 # transit runs somewhat below that (no Chicago-area figure is published on these terms; validate.py holds the mean to
 # 9,000 to 11,500). MILEAGE_REFERENCE is the mileage at which the base rates below apply (TUNED with them: it keeps
 # the book's average mileage factor where the frequency targets were tuned).
+# The share of people in work at each age (ASSUMED, the shape of the US employment-population ratio by age). The
+# opening book and every driver added later are drawn from it (population.draw_commute); as drivers age, they start
+# and stop work at the rates that keep each age on it (population.employment_changes): the young take first jobs,
+# people in their sixties retire. A change is declared at the next renewal, with the use and mileage of the car.
+EMPLOYED_BY_AGE = {16: 0.15, 18: 0.45, 22: 0.78, 60: 0.74, 66: 0.30, 75: 0.05}
 NON_COMMUTE_MILES = 9_000
 MILEAGE_REFERENCE = 15_000
 BUSINESS_USE_FACTOR = 1.10

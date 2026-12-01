@@ -322,6 +322,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
     sim.ni.add(np.arange(n), OPENING, p["ni_drv"])
     sim.home.add(np.arange(n), OPENING, p["homeowner"])
     R = sim.R
+    sim.R_life = stream(cfg.seed, "work")
     R_back = stream(cfg.seed, "reinstatement")
     tm = p["term_months"]
     ty = tm / 12
@@ -434,6 +435,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
             elect = renewing.copy()
             elect[P[voided]] = False
             _renewal_changes(sim, elect, s_all, ty, change)
+            _work_changes(sim, elect, s_all, ty)
         events = _events(_pending_arrivals(sim, renewing, s_all, x_pol), _schedule_events(sim, P, s_all, x_pol))
         _refresh_usage(sim)
         rated = _rerated(sim, rate_day, s_all, term_no)
@@ -2276,6 +2278,28 @@ def _change_cover(sim: Sim, pol, day) -> np.ndarray:
             p["bi_opt"][q] = new
             p["um_opt"][q] = new if follows else min(p["um_opt"][q], new)
     return np.ones(len(pol), dtype=bool)
+
+
+def _work_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndarray) -> None:
+    """First jobs and retirement (population.employment_changes), declared at the renewal: a driver who started work
+    during the term just ended has a journey to it (drawn as for anyone in work where they live), one who stopped
+    has none, and the car each mainly drives is redeclared from the renewal date, its use and its mileage
+    (_redraw_mileage)."""
+    drv, v, p, R = sim.pop.drv, sim.st.v, sim.st.p, sim.R_life
+    u = R.random(len(drv))
+    d = np.flatnonzero(drv.active.to_numpy() & renewing[drv.pol.to_numpy()])
+    pol = drv.pol.to_numpy()[d]
+    age = (s_all[pol] - drv.dob_day.to_numpy()[d]) / 365.25
+    starts, stops = population.employment_changes(u[d], age - ty[pol], ty[pol], drv.employed.to_numpy()[d])
+    zr = sim.ref.zips.iloc[p["zi"][pol[starts]]]
+    employed, miles = drv.employed.to_numpy().copy(), drv.commute_miles.to_numpy().copy()
+    employed[d[starts]], miles[d[starts]] = True, population.commute_of_employed(R, zr, (zr.region == "City of Chicago").to_numpy())
+    employed[d[stops]], miles[d[stops]] = False, 0
+    drv["employed"], drv["commute_miles"] = employed, miles
+    changed = np.zeros(len(drv), dtype=bool)
+    changed[d[starts | stops]] = True
+    cars = np.flatnonzero(v["active"] & changed[v["primary_drv"]])
+    _redraw_mileage(sim, cars, s_all[v["pol"][cars]])
 
 
 def _affordable(new: pd.DataFrame, day, cal) -> None:

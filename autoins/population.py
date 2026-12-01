@@ -524,14 +524,36 @@ def licence_age(u, age, transit) -> np.ndarray:
     return np.clip(np.interp(q, share, ages), 16.0, np.maximum(age, 16.0))
 
 
+def employed_share(age) -> np.ndarray:
+    """The share of people in work at `age` (config.EMPLOYED_BY_AGE)."""
+    return np.interp(age, list(C.EMPLOYED_BY_AGE), list(C.EMPLOYED_BY_AGE.values()))
+
+
 def draw_commute(r: np.random.Generator, age, zrows: pd.DataFrame, in_city):
     """Employment and one-way commute miles by car, from each driver's age and home ZIP profile."""
-    nd = len(age)
-    employed = r.random(nd) < np.interp(age, [16, 18, 22, 60, 66, 75], [0.15, 0.45, 0.78, 0.74, 0.30, 0.05])
+    employed = r.random(len(age)) < employed_share(age)
+    return employed, np.where(employed, commute_of_employed(r, zrows, in_city), 0)
+
+
+def commute_of_employed(r: np.random.Generator, zrows: pd.DataFrame, in_city) -> np.ndarray:
+    """One-way commute miles by car of people in work living in `zrows`: 0 for those who work from home or do not
+    drive to work."""
+    nd = len(zrows)
     wfh = zrows.pct_work_from_home.to_numpy()
-    drives = employed & (r.random(nd) < (zrows.pct_commute_drive.to_numpy() / (1 - wfh)).clip(0.05, 0.98)) & (r.random(nd) > wfh)
+    drives = (r.random(nd) < (zrows.pct_commute_drive.to_numpy() / (1 - wfh)).clip(0.05, 0.98)) & (r.random(nd) > wfh)
     miles = zrows.mean_commute_minutes.to_numpy() * np.where(in_city, 0.30, 0.48) * np.exp(r.normal(-0.1, 0.55, nd))
-    return employed, np.where(drives, np.clip(np.round(miles), 1, 65), 0)
+    return np.where(drives, np.clip(np.round(miles), 1, 65), 0)
+
+
+def employment_changes(u, age, years, employed):
+    """Who starts work and who stops in the `years` after `age`, for uniform draws u: at the rates that keep the share
+    in work at each age on its profile as people age (employed_share). Someone not working starts while the share
+    rises (first jobs), someone working stops while it falls (retirement). Returns (starts, stops)."""
+    age, employed = np.asarray(age, dtype=float), np.asarray(employed, dtype=bool)
+    p0, p1 = employed_share(age), employed_share(age + years)
+    starts = ~employed & (np.asarray(u) < np.clip((p1 - p0) / np.maximum(1 - p0, 1e-9), 0, 1))
+    stops = employed & (np.asarray(u) < np.clip((p0 - p1) / np.maximum(p0, 1e-9), 0, 1))
+    return starts, stops
 
 
 def draw_mileage(r: np.random.Generator, commute, driver_age, employed, extra, in_city):
