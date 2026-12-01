@@ -14,6 +14,17 @@ Every quote offers the telematics programme. A prospect who opts in is quoted wi
 discount, bound or not: bound quotes show what the policy was written with, and prospects opt in at the
 rate the programme's take-up model gives new business (telematics.uptake), so a discounted quote is no
 more likely to be a bound one than its opt-in makes it.
+
+Versions and declines. A rating system keeps every version of a quote, so the table has one row per version.
+The funnel above decides each prospect's last version (the quote that bound, or the last one given to a prospect
+who did not buy), and that row is exactly what it was before versions were kept. A share of prospects were quoted
+once or twice before it (REVISION_P): each earlier version differs from the next in one thing a customer or an
+agent changes (REVISION_WAYS), is dated on or before it, and is priced from the last version's premiums by car
+and coverage with the rating plan's own factors (_price), so the versions of a quote are consistent with one
+another. Its competitive position is the last version's: conversion, and its response to price and to rate
+changes, are properties of the prospect and are measured on the last version. Underwriting declines some
+prospects who did not buy (_declines), each for a reason the quote shows or a stated assumption; a declined quote
+has one version. Both use their own random streams, so the funnel's draws are untouched.
 """
 from __future__ import annotations
 
@@ -25,26 +36,74 @@ import pandas as pd
 from . import config as C
 from . import market, population, rating, telematics, truth
 from .refdata import day_weight, stream
-from .simulate import Records
+from .simulate import REVIEW_RULES, Records
 
+# --------------------------------------------------------------------------
+# Quote revisions (ASSUMED throughout: carriers do not publish how often a prospect is quoted again, or what
+# changes between versions).
+# --------------------------------------------------------------------------
+# Share of prospects (other than those underwriting declined) quoted once more, and twice more, before deciding:
+# about three quotes in ten are revised, as the realism audit of v1.1.14 proposed. The same for prospects who buy
+# and who do not, so the number of versions says nothing about the outcome.
+REVISION_P = {1: 0.25, 2: 0.05}
+# What changed between a version and the one that replaced it: (item, what happened, relative weight), ASSUMED. One
+# thing changes per revision, and a quote revised twice changes two different items. A way that is not open to a
+# quote (no lower limit to come down from, no car that could have been the one added) is left out for it. Limits
+# lead, more often lowered to save premium than raised; then the start date. Cars and drivers are more often added
+# after a correction than removed, and few prospects who took the telematics offer withdraw from it.
+REVISION_WAYS = [("limit", "lowered", 0.21), ("limit", "raised", 0.14), ("start date", "moved", 0.20),
+                 ("vehicles", "added", 0.12), ("vehicles", "removed", 0.03), ("term", "changed", 0.10),
+                 ("telematics", "joined", 0.10), ("telematics", "left", 0.005),
+                 ("drivers", "added", 0.13), ("drivers", "removed", 0.015)]
+MAX_START_SHIFT = 7              # a start-date revision moves the proposed effective date by up to this many days (ASSUMED)
+EXTRA_CAR_PREMIUM = (0.6, 1.3)   # a car since removed cost this much relative to one of the cars that stayed (ASSUMED)
+SAME_DAY_REVISION_P = 0.50       # share of revisions made on the day of the version they replace (ASSUMED); the others
+                                 # followed one or more days later, on a day the channel quotes
+
+# --------------------------------------------------------------------------
+# Underwriting declines (ASSUMED: carriers do not publish decline rates). They are drawn among the prospects who
+# did not buy, so conversion is what the funnel made it; together they decline 2% to 3% of prospects.
+# --------------------------------------------------------------------------
+# A prospect without prior insurance whose insurance score is in the rating plan's lowest band (under 550, the
+# first of rating.SCORE_EDGES) is referred to underwriting, which declines most (ASSUMED share).
+DECLINE_SCORE_UNDER = rating.SCORE_EDGES[0]
+DECLINE_SCORE_P = 0.70
+# New business is put to the test the renewal review applies (simulate.underwriting_grounds): a driver with two at-fault
+# accidents, two major violations, or one of each in the three years before the proposed effective date, known on
+# the quote date. Half of those flagged are declined (ASSUMED, as at renewal: simulate.UW_NONRENEW_P).
+DECLINE_RECORD_P = 0.50
+# A car the company does not write (used for ride-hailing or delivery, or registered to a business): the chance per
+# car quoted (ASSUMED). The quote does not describe the cars, so nothing else in the data shows it.
+INELIGIBLE_VEHICLE_P = 0.005
+SCORE_REASON = f"No prior insurance and an insurance score under {DECLINE_SCORE_UNDER}"
+VEHICLE_REASON = "Ineligible vehicle"
+DECLINE_REASONS = [*REVIEW_RULES, SCORE_REASON, VEHICLE_REASON]       # every value of quote.decline_reason
+
+LIMIT_FACTORS = {"BI": C.BI_LIMIT_FACTOR, "PD": C.PD_LIMIT_FACTOR, "UM": C.UM_LIMIT_FACTOR}   # by liability limit option
+
+
+def _birth_day(first_day, ni_age) -> np.ndarray:
+    """The named insured's birth day as the population records it (a whole day, population.build)."""
+    return np.floor(np.asarray(first_day) - np.asarray(ni_age, dtype=float) * 365.25).astype(np.int64)
 
 
 def _age_on(cal, first_day, ni_age) -> np.ndarray:
     """The named insured's age on the first day in completed years, from their birth day as the population records
     it (a whole day, population.build), so it agrees with the youngest driver's age and the rated ages."""
     first_day = np.asarray(first_day)
-    return cal.age(first_day, np.floor(first_day - np.asarray(ni_age, dtype=float) * 365.25).astype(np.int64))
+    return cal.age(first_day, _birth_day(first_day, ni_age))
 
 
 def build(cfg: C.Config, ref, pop, res) -> pd.DataFrame:
-    """One row per quote, bound or not, issued between the start and the valuation date."""
+    """One row per version of each quote, bound or not, given between the start and the valuation date."""
     R = stream(cfg.seed, "quotes")
     cal = ref.cal
     t = res.terms
     nb = t[t.new_business & (t.s >= 0)]
     pol = pop.pol.set_index("pol").loc[nb.pol]
     # the policy as quoted: its first term's rows at the start (later moves and limit changes do not count)
-    first = res.rows[res.rows.term.isin(nb.term) & res.rows.at_start].groupby("pol")
+    rows = res.rows[res.rows.term.isin(nb.term) & res.rows.at_start]
+    first = rows.groupby("pol")
     at_quote = lambda col: first[col].first().reindex(nb.pol).to_numpy()
     annual = (first[[f"prem_{c}" for c in C.COVERAGES]].sum().sum(axis=1)
               .reindex(nb.pol).fillna(0).to_numpy() / (pol.term_months.to_numpy() / 12))
@@ -62,6 +121,18 @@ def build(cfg: C.Config, ref, pop, res) -> pd.DataFrame:
     level = np.mean(misprice)                         # our overall level is in the market gap; this is the mix
     bound["log_ratio"] = _position(R, bound.channel.to_numpy(), market.gap(cal, bound.quote_day.to_numpy())
                                    + C.COMPETITOR_ACCURACY * (misprice - level))
+    # the household behind each bound quote (for its earlier versions): its cars as first rated and its drivers on
+    # the first day; `hh` numbers the households, bound ones first
+    hh = pd.Series(np.arange(len(nb)), index=nb.pol.to_numpy())
+    bound = bound.assign(hh=hh.to_numpy(), ni_dob=_birth_day(pol.first_day.to_numpy(), pol.ni_age.to_numpy()), rule=-1)
+    cars = pd.DataFrame({"hh": hh.reindex(rows.pol).to_numpy(), "multi_car": rows.multi_car.to_numpy(),
+                         "occasional": rows.occasional_youthful.to_numpy(), "driver_age": rows.driver_age.to_numpy(),
+                         "um_follows": (rows.um_opt == rows.bi_opt).to_numpy(), "keep": 1 - rows.tele_disc.to_numpy(),
+                         **{c: rows[f"prem_{c}"].to_numpy() for c in C.COVERAGES}})
+    on = drv[drv.pol.isin(nb.pol)]
+    rated = pd.MultiIndex.from_arrays([rows.pol.to_numpy(), rows.drv.to_numpy()])
+    people = pd.DataFrame({"hh": hh.reindex(on.pol).to_numpy(), "dob": on.dob_day.to_numpy(), "named": on.ord.to_numpy() == 0,
+                           "free": ~pd.MultiIndex.from_arrays([on.pol.to_numpy(), on.drv.to_numpy()]).isin(rated)})
 
     # a channel converting a share c of its quotes needs 1/c quotes per policy it writes; c is its conversion
     # averaged over the months as shoppers arrive
@@ -69,28 +140,48 @@ def build(cfg: C.Config, ref, pop, res) -> pd.DataFrame:
     shop = market.shopping(cal, months)
     conv = (market.conversion(cal, months) * shop).sum(axis=1) / shop.sum()
     need = np.bincount(bound.channel.to_numpy(), minlength=len(C.CHANNELS)) / conv
-    lost = _prospects(cfg, ref, res.plan, int(need.sum()), 1 / conv, R, level)
+    lost, lost_cars, lost_people = _prospects(cfg, ref, res.plan, int(need.sum()), 1 / conv, R, level, len(nb))
     q = pd.concat([bound, lost], ignore_index=True)
     q = q[(q.quote_day >= 0) & (q.quote_day <= cal.valuation_day) & (q.premium > 0)]
     # within a day, quotes are numbered in the order they were asked for: bound and lost ones mixed
-    q = q.assign(order=R.random(len(q))).sort_values(["quote_day", "order"], kind="stable").drop(columns="order").reset_index(drop=True)
+    q = q.assign(order=R.random(len(q))).sort_values(["quote_day", "order"], kind="stable").reset_index(drop=True)
+
+    # ---- versions and declines (their own streams: nothing above depends on them). `quote` is the row of q that
+    # each car and driver belongs to: q holds the last version of each quote
+    cars, people = pd.concat([cars, lost_cars], ignore_index=True), pd.concat([people, lost_people], ignore_index=True)
+    place = np.full(len(nb) + int(need.sum()) + 1, -1)
+    place[q.hh.to_numpy()] = np.arange(len(q))
+    cars, people = (x.assign(quote=place[x.hh.to_numpy()]).query("quote >= 0").reset_index(drop=True) for x in (cars, people))
+    reason = _declines(cfg, q)
+    earlier, versions = _revisions(cfg, cal, res.plan, q.assign(reason=reason), cars, people)
+    q = q.assign(quote=np.arange(len(q)), version=versions, reason=reason,
+                 status=np.where(q.bound.to_numpy().astype(bool), "Bound", np.where(reason != "", "Declined", "Not Taken")))
+    q = pd.concat([q, earlier], ignore_index=True)
+    # every version takes its place in the day's quotes; versions of one quote given on the same day keep their order
+    q = q.sort_values(["quote_day", "order", "version"], kind="stable").reset_index(drop=True)
+    quote_id = np.arange(1, len(q) + 1)
+    original = np.zeros(len(versions), dtype=np.int64)
+    original[q.quote.to_numpy()[q.version.to_numpy() == 1]] = quote_id[q.version.to_numpy() == 1]
+    is_bound = q.bound.to_numpy().astype(bool)
 
     D = lambda day: pd.Series(cal.date(np.asarray(day))).dt.strftime("%Y-%m-%d").to_numpy()
     comp = q.premium.to_numpy() / np.exp(q.log_ratio.to_numpy())
     show = np.isin(np.array(C.CHANNELS)[q.channel.to_numpy()], C.COMPARATIVE_RATER_CHANNELS)
     return pd.DataFrame({
-        "quote_id": np.arange(1, len(q) + 1), "quote_date": D(q.quote_day), "proposed_effective_date": D(q.eff),
+        "quote_id": quote_id, "original_quote_id": original[q.quote.to_numpy()], "quote_version": q.version.to_numpy().astype(int),
+        "quote_date": D(q.quote_day), "proposed_effective_date": D(q.eff),
         "distribution_channel": np.array(C.CHANNELS)[q.channel.to_numpy()], "agency_id": q.agency,
         "location_id": ref.zips.location_id.to_numpy()[q.zi.to_numpy()], "term_months": q.term_months,
         "named_insured_age": np.floor(q.ni_age).astype(int), "number_of_drivers": q.n_drv.astype(int),
         "youngest_driver_age": np.floor(q.young).astype(int), "number_of_vehicles": q.n_veh.astype(int),
-        "prior_insurance": np.where(q.prior, "Y", "N"), "insurance_score": q.score.astype("Int64"),
+        "prior_insurance": np.where(q.prior.to_numpy().astype(bool), "Y", "N"), "insurance_score": q.score.astype("Int64"),
         "bi_limit": [f"{C.BI_LIMITS[i][0] // 1000}/{C.BI_LIMITS[i][1] // 1000}" for i in q.bi_opt],
         "telematics_opt_in": np.where(q.telematics.to_numpy().astype(bool), "Y", "N"),
         "quoted_annual_premium": q.premium.round(2),
         "competitor_annual_premium": pd.array(np.where(show, comp.round(2), np.nan), dtype="Float64"),
-        "bound": np.where(q.bound, "Y", "N"),
-        "policy_id": pd.Series(1_000_000 + q.pol.to_numpy() + 1).astype("Int64").where(q.bound.to_numpy())})
+        "quote_status": q.status.to_numpy(), "decline_reason": q.reason.to_numpy(),
+        "bound": np.where(is_bound, "Y", "N"),
+        "policy_id": pd.Series(1_000_000 + q.pol.to_numpy() + 1).astype("Int64").where(is_bound)})
 
 
 def _position(R: np.random.Generator, channel: np.ndarray, centre: np.ndarray) -> np.ndarray:
@@ -106,9 +197,11 @@ def _position(R: np.random.Generator, channel: np.ndarray, centre: np.ndarray) -
     return out
 
 
-def _prospects(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generator, level: float) -> pd.DataFrame:
+def _prospects(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generator, level: float, first_hh: int = 0):
     """Households who asked for a quote and did not buy: drawn like new business, rated with the same plan, their
-    competitive position moved by our pricing error as the bound quotes' is (`level`: its average there)."""
+    competitive position moved by our pricing error as the bound quotes' is (`level`: its average there). Returns
+    their quotes, and their cars and drivers (as build makes them for the bound quotes; households are numbered from
+    `first_hh`)."""
     cal = ref.cal
     pp = population.build(replace(cfg, n_policies=max(n, 1), initial_book_share=0.0), ref, tag="/prospects",
                           channel_w=channel_w, shoppers=True)
@@ -117,7 +210,7 @@ def _prospects(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generat
     first = p["first_day"]
     quote_day = p["quote_day"]                # (the day the population placed it with a company)
     d_pol = pp.drv.pol.to_numpy()
-    points, _, acc = Records(pp.incidents).as_of(len(d_pol), first[d_pol], quote_day[d_pol])
+    points, major, acc = Records(pp.incidents).as_of(len(d_pol), first[d_pol], quote_day[d_pol])
     V = np.arange(len(v["pol"]))
     vp, dr = v["pol"][V], v["primary_drv"][V]
     ty = p["term_months"] / 12
@@ -142,9 +235,231 @@ def _prospects(cfg: C.Config, ref, plan, n: int, channel_w, R: np.random.Generat
                  + R.normal(0, C.COMPETITOR_PRICE_SIGMA, len(first)))
     lost = R.random(len(first)) >= market.bind_p(channel, log_ratio)
     young = pp.drv.assign(age=cal.age(first[d_pol], pp.drv.dob_day.to_numpy())).groupby("pol").age.min().to_numpy()
+    # the underwriting review's test, driver by driver (simulate.underwriting_grounds): the household's first driver
+    # who meets one of REVIEW_RULES gives the rule (-1: none does)
+    flagged = np.select([acc >= 2, major >= 2, (acc >= 1) & (major >= 1)], [0, 1, 2], -1)
+    rule = np.full(len(first), -1)
+    worst = np.flatnonzero(flagged >= 0)[::-1]
+    rule[d_pol[worst]] = flagged[worst]
+    hh = first_hh + np.arange(len(first))
     out = pd.DataFrame(dict(
         quote_day=quote_day, eff=first, pol=-1, channel=channel, agency=p["agency_id"], zi=p["zi"], ni_age=_age_on(cal, first, p["ni_age"]),
         n_drv=p["n_drv"], n_veh=p["n_veh"], young=young, prior=p["prior_insurance"], score=p["insurance_score"],
         bi_opt=p["bi_opt"], telematics=opt_in, term_months=p["term_months"], premium=annual, bound=False,
-        log_ratio=log_ratio))
-    return out[lost]
+        log_ratio=log_ratio, hh=hh, ni_dob=_birth_day(first, p["ni_age"]), rule=rule))
+    cars = pd.DataFrame({"hh": hh[vp], "multi_car": cd["multi_car"], "occasional": cd["occasional_youthful"],
+                         "driver_age": cal.age(first[vp], pp.drv.dob_day.to_numpy()[dr]),
+                         "um_follows": p["um_opt"][vp] == p["bi_opt"][vp],
+                         "keep": np.where(opt_in[vp], 1 - telematics.PARTICIPATION_DISCOUNT, 1.0), **prem})
+    people = pd.DataFrame({"hh": hh[d_pol], "dob": pp.drv.dob_day.to_numpy(), "named": np.arange(len(d_pol)) == p["ni_drv"][d_pol],
+                           "free": ~pp.drv.assigned.to_numpy()})
+    return out[lost], cars[lost[vp]], people[lost[d_pol]]
+
+
+# ------------------------------------------------------------------------------------------- declines
+def _declines(cfg: C.Config, q: pd.DataFrame) -> np.ndarray:
+    """Why underwriting declined each quote ("" where it did not). Only prospects who did not buy are declined, so
+    conversion is what the funnel made it. A reason is one the quote itself shows (no prior insurance with a score
+    under DECLINE_SCORE_UNDER), the driving record the household was rated on (`rule`, an index into
+    simulate.REVIEW_RULES; the quote does not carry the record), or an ineligible car (an assumption: the quote does
+    not describe its cars). Where more than one applies, the one the data supports most firmly, in that order, is
+    recorded."""
+    R = stream(cfg.seed, "quote declines")
+    n = len(q)
+    lost = ~q.bound.to_numpy().astype(bool)
+    rule = q.rule.to_numpy()
+    score = lost & ~q.prior.to_numpy().astype(bool) & (q.score.to_numpy() < DECLINE_SCORE_UNDER) & (R.random(n) < DECLINE_SCORE_P)
+    record = lost & (rule >= 0) & (R.random(n) < DECLINE_RECORD_P)
+    vehicle = lost & (R.random(n) < 1 - (1 - INELIGIBLE_VEHICLE_P) ** q.n_veh.to_numpy())
+    return np.select([score, record, vehicle], [SCORE_REASON, np.array(REVIEW_RULES, dtype=object)[np.maximum(rule, 0)],
+                                               VEHICLE_REASON], "").astype(object)
+
+
+# ------------------------------------------------------------------------------------------- revisions
+def _choose(u: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """The column drawn in each row of weights w by the uniform u (a row of zeros gives column 0)."""
+    cum = np.cumsum(w, axis=1)
+    return (u[:, None] * cum[:, -1:] > cum).sum(axis=1).clip(0, w.shape[1] - 1)
+
+
+def _pick(R: np.random.Generator, group: np.ndarray, eligible: np.ndarray, n: int) -> np.ndarray:
+    """One eligible row of each group at random (its position), or -1 for a group with none. `group` gives each
+    row's group, 0 to n - 1."""
+    out = np.full(n, -1)
+    key = np.where(eligible, R.random(len(group)), -1.0)
+    if len(group) == 0:
+        return out
+    order = np.lexsort((key, group))                  # within a group, the largest key last
+    pick = order[np.r_[group[order][1:] != group[order][:-1], True]]
+    pick = pick[key[pick] >= 0]
+    out[group[pick]] = pick
+    return out
+
+
+def _price(plan, cars: pd.DataFrame, final: pd.DataFrame, bi, tele, term, level, without, extra, extra_factor,
+           no_occasional) -> np.ndarray:
+    """The annual premium of each quote under a version's choices, from its last version's premiums by car and
+    coverage (`cars`) and the rating plan's own factors: the liability limit option `bi` (bodily injury and
+    property damage follow it, and uninsured motorist where it matched the bodily injury limit), the telematics
+    participation discount `tele`, the term in months (a premium is rounded to the cent for its term), the filed
+    rate level on the proposed effective date relative to the last version's (`level`), the multi-car discount as
+    cars come and go (`without`: the car this version does not have yet, a row of cars; `extra`: the car that one
+    it had and later dropped is priced from, at `extra_factor` times as much) and the occasional youthful operator
+    surcharge (`no_occasional`: the driver it applies for was not yet on the quote). Arguments are per quote; with
+    the last version's own choices the result is its premium."""
+    n = len(final)
+    cq = cars.quote.to_numpy()
+    last_bi, last_tele, last_term = (final[k].to_numpy() for k in ("bi_opt", "telematics", "term_months"))
+    last_tele = last_tele.astype(bool)
+    n_cars = final.n_veh.to_numpy() - (without >= 0) + (extra >= 0)
+    kept = np.arange(len(cars)) != without[cq]
+    multi, was_multi = (n_cars > 1)[cq], cars.multi_car.to_numpy() == 1
+    occasional = no_occasional[cq] & (cars.occasional.to_numpy() == 1)
+    has = np.flatnonzero(extra >= 0)
+    total = np.zeros(n)
+    for c in C.COVERAGES:
+        f = plan.factors[c]
+        x = cars[c].to_numpy().astype(float)
+        multi_car = f["multi_car"][1] / f["multi_car"][0]
+        x = x * np.where(multi & ~was_multi, multi_car, np.where(~multi & was_multi, 1 / multi_car, 1.0))
+        x = x / np.where(occasional, f["occasional_youthful"][1] / f["occasional_youthful"][0], 1.0)
+        if c in LIMIT_FACTORS:
+            lf = np.array(LIMIT_FACTORS[c])
+            follows = cars.um_follows.to_numpy() if c == "UM" else True
+            x = x * np.where(follows, lf[bi[cq]] / lf[last_bi[cq]], 1.0)
+        if c in telematics.DISCOUNTED_COVERAGES:
+            x = x * np.where(tele[cq] & ~last_tele[cq], 1 - telematics.PARTICIPATION_DISCOUNT,
+                             np.where(~tele[cq] & last_tele[cq], 1 / cars.keep.to_numpy(), 1.0))
+        x = np.round(x * (level * term / last_term)[cq], 2)
+        total += np.bincount(cq, x * kept, n)
+        total[has] += np.round(x[extra[has]] * extra_factor[has], 2)
+    return total / (term / 12)
+
+
+def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, people: pd.DataFrame):
+    """The earlier versions of the quotes in q (each row of q is a quote's last version). Returns their rows, with q's
+    columns and `quote` (the row of q), `version`, `status` and `reason`, and the version number of each row of q.
+
+    Versions are built backwards from the last one, one change at a time. A change is one of REVISION_WAYS, and
+    each item changes at most once on a quote:
+      limit       the liability limit was one option higher (lowered since) or lower (raised since);
+      start date  the proposed effective date was up to MAX_START_SHIFT days away, on a day policies start on
+                  (config.DAY_WEIGHTS, FIRST_OF_MONTH_WEIGHT) on which every driver's age is the same, so only the
+                  filed rate level can differ;
+      vehicles    one of the cars had not been added yet (one whose driver is 25 or over and that does not carry the
+                  occasional youthful operator surcharge, so the other cars' rating does not change), or a car since
+                  removed was still on the quote (priced from one of the cars that stayed: EXTRA_CAR_PREMIUM);
+      term        the other term length;
+      telematics  the other answer to the program's offer;
+      drivers     a household driver who is rated on none of the cars had been left off (the youngest driver's age
+                  and the occasional youthful operator surcharge follow), or a driver since removed, an adult rated
+                  on no car, was still listed.
+    An earlier version is dated on the day of the version that replaced it or on an earlier day its channel quotes
+    on, inside the lead time before its own proposed effective date (config.NEW_BUSINESS_QUOTE_LEAD_DAYS) and not
+    before the start."""
+    R = stream(cfg.seed, "quote revisions")
+    n, V = len(q), cal.valuation_day
+    lead = C.NEW_BUSINESS_QUOTE_LEAD_DAYS[1]
+    u = R.random(n)
+    k = np.where(q.reason.to_numpy() != "", 0, (u < REVISION_P[1] + REVISION_P[2]).astype(int) + (u < REVISION_P[2]))
+    channel, last_eff, ni_age, ni_dob = (q[c].to_numpy() for c in ("channel", "eff", "ni_age", "ni_dob"))
+    # each channel's weight of every day for giving a quote and for starting a policy
+    days = np.arange(V + 1)
+    open_w = np.stack([day_weight(cal, days, C.DAY_WEIGHTS["quote"][c]) for c in C.CHANNELS])
+    opened = np.c_[np.zeros(len(C.CHANNELS)), np.cumsum(open_w, axis=1)]
+    first_of_month = cal.date(days).astype("M8[D]") == cal.date(days).astype("M8[M]").astype("M8[D]")
+    start_w = np.stack([day_weight(cal, days, C.DAY_WEIGHTS["effective"][c]) for c in C.CHANNELS]) \
+        * np.where(first_of_month, C.FIRST_OF_MONTH_WEIGHT, 1.0)
+    # the household's part in a vehicle or driver revision, drawn once: the car added, the car a dropped one is
+    # priced from, and the driver left off
+    cq, pq = cars.quote.to_numpy(), people.quote.to_numpy()
+    added = _pick(R, cq, (q.n_veh.to_numpy()[cq] > 1) & (cars.driver_age.to_numpy() >= 25) & (cars.occasional.to_numpy() == 0), n)
+    like = _pick(R, cq, np.ones(len(cq), dtype=bool), n)
+    extra_factor = R.uniform(*EXTRA_CAR_PREMIUM, n)
+    left_off = _pick(R, pq, people.free.to_numpy() & ~people.named.to_numpy(), n)
+    age = cal.age(last_eff[pq], people.dob.to_numpy())
+    others = np.arange(len(pq)) != left_off[pq]
+    young_without = np.full(n, np.iinfo(np.int64).max)
+    np.minimum.at(young_without, pq[others], age[others])
+    occasional = people.free.to_numpy() & (age < 25)             # drivers the occasional youthful surcharge is for
+    only_occasional = (left_off >= 0) & occasional[np.maximum(left_off, 0)] & (np.bincount(pq, occasional, n) == 1)
+
+    # the version being built: it starts as the last one
+    bi, term, eff = (q[c].to_numpy().copy() for c in ("bi_opt", "term_months", "eff"))
+    tele = q.telematics.to_numpy().astype(bool).copy()
+    n_veh, n_drv, young = (q[c].to_numpy().copy() for c in ("n_veh", "n_drv", "young"))
+    most_cars, most_drivers = n_veh.max(initial=0), n_drv.max(initial=0)     # no version has a larger household than any last one
+    without, extra, no_occasional = np.full(n, -1), np.full(n, -1), np.zeros(n, dtype=bool)
+    day, order = q.quote_day.to_numpy().copy(), q.order.to_numpy().copy()
+    items = list(dict.fromkeys(item for item, _, _ in REVISION_WAYS))
+    item_of = np.array([items.index(item) for item, _, _ in REVISION_WAYS])
+    way = {(item, how): col for col, (item, how, _) in enumerate(REVISION_WAYS)}
+    used = np.zeros((n, len(items)), dtype=bool)
+    shift = np.r_[-MAX_START_SHIFT:0, 1:MAX_START_SHIFT + 1]
+    terms = sorted(C.TERM_MONTHS_P)
+    out = []
+    for step in (1, 2):
+        i = np.flatnonzero(k >= step)
+        m = len(i)
+        ch = channel[i][:, None]
+        # the start dates this version could have proposed
+        start = eff[i][:, None] + shift[None, :]
+        ok = (start >= 0) & (start <= V) & (start <= day[i][:, None] + lead) \
+            & (cal.age(start, ni_dob[i][:, None]) == ni_age[i][:, None])
+        row = np.full(n, -1)
+        row[i] = np.arange(m)
+        mine = np.flatnonzero(row[pq] >= 0)
+        older = np.zeros((m, len(shift)))
+        np.add.at(older, row[pq[mine]], cal.age(last_eff[pq[mine]][:, None] + shift[None, :], people.dob.to_numpy()[mine][:, None])
+                  != age[mine][:, None])
+        lo, hi = np.maximum(start - lead, 0), np.minimum(day[i][:, None], start)
+        inside = lambda x: np.clip(x, 0, V)
+        ok &= (older == 0) & ((hi == day[i][:, None]) | (opened[ch, inside(hi) + 1] - opened[ch, inside(lo)] > 0))
+        w_start = np.where(ok, start_w[ch, inside(start)], 0.0)
+        # what changed, among the ways open to the quote
+        w = np.tile([weight for _, _, weight in REVISION_WAYS], (m, 1)) * ~used[i][:, item_of]
+        for key, open_ in {("limit", "lowered"): bi[i] + 1 < len(C.BI_LIMITS), ("limit", "raised"): bi[i] > 0,
+                           ("start date", "moved"): w_start.sum(axis=1) > 0, ("vehicles", "added"): added[i] >= 0,
+                           ("vehicles", "removed"): n_veh[i] < most_cars, ("telematics", "joined"): tele[i],
+                           ("telematics", "left"): ~tele[i], ("drivers", "added"): left_off[i] >= 0,
+                           ("drivers", "removed"): n_drv[i] < most_drivers}.items():
+            w[:, way[key]] *= open_
+        pick = _choose(R.random(m), w)
+        used[i, item_of[pick]] = True
+        u_start, u_same, u_day, u_order = (R.random(m) for _ in range(4))
+        did = lambda item, how: pick == way[(item, how)]
+        bi[i[did("limit", "lowered")]] += 1                 # lowered since: this version had the higher limit
+        bi[i[did("limit", "raised")]] -= 1
+        moved = did("start date", "moved")
+        eff[i[moved]] = start[moved][np.arange(moved.sum()), _choose(u_start[moved], w_start[moved])]
+        j = i[did("vehicles", "added")]                     # added since: this version did not have the car
+        without[j], n_veh[j] = added[j], n_veh[j] - 1
+        j = i[did("vehicles", "removed")]
+        extra[j], n_veh[j] = like[j], n_veh[j] + 1
+        j = i[did("term", "changed")]
+        term[j] = np.where(term[j] == terms[0], terms[-1], terms[0])
+        j = i[did("telematics", "joined") | did("telematics", "left")]
+        tele[j] = ~tele[j]
+        j = i[did("drivers", "added")]                      # added since: this version left the driver off
+        n_drv[j] -= 1
+        young[j] = np.where(n_drv[j] == 1, ni_age[j], np.minimum(young_without[j], ni_age[j]))
+        no_occasional[j] = only_occasional[j]
+        n_drv[i[did("drivers", "removed")]] += 1
+        # the day it was given: the day of the version that replaced it, or an earlier day the channel quotes on
+        later = day[i]
+        lo, hi = np.maximum(eff[i] - lead, 0), np.minimum(later, eff[i])
+        can_same = hi == later
+        before = np.where(can_same, hi - 1, hi)[:, None] - np.arange(lead + 1)[None, :]
+        w_day = np.where(before >= lo[:, None], open_w[ch, inside(before)], 0.0)
+        another = w_day.sum(axis=1) > 0
+        same = can_same & ((u_same < SAME_DAY_REVISION_P) | ~another)
+        day[i] = np.where(same, later, np.where(another, before[np.arange(m), _choose(u_day, w_day)], hi))
+        order[i] = u_order * np.where(day[i] == later, order[i], 1.0)
+        level = cal.rate_level_at(eff) / cal.rate_level_at(last_eff)
+        premium = _price(plan, cars, q, bi, tele, term, level, without, extra, extra_factor, no_occasional)
+        out.append(q.iloc[i].assign(
+            quote_day=day[i], eff=eff[i], pol=-1, n_drv=n_drv[i], n_veh=n_veh[i], young=young[i], bi_opt=bi[i],
+            telematics=tele[i], term_months=term[i], premium=premium[i], bound=False,
+            log_ratio=q.log_ratio.to_numpy()[i] + np.log(level[i]),     # competitors' rates do not move with ours
+            order=order[i], quote=i, version=k[i] + 1 - step, status="Superseded", reason=""))
+    return pd.concat(out, ignore_index=True), k + 1

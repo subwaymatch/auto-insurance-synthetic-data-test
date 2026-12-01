@@ -206,9 +206,103 @@ def integrity_claims_and_quotes(rep, term, veh, clm, feat, reserves, quotes) -> 
               (siu["siu_referral_date"] >= siu["report_date"]).all()
               and ~(siu["siu_referral_date"] > siu["close_date"]).any(), f"{len(siu):,} referrals")
     b = quotes[quotes["bound"] == "Y"].merge(term[term["business_type"] == "New"], on="policy_id")
+    decided = quotes[quotes["quote_status"] != "Superseded"]      # conversion counts quotes (their last version), not versions
     rep.check("every bound quote is a new-business policy starting on the quoted date",
               (b["proposed_effective_date"] == b["effective_date"]).all() and (quotes["quote_date"] <= quotes["proposed_effective_date"]).all(),
-              f"{len(quotes):,} quotes, {(quotes['bound'] == 'Y').mean():.1%} bound")
+              f"{len(decided):,} quotes in {len(quotes):,} versions, {(decided['bound'] == 'Y').mean():.1%} bound")
+
+
+# The quote table's statuses and underwriting's reasons for a decline (autoins/quotes.py), and the shares of quotes
+# revised and declined that its assumptions give (about 29% and 2% to 3%)
+QUOTE_STATUSES = ["Bound", "Not Taken", "Superseded", "Declined"]
+QUOTE_DECLINE_SCORE = 550
+QUOTE_DECLINE_REASONS = ["Two at-fault accidents in three years", "Two major violations in three years",
+                         "An at-fault accident and a major violation in three years",
+                         f"No prior insurance and an insurance score under {QUOTE_DECLINE_SCORE}", "Ineligible vehicle"]
+QUOTE_REVISED_BAND = (0.26, 0.33)
+QUOTE_DECLINED_BAND = (0.015, 0.035)
+QUOTE_LEAD_DAYS = 14                    # a quote is given up to this many days before the start date it proposes
+
+
+def integrity_quote_versions(rep, quotes, term, pol) -> None:
+    """Quote versions and underwriting declines. A quote's versions are numbered in the order they were given and
+    share what a revision cannot change; only the last one carries the outcome (Bound, Not Taken or Declined) and
+    every earlier one is Superseded; a revision changes one thing the customer chose, priced consistently; the last
+    version of a bound quote is the policy as it was written; a declined quote has a reason the data supports."""
+    q = quotes.sort_values(["original_quote_id", "quote_version"], kind="stable").reset_index(drop=True)
+    g = q.groupby("original_quote_id", sort=False)
+    size, status = g["quote_id"].transform("size"), q["quote_status"]
+    last, first, is_bound = q["quote_version"] == size, q["quote_version"] == 1, status == "Bound"
+    n = int(first.sum())
+    rep.check("quote statuses are Bound, Not Taken, Superseded or Declined; only a Bound quote is marked bound and names "
+              "its policy, and no policy has two",
+              bool(status.isin(QUOTE_STATUSES).all() and ((q["bound"] == "Y") == is_bound).all()
+                   and (q["policy_id"].notna() == is_bound).all() and q.loc[is_bound, "policy_id"].is_unique),
+              f"{status.value_counts().to_dict()}")
+    # the version each row replaced (blank on a first version)
+    before = g[[c for c in q.columns if c not in ("original_quote_id", "quote_version")]].shift(1)
+    rev = before["quote_id"].notna().to_numpy()
+    now, was = q[rev], before[rev]
+    lead = (pd.to_datetime(q["proposed_effective_date"]) - pd.to_datetime(q["quote_date"])).dt.days
+    rep.check("a quote's versions are numbered 1, 2, 3 from its first, which the others point to, share its quote number, "
+              "and were given in that order, each up to 14 days before the start date it proposes",
+              bool((q["quote_version"] == g.cumcount() + 1).all() and (q.loc[first, "quote_id"] == q.loc[first, "original_quote_id"]).all()
+                   and g["quote_number"].nunique().eq(1).all()
+                   and (now["quote_id"] > was["quote_id"]).all() and (now["quote_date"] >= was["quote_date"]).all()
+                   and lead.between(0, QUOTE_LEAD_DAYS).all()),
+              f"{n:,} quotes in {len(q):,} versions; {(size[first] == 2).sum():,} revised once, {(size[first] == 3).sum():,} "
+              f"twice; {(now['quote_date'] == was['quote_date']).mean() if len(now) else 0:.0%} of revisions on the same day")
+    rep.check("only the last version of a quote is Bound, Not Taken or Declined; every earlier one is Superseded",
+              bool(((status == "Superseded") == ~last).all()), f"{(~last).sum():,} superseded versions")
+    same = lambda c: (now[c] == was[c]) | (now[c].isna() & was[c].isna())
+    rep.check("the versions of a quote share its channel, agency, garaging location, named insured's age, prior insurance "
+              "and insurance score; the youngest driver's age changes only with the number of drivers",
+              bool(all(same(c).all() for c in ("distribution_channel", "agency_id", "location_id", "named_insured_age",
+                                               "prior_insurance", "insurance_score"))
+                   and (same("youngest_driver_age") | ~same("number_of_drivers")).all()))
+    chosen = {"limit": "bi_limit", "term": "term_months", "start date": "proposed_effective_date",
+              "telematics": "telematics_opt_in", "vehicles": "number_of_vehicles", "drivers": "number_of_drivers"}
+    changed = pd.DataFrame({k: ~same(c) for k, c in chosen.items()})
+    rep.check("each revision changes one thing: the liability limit, the term, the start date, the telematics answer, or "
+              "the number of vehicles or drivers",
+              bool((changed.sum(axis=1) == 1).all()),
+              ", ".join(f"{k} {v:.0%}" for k, v in changed.mean().sort_values(ascending=False).items()) if len(changed) else "")
+    # priced consistently: the premium moves with the limit and against the telematics discount; a term alone moves it
+    # by no more than the rounding of each car's coverages to the cent
+    per_person = lambda x: x.str.split("/").str[0].astype(float)
+    move = now["quoted_annual_premium"] - was["quoted_annual_premium"]
+    lim, tel, trm = changed["limit"].to_numpy(), changed["telematics"].to_numpy(), changed["term"].to_numpy()
+    rep.check("between versions a higher liability limit costs more and a lower one less, joining the telematics program "
+              "costs less and leaving it more, and a change of term leaves the annual premium where it was",
+              bool((np.sign(move[lim]) == np.sign(per_person(now["bi_limit"][lim]) - per_person(was["bi_limit"][lim]))).all()
+                   and (np.sign(move[tel]) == np.where(now["telematics_opt_in"][tel] == "Y", -1, 1)).all()
+                   and (move[trm].abs() <= 0.10 * now["number_of_vehicles"][trm]).all()),
+              f"{lim.sum():,} limit, {tel.sum():,} telematics and {trm.sum():,} term revisions")
+    # the quote that bound is the policy as written
+    b = q[is_bound].merge(term[term["business_type"] == "New"], on="policy_id", how="left").merge(
+        pol, on="policy_id", how="left", suffixes=("", "_policy"))
+    new = term[(term["business_type"] == "New") & (term["offer_date"] >= quotes["quote_date"].min())]
+    rep.check("the last version of a bound quote is the policy as written: given on the first term's offer date for its "
+              "effective date at its written premium, with the policy's channel, agency, term, prior insurance and score; "
+              "every new policy offered since the first quote has one",
+              bool((b["quote_date"] == b["offer_date"]).all() and (b["proposed_effective_date"] == b["effective_date"]).all()
+                   and ((b["quoted_annual_premium"] - b["written_premium"] * 12 / b["term_months"]).abs() < 0.006).all()
+                   and all((b[c] == b[c + "_policy"]).all() for c in ("distribution_channel", "agency_id", "term_months", "prior_insurance"))
+                   and ((b["insurance_score"] == b["insurance_score_policy"])
+                        | (b["insurance_score"].isna() & b["insurance_score_policy"].isna())).all()
+                   and new["policy_id"].isin(b["policy_id"]).all()),
+              f"{len(b):,} bound quotes, {(size[is_bound] > 1).sum():,} of them after a revision")
+    declined, reason = status == "Declined", q["decline_reason"]
+    low = reason == QUOTE_DECLINE_REASONS[3]
+    rep.check("a declined quote gives one of underwriting's reasons and has one version, and no other quote gives a "
+              "reason; a decline for no prior insurance and a low score shows both",
+              bool((reason.notna() == declined).all() and reason.dropna().isin(QUOTE_DECLINE_REASONS).all()
+                   and (size[declined] == 1).all()
+                   and ((q.loc[low, "prior_insurance"] == "N") & (q.loc[low, "insurance_score"] < QUOTE_DECLINE_SCORE)).all()),
+              f"{reason.value_counts().to_dict()}")
+    if n:
+        rep.band("share of quotes revised before the customer decided", (size[first] > 1).mean(), QUOTE_REVISED_BAND, "{:.1%}")
+        rep.band("share of quotes declined by underwriting", declined.sum() / n, QUOTE_DECLINED_BAND, "{:.1%}")
 
 
 def business_day(dates) -> np.ndarray:
@@ -272,8 +366,10 @@ def integrity_identifiers(rep, pol, term, drv, veh, risk, clm, feat, quotes, vmy
               and (vin.str[:8] == pd.Series(pattern).str[:8]).all() and (vin.str[9] == pd.Series(pattern).str[9]).all()
               and (vmy["vin_pattern"].str[6].str.isdigit() == (vmy["model_year"] <= 2009)).all())
     number = clm.set_index("claim_id")["claim_number"].reindex(feat["claim_id"]).to_numpy()
-    rep.check("claim, feature and quote numbers are unique; a feature's number extends its claim's",
-              clm["claim_number"].is_unique and feat["feature_number"].is_unique and quotes["quote_number"].is_unique
+    rep.check("claim, feature and quote numbers are unique (the versions of a quote share its number); a feature's "
+              "number extends its claim's",
+              clm["claim_number"].is_unique and feat["feature_number"].is_unique
+              and quotes.loc[quotes["quote_version"] == 1, "quote_number"].is_unique
               and (feat["feature_number"].str[:-3] == number).all()
               and (clm["claim_number"].str[:2].astype(int) == pd.to_datetime(clm["report_date"]).dt.year % 100).all())
     units = veh.groupby("policy_id")["unit_number"].agg(["min", "max", "nunique", "size"])
@@ -933,7 +1029,8 @@ def integrity_records(rep, risk, veh, pay, stmt, quotes, inv, rec, vend, feat, r
     rep.check("agency statements are numbered in the order they were drawn up (by month), paid or not",
               pd.to_datetime(order["statement_month"] + "-01").is_monotonic_increasing,
               f"{stmt['payment_date'].isna().sum():,} unpaid")
-    q = quotes.assign(rank=quotes.groupby("quote_date")["quote_id"].rank(pct=True))
+    q = quotes[quotes["quote_status"] != "Superseded"]        # a quote's last version: earlier ones come first by nature
+    q = q.assign(rank=q.groupby("quote_date")["quote_id"].rank(pct=True))
     gap = q.loc[q["bound"] == "Y", "rank"].mean() - q.loc[q["bound"] == "N", "rank"].mean()
     rep.check("a quote's number says nothing about whether it bound: within a day bound and lost quotes are mixed",
               abs(gap) < 0.05, f"mean within-day rank of bound quotes less lost ones {gap:+.3f}")
@@ -1297,6 +1394,7 @@ def illinois(rep, risk, s, e) -> None:
 def market_cycle(rep, quotes, term, clm, offers, plan_changes, valuation) -> None:
     """What the market model leaves in the data: seasonal shopping, conversion that dips after the company's own
     rate increases, customers who leave after a claim, and the company's own non-renewals."""
+    quotes = quotes[quotes["quote_status"] != "Superseded"]   # one row per quote, its last version: the prospect's decision
     q = quotes.assign(month=quotes["quote_date"].str[5:7].astype(int), bound=quotes["bound"] == "Y")
     full = q[q["quote_date"].str[:4].isin(q["quote_date"].str[:4].value_counts().loc[lambda n: n > 0].index)]
     by_month = full.groupby("month").size()
@@ -1439,7 +1537,7 @@ def integrity_audit_records(rep, t: dict, valuation) -> None:
     rep.check("a quote's youngest driver is no older than its named insured (the same person on a one-driver quote)",
               bool((quotes["youngest_driver_age"] <= quotes["named_insured_age"]).all()
                    and (quotes.loc[quotes["number_of_drivers"] == 1, "youngest_driver_age"]
-                        == quotes.loc[quotes["number_of_drivers"] == 1, "named_insured_age"]).all()), f"{len(quotes):,} quotes")
+                        == quotes.loc[quotes["number_of_drivers"] == 1, "named_insured_age"]).all()), f"{len(quotes):,} quote versions")
 
     # cars: every car insured has a row; its main driver is the one on its last row; a multi-car discount lasts only
     # while the policy has another car
@@ -2156,6 +2254,7 @@ def main() -> None:
     rep.check("all drivers are 16 or older when first insured", age.min() >= 16, f"youngest {age.min():.1f}, oldest {age.max():.1f}")
     integrity_lifecycle(rep, risk, term, pol, veh, drv, clm, feat, pay, inc, r_start, r_end, valuation)
     integrity_claims_and_quotes(rep, term, veh, clm, feat, reserves, quotes)
+    integrity_quote_versions(rep, quotes, term, pol)
     vt = out / "answer_key" / "insured_vehicle_truth.csv"
     integrity_vehicles(rep, vmy, veh, risk, clm, pd.read_csv(vt) if vt.exists() else None)
     # a car's use and mileage are what its last period rated by the valuation date was rated on

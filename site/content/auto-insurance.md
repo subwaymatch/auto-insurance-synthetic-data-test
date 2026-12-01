@@ -84,12 +84,12 @@ Premium is counted in three ways, and mixing them up is the most common mistake 
 
 ## Selling and keeping customers
 
-New business starts with a **quote**. Some quotes are **bound** (become policies); the share that do is the **conversion** or **close rate**. It depends on price: a quote far above what competitors charge rarely binds. Insurers sell through **independent agents** (who also sell other insurers’ policies and earn a **commission**), **exclusive** or **captive agents** (who sell only one insurer’s), and **direct** online or by phone.
+New business starts with a **quote**. A quote is often revised before the customer decides (other limits, another start date, a car added), and the rating system keeps each **version**. Some quotes are **bound** (become policies); the share that do is the **conversion** or **close rate**. It depends on price: a quote far above what competitors charge rarely binds. **Underwriting** declines a few quotes it will not offer cover for. Insurers sell through **independent agents** (who also sell other insurers’ policies and earn a **commission**), **exclusive** or **captive agents** (who sell only one insurer’s), and **direct** online or by phone.
 
 Keeping customers matters as much. **Retention** is the share of renewal offers the customer accepts. A big price increase, a claim, or a cheaper offer elsewhere makes a customer likelier to leave. Insurers also choose not to renew some policies, for example after several at-fault accidents.
 
 <div class="in-the-data" markdown="1">
-`quote` holds every new-business quote, bound or not, with `quote.quoted_annual_premium`, the best competing premium an independent agent saw (`quote.competitor_annual_premium`), and `quote.bound`. `renewal_offer` has each renewal’s expiring and offered premium, `renewal_offer.underwriting_decision` and `renewal_offer.outcome`. Commission is on `premium_transaction` and summed by agency and month in `agency_statement`.
+`quote` holds every version of every new-business quote, bound or not, with `quote.quoted_annual_premium`, the best competing premium an independent agent saw (`quote.competitor_annual_premium`), and `quote.quote_status`: `Bound`, `Not Taken`, `Declined` (with `quote.decline_reason`) or `Superseded` for a version that was replaced. Count conversion over quotes, not versions: leave the `Superseded` rows out. `renewal_offer` has each renewal’s expiring and offered premium, `renewal_offer.underwriting_decision` and `renewal_offer.outcome`. Commission is on `premium_transaction` and summed by agency and month in `agency_statement`.
 </div>
 
 ## Billing and collections

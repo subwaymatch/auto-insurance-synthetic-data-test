@@ -77,7 +77,7 @@ FOREIGN_KEYS = {
     "policy_term": {"policy_id": ("policy", "policy_id")},
     "premium_transaction": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id")},
     "quote": {"agency_id": ("agency", "agency_id"), "location_id": ("location", "location_id"),
-              "policy_id": ("policy", "policy_id")},
+              "policy_id": ("policy", "policy_id"), "original_quote_id": ("quote", "quote_id")},
     "driver": {"policy_id": ("policy", "policy_id")},
     "driver_incident": {"driver_id": ("driver", "driver_id"), "claim_id": ("claim", "claim_id")},
     "insured_vehicle": {"policy_id": ("policy", "policy_id"),

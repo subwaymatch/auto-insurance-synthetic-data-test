@@ -223,8 +223,11 @@ def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
 
     # ---- quotes, agencies, companies
     q = both["quote"]
-    yy = pd.to_datetime(q.quote_date).dt.year.to_numpy() % 100
-    q.insert(1, "quote_number", [f"Q{y:02d}-{s:07d}" for y, s in zip(yy, _gapped(q.quote_id.to_numpy(), R, mean_gap=5.0, by=yy))])
+    v1 = q[q.quote_version == 1]                # a quote is numbered when first given; its later versions keep the number
+    yy = pd.to_datetime(v1.quote_date).dt.year.to_numpy() % 100
+    number = pd.Series([f"Q{y:02d}-{s:07d}" for y, s in zip(yy, _gapped(v1.quote_id.to_numpy(), R, mean_gap=5.0, by=yy))],
+                       index=v1.quote_id.to_numpy())
+    q.insert(1, "quote_number", number.reindex(q.original_quote_id).to_numpy())
     a = both["agency"]
     codes = np.sort(R.choice(np.arange(1_000, 99_000), len(a), replace=False))
     direct = (a.channel == "Direct").to_numpy()
