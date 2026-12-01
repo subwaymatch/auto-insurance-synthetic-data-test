@@ -69,7 +69,7 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     assert (t.term.to_numpy() == np.arange(len(t))).all()
     nt = len(t)
     tp = t.pol.to_numpy()
-    plan = pol.pay_plan.to_numpy()[tp]
+    plan = t.pay_plan.to_numpy() if "pay_plan" in t else pol.pay_plan.to_numpy()[tp]      # the plan each term was on
     n_inst = np.where(plan == 0, 1, pol.term_months.to_numpy()[tp]).astype(np.int64)
     s, offer = t.s.to_numpy(), t.offer_day.to_numpy()
     # the first bill goes out when the term is rated: with the offer, or, for a renewal re-rated by a household
@@ -204,7 +204,7 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     t, inv, refunds, net, pc, crumbs = _schedule(cal, pol, terms, tx)
     nt = len(t)
     tp = t.pol.to_numpy()
-    plan = pol.pay_plan.to_numpy()[tp]
+    plan = t.pay_plan.to_numpy() if "pay_plan" in t else pol.pay_plan.to_numpy()[tp]      # the plan each term was on
     stab = pol.stab.to_numpy()[tp]
     s, offer = t.s.to_numpy(), t.offer_day.to_numpy()
     reason = pd.Series(t.cancel_reason.to_numpy()).where(pc < 10 ** 9, "").to_numpy()

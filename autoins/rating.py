@@ -97,13 +97,15 @@ def codes(st: truth.Static, cal, V: np.ndarray, s: np.ndarray, points: np.ndarra
     drv = st.pop.drv
     pol = v["pol"][V]
     d = v["primary_drv"][V] if household is None else household["drv"]
+    # the account as it stands now, or as the caller says it stood (an offer evaluated as of its own day)
+    account = {c: (household or {}).get(c, p[c][pol]) for c in ("insurance_score", "tier", "multi_policy", "pay_plan")}
     # ages and years licensed in completed calendar years, as a rating class is filed: a driver moves class on the
     # birthday itself
     age = cal.age(s, drv.dob_day.to_numpy()[d])
     male = drv.male.to_numpy()[d]
     band = np.searchsorted([18, 21, 25, 30, 40, 50, 65, 75], age, side="right")
     cls = np.where(band <= 2, band * 2 + (~male), band + 3)
-    score = p["insurance_score"][pol]
+    score = np.asarray(account["insurance_score"], dtype=float)
     vage = cal.year_frac(s) - v["model_year"][V]
     if household is None:
         # a household driver under 25 with no car of their own is rated on the policy's least valuable vehicle
@@ -128,7 +130,7 @@ def codes(st: truth.Static, cal, V: np.ndarray, s: np.ndarray, points: np.ndarra
         "violation_points": np.minimum(points, 4),
         "at_fault_accidents": np.minimum(accidents, 2),
         "score_tier": np.where(np.isnan(score), 0, 1 + np.searchsorted(SCORE_EDGES, np.nan_to_num(score), side="right")),
-        "company_tier": p["tier"][pol],
+        "company_tier": np.asarray(account["tier"]).astype(int),
         "segment": st.v["seg_code"][V],
         "vehicle_age": np.searchsorted([3, 6, 10, 15], vage, side="right"),
         "vehicle_value": np.searchsorted([24_000, 30_000, 38_000, 48_000, 62_000], v["msrp"][V], side="right"),
@@ -136,9 +138,9 @@ def codes(st: truth.Static, cal, V: np.ndarray, s: np.ndarray, points: np.ndarra
         "use": np.where(household["use"] == "Business", 2, np.where(household["use"] == "Commute", 1, 0)),
         "multi_car": np.asarray(household["multi_car"]).astype(int),
         "homeowner": np.asarray(household["homeowner"]).astype(int),
-        "multi_policy": p["multi_policy"][pol].astype(int),
+        "multi_policy": np.asarray(account["multi_policy"]).astype(int),
         "prior_insurance": p["prior_insurance"][pol].astype(int),
-        "paid_in_full": (p["pay_plan"][pol] == 0).astype(int),
+        "paid_in_full": (np.asarray(account["pay_plan"]) == 0).astype(int),
         "tenure": np.searchsorted([1, 3, 6], tenure_years, side="right"),
         "occasional_youthful": np.asarray(household["occasional_youthful"]).astype(int),
         "zi": np.asarray(household["zi"]),

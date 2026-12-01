@@ -197,6 +197,8 @@ class Sim:
     marital: History = field(default_factory=History)   # driver -> married (1) or not
     ni: History = field(default_factory=History)        # policy -> named insured
     home: History = field(default_factory=History)      # policy -> homeowner (1) or renter
+    account: History = field(default_factory=History)   # policy -> (insurance score or -1, company tier, pay plan, multi-policy)
+    R_review: np.random.Generator = None    # the account's changes at renewals and moves (_renewal_review, _account_changes)
     n_rows: int = 0
     n_occ: int = 0
     pending: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))      # total-loss cars whose
@@ -321,6 +323,9 @@ def run(cfg: C.Config, ref, pop) -> Result:
     sim.marital.add(d0.drv.to_numpy(), OPENING, d0.marital.to_numpy() == "M")
     sim.ni.add(np.arange(n), OPENING, p["ni_drv"])
     sim.home.add(np.arange(n), OPENING, p["homeowner"])
+    sim.R_review = stream(cfg.seed, "account")
+    p["score_level"] = p["score_z"].copy()               # the household's own level, which its score moves around
+    _record_account(sim, np.arange(n), OPENING)
     R = sim.R
     sim.R_life = stream(cfg.seed, "work")
     R_back = stream(cfg.seed, "reinstatement")
@@ -363,6 +368,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
         if k == 0:
             _programme_offer(sim, P, k, s_all, rate_day, term_no)
         else:
+            _renewal_review(sim, P, s_all, rate_day, ty, tenure_years)
             P, off, cars = _renewals(sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_term, last_offer,
                                      last_cancel, prev_rows, change, cancel_seen)
             offers.append(off)
@@ -436,6 +442,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
             elect[P[voided]] = False
             _renewal_changes(sim, elect, s_all, ty, change)
             _work_changes(sim, elect, s_all, ty)
+            _account_changes(sim, elect, s_all, ty, change)
         events = _events(_pending_arrivals(sim, renewing, s_all, x_pol), _schedule_events(sim, P, s_all, x_pol))
         _refresh_usage(sim)
         rated = _rerated(sim, rate_day, s_all, term_no)
@@ -469,6 +476,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
             # such as its last car going, keeps that reason)
             missed_installment=np.where((cancel_reason[P] == CANCEL_REASONS.index("Non-Payment")) | (lapse_day[P] >= 0), missed_inst[P], -1),
             lapse_day=lapse_day[P], reinstate_day=back_day[P],
+            pay_plan=p["pay_plan"][P], tier=p["tier"][P], score=p["insurance_score"][P],
             issued=T.issued[P], adjust_day=T.adjust_day[P], adjust_reason=T.adjust_reason[P], voided=T.voided[P])))
         rows.append(term_rows)
         prev_rows = term_rows if T.issued_rows is None else pd.concat([term_rows, T.issued_rows], ignore_index=True)
@@ -490,6 +498,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
     pop.veh = pd.DataFrame({c: st.v[c] for c in pop.veh.columns})     # now includes every vehicle ever insured
     for c in ("n_drv", "n_veh", "ni_drv", "zi", "homeowner", "bi_opt", "um_opt"):   # the policy as it stands at the end
         pop.pol[c] = st.p[c]
+    for c in ("insurance_score", "tier", "pay_plan", "multi_policy"):   # (and its account; the columns themselves stay
+        pop.pol[c + "_now"] = st.p[c]                                    # as the policy was first written: the quote)
     occ, feat, pays, reserves = sim.dev.result()
     if sim.warm is not None and sim.warm.dev.occs:
         occ, feat, pays, reserves = (pd.concat([a_, _shifted(b_, -sim.warm.off)], ignore_index=True)
@@ -1506,6 +1516,11 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     points, _, acc = sim.recs.for_rows(dr, e_, offer_day[i])
     house = {"drv": dr, **{c: r[c].to_numpy() for c in ("married", "zi", "homeowner", "multi_car", "occasional_youthful",
                                                          "reported_miles", "use")}}
+    # the account as it stood on the offer day (the score and the company the review just settled, the plan and the
+    # other policies the household then had)
+    score_then, tier_then, plan_then, multi_then = sim.account.at(pols, offer_day)
+    house.update(insurance_score=np.where(score_then < 0, np.nan, score_then)[i], tier=tier_then[i], pay_plan=plan_then[i],
+                 multi_policy=multi_then[i])
     coll, comp, rent = r.coll_ded.to_numpy(), r.comp_ded.to_numpy(), r.rent_opt.to_numpy()
     cover = {c: r[c].to_numpy() for c in ("bi_opt", "um_opt", "med_opt")}
     cover.update(has_coll=coll > 0, coll_ded_opt=np.searchsorted(C.COLL_DEDUCTIBLES, coll).clip(0, len(C.COLL_DEDUCTIBLES) - 1),
@@ -1536,8 +1551,8 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     homeowner = sim.home.at(pols, offer_day)[0]
     tmo = p["term_months"][pols]
     logit = (np.where(tmo == 6, C.RENEWAL_BASE_LOGIT[6], C.RENEWAL_BASE_LOGIT[12])
-             + 0.12 * np.minimum(tenure_years, 6) + 0.4 * p["multi_policy"][pols] + 0.2 * homeowner
-             + 0.015 * np.clip(ni_age - 45, -25, 25) - 0.5 * (p["tier"][pols] == 2)
+             + 0.12 * np.minimum(tenure_years, 6) + 0.4 * multi_then + 0.2 * homeowner
+             + 0.015 * np.clip(ni_age - 45, -25, 25) - 0.5 * (tier_then == 2)
              # a customer who has just had a claim shops around, more so when it was their fault or the second
              + after_claim["any"] * (prev_claims > 0) + after_claim["at_fault"] * (prev_at_fault > 0)
              + after_claim["repeat"] * (prev_claims > 1)
@@ -2130,6 +2145,13 @@ def _move(sim: Sim, pol, day, new_zi) -> None:
     p["homeowner"][pol] = R.random(len(pol)) < np.where(owner, C.OWNER_AFTER_MOVE_P["owner"], C.OWNER_AFTER_MOVE_P["renter"])
     p["zi"][pol] = new_zi
     sim.home.add(pol, day, p["homeowner"][pol])
+    # a home bought is often insured with the company (the multi-policy discount, from the move), and a home sold
+    # takes its policy with it unless the household keeps another (config.BUNDLE_CHANGE)
+    bc, u_home = C.BUNDLE_CHANGE, sim.R_review.random(len(pol))
+    now, has = p["homeowner"][pol].astype(bool), p["multi_policy"][pol].astype(bool)
+    p["multi_policy"][pol] = np.where(~owner & now & ~has, u_home < bc["with_new_home"],
+                                      np.where(owner & ~now & has, u_home < bc["keep_without_home"], has))
+    _record_account(sim, np.asarray(pol), day)
     where = np.zeros(len(p["zi"]), dtype=bool)
     where[pol] = True
     cars = np.flatnonzero(v["active"] & where[v["pol"]])
@@ -2300,6 +2322,68 @@ def _work_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndar
     changed[d[starts | stops]] = True
     cars = np.flatnonzero(v["active"] & changed[v["primary_drv"]])
     _redraw_mileage(sim, cars, s_all[v["pol"][cars]])
+
+
+def _record_account(sim: Sim, pols: np.ndarray, day) -> None:
+    """Record the account of each policy in `pols` as it stands from `day` (sim.account)."""
+    p = sim.st.p
+    sim.account.add(pols, day, np.nan_to_num(p["insurance_score"][pols], nan=-1), p["tier"][pols], p["pay_plan"][pols],
+                    p["multi_policy"][pols])
+
+
+def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) -> None:
+    """What the company does before it offers a renewal, on the offer day and with what it knows then: it orders the
+    insurance score again, about every other year (config.SCORE_REFRESH), and reviews which of its companies the
+    policy belongs in (config.RETIER). Both are recorded with the offer day, so the offer is rated on them and can be
+    evaluated again later (evaluate_offers). The draws are the account stream's, one set per policy per term."""
+    p, R, drv = sim.st.p, sim.R_review, sim.pop.drv
+    n = len(s_all)
+    u_pull, eps, u_tier = R.random(n)[P], R.normal(0, 1, n)[P], R.random(n)[P]
+    sr, rt = C.SCORE_REFRESH, C.RETIER
+    pull = (u_pull < ty[P] / sr["every_years"]) & ~np.isnan(p["insurance_score"][P])
+    q = P[pull]
+    level = p["score_level"][q] + sr["per_year"] * sr["every_years"]
+    z = level + sr["keep"] * (p["score_z"][q] - p["score_level"][q]) + sr["sd"] * eps[pull]
+    p["score_level"][q], p["score_z"][q] = level, z
+    p["insurance_score"][q] = np.clip(np.round(700 + 75 * z), 350, 900)
+    # the household's record as the company knows it on the offer day: points as at placement (population.build)
+    d_pol = drv.pol.to_numpy()
+    points, majors, acc = sim.recs.as_of(len(drv), s_all[d_pol], rate_day[d_pol])
+    act = drv.active.to_numpy()
+    pts = np.bincount(d_pol[act], (points + majors + 3 * acc)[act], n)[P]
+    score, tier = p["insurance_score"][P], p["tier"][P]
+    scored, settled = ~np.isnan(score), tenure_years[P] >= rt["min_tenure_years"]
+    up = settled & scored & (((tier == 1) & (score >= rt["preferred_score"]) & (pts == 0))
+                             | ((tier == 2) & (score >= rt["standard_score"]) & (pts < 2)))
+    down = (((tier == 0) & ((pts >= 2) | (scored & (score < rt["standard_score"]))))
+            | ((tier == 1) & ((pts >= 5) | (scored & (score < rt["nonstandard_score"])))))
+    move = (up | down) & (u_tier < rt["p"])
+    p["tier"][P[move]] = (tier + np.where(up, -1, 1))[move]
+    changed = P[pull | move]
+    _record_account(sim, changed, rate_day[changed])
+
+
+def _account_changes(sim: Sim, renewing: np.ndarray, s_all, ty, change) -> None:
+    """The customer's own changes to the account at a renewal (config.PLAN_CHANGE, config.BUNDLE_CHANGE), from the
+    renewal date: another payment plan, another policy bought from the company or dropped."""
+    p, R = sim.st.p, sim.R_review
+    n = len(s_all)
+    u, u_kind, u_other = R.random(n), R.random(n), R.random(n)
+    pols = np.flatnonzero(renewing)
+    pc, bc, yrs = C.PLAN_CHANGE, C.BUNDLE_CHANGE, ty[pols]
+    plan = p["pay_plan"][pols]
+    to_monthly = (plan == 0) & (u[pols] < (pc["to_monthly"] + pc["to_monthly_per_increase"] * np.maximum(change[pols] - 0.10, 0)) * yrs)
+    to_full = (plan != 0) & (u[pols] < pc["to_full"] * yrs)
+    to_eft = (plan == 2) & ~to_full & (u[pols] > 1 - pc["bill_to_eft"] * yrs)
+    to_bill = (plan == 1) & ~to_full & (u[pols] > 1 - pc["eft_to_bill"] * yrs)
+    new = np.select([to_monthly, to_full, to_eft, to_bill], [np.where(u_kind[pols] < pc["monthly_eft_share"], 1, 2), 0, 1, 2], plan)
+    has, owner = p["multi_policy"][pols].astype(bool), p["homeowner"][pols].astype(bool)
+    gain = ~has & (u_other[pols] < np.where(owner, bc["gain_owner"], bc["gain_renter"]) * yrs)
+    lose = has & (u_other[pols] < bc["lose"] * yrs)
+    changed = (new != plan) | gain | lose
+    p["pay_plan"][pols] = new
+    p["multi_policy"][pols] = (has | gain) & ~lose
+    _record_account(sim, pols[changed], s_all[pols[changed]])
 
 
 def _affordable(new: pd.DataFrame, day, cal) -> None:

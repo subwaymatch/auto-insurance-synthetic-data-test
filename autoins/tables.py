@@ -143,6 +143,8 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     T["policy_term"] = pd.DataFrame({
         "policy_term_id": terms.term + 1, "policy_id": polno(terms.pol), "term_number": terms.term_no,
         "business_type": np.where(terms.new_business, "New", "Renewal"),
+        "company_id": terms.tier + 1, "payment_plan": np.array(C.PAY_PLANS)[terms.pay_plan],
+        "insurance_score": terms.score.astype("Int64"),
         "effective_date": D(terms.s), "expiration_date": D(terms.e), "offer_date": D(terms.offer_day),
         "rating_date": D(terms.rate_day),
         "cancel_date": np.where(cancelled, D(terms.cancel_day.clip(0)), ""), "cancel_reason": terms.cancel_reason,
@@ -162,17 +164,20 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     pol_end = np.where(last.cancel_day.to_numpy() >= 0, last.cancel_day.to_numpy(),
                        np.where(last.nonrenewal_reason.to_numpy() != "", last.e.to_numpy(), V)).clip(None, V)
     drv_end = np.where(removed_d >= 0, np.minimum(removed_d, pol_end[drv.pol.to_numpy()]), pol_end[drv.pol.to_numpy()])
-    score = pol.insurance_score
+    # the account at the latest status (the columns without `_now` are the policy as first written: the quote's)
+    now = lambda c: pol[c + "_now"] if c + "_now" in pol else pol[c]
+    score = now("insurance_score")
     T["policy"] = pd.DataFrame({
         "policy_id": polno(pol["pol"]), "location_id": z.location_id.to_numpy()[pol.zi],
         "agency_id": pol.agency_id, "producer_id": pd.array(np.where(policy_producer >= 0, policy_producer + 1, pd.NA), dtype="Int64"),
-        "company_id": pol.tier + 1,
+        # (the company of its last term: a move to another company decided for a renewal that was not taken never happened)
+        "company_id": (last.tier.to_numpy() if "tier" in last else now("tier")) + 1,
         "distribution_channel": np.array(C.CHANNELS)[pol.channel],
         "original_inception_date": pd.Series(cal.start + inception.astype("timedelta64[D]")).dt.strftime("%Y-%m-%d").to_numpy(),
         "term_months": pol.term_months, "policy_status": status, "named_insured_driver_id": ni_drv + 1,
-        "homeowner": YN[pol.homeowner.astype(int)], "multi_policy": YN[pol.multi_policy.astype(int)],
+        "homeowner": YN[pol.homeowner.astype(int)], "multi_policy": YN[now("multi_policy").astype(int)],
         "prior_insurance": YN[pol.prior_insurance.astype(int)],
-        "insurance_score": score.astype("Int64"), "payment_plan": np.array(C.PAY_PLANS)[pol.pay_plan]})
+        "insurance_score": score.astype("Int64"), "payment_plan": np.array(C.PAY_PLANS)[now("pay_plan")]})
 
     # ---- drivers ------------------------------------------------------------------------------
     inc = pop.incidents

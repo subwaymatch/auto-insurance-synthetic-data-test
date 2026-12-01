@@ -75,7 +75,7 @@ FOREIGN_KEYS = {
                "producer_id": ("producer", "producer_id"),
                "company_id": ("underwriting_company", "company_id"),
                "named_insured_driver_id": ("driver", "driver_id")},
-    "policy_term": {"policy_id": ("policy", "policy_id")},
+    "policy_term": {"policy_id": ("policy", "policy_id"), "company_id": ("underwriting_company", "company_id")},
     "policy_producer_history": {"policy_id": ("policy", "policy_id"), "producer_id": ("producer", "producer_id")},
     "premium_transaction": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id")},
     "quote": {"agency_id": ("agency", "agency_id"), "location_id": ("location", "location_id"),

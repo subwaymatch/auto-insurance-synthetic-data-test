@@ -191,6 +191,26 @@ FULL_COVERAGE = dict(base=4.55, per_year=-0.26, income=0.5, score=0.3, non_stand
 KEEP_COMP_WHEN_DROPPING_COLL_P = 0.35                # (ASSUMED)
 RAISE_DEDUCTIBLE = dict(base=0.02, per_increase=0.40, cap=0.25)   # after a renewal increase above 10%
 LIMIT_CHANGE = dict(up=0.03, down=0.01, down_per_increase=0.15)  # liability limit changes at renewal, per year (ASSUMED)
+# What changes about an account as the years pass (ASSUMED throughout).
+# The company orders the insurance score again when it prepares a renewal, about every `every_years`. The score moves
+# around the household's own level: `keep` of its distance from that level persists, with noise of `sd` (in standard
+# deviations of the score scale), and the level rises `per_year` a year as the household ages. A household with no
+# score on file stays without one.
+SCORE_REFRESH = dict(every_years=2.0, keep=0.85, sd=0.20, per_year=0.015)
+# It also reviews which of its companies the policy belongs in, by the rules it places new business with
+# (population.build): a standard policy with a preferred-level score and a clean record moves to the preferred
+# company, a non-standard one that is now sound to the standard company, and one whose record or score has slipped
+# below its company's rules moves down a company. Each happens with probability `p` at a renewal where it applies,
+# upward moves only after `min_tenure_years` with the group. The policy keeps its number.
+RETIER = dict(p=0.50, min_tenure_years=1.0, preferred_score=740, standard_score=680, nonstandard_score=560)
+# The customer's own changes at a renewal, per year: the payment plan (from paid in full to a monthly plan, more often
+# after an increase above 10%; to paid in full; between the two monthly plans) and the multi-policy discount (another
+# policy bought, sooner by homeowners, or dropped). At a move, a renter who becomes an owner insures the home with
+# the company `with_new_home` of the time, and an owner who becomes a renter keeps a second policy
+# `keep_without_home` of the time.
+PLAN_CHANGE = dict(to_monthly=0.02, to_monthly_per_increase=0.25, to_full=0.03, bill_to_eft=0.05, eft_to_bill=0.01,
+                   monthly_eft_share=0.60)
+BUNDLE_CHANGE = dict(gain_owner=0.025, gain_renter=0.010, lose=0.015, with_new_home=0.45, keep_without_home=0.50)
 # Mid-term coverage changes (ASSUMED: about 4 per 100 policy-years, among the commonest endorsements in a real book).
 # The household changes what it buys and nothing else: a deductible a step up (`raise_p` of them) or down, the
 # liability limits a step up (`raise_p`) or down, rental, towing or full glass added to a car without it, or collision

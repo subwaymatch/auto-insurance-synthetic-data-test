@@ -305,8 +305,9 @@ def integrity_quote_versions(rep, quotes, term, pol) -> None:
                    and (move[trm].abs() <= 0.10 * now["number_of_vehicles"][trm]).all()),
               f"{lim.sum():,} limit, {tel.sum():,} telematics and {trm.sum():,} term revisions")
     # the quote that bound is the policy as written
-    b = q[is_bound].merge(term[term["business_type"] == "New"], on="policy_id", how="left").merge(
-        pol, on="policy_id", how="left", suffixes=("", "_policy"))
+    # (the account moves on after the quote: the first term holds the score the policy was written on)
+    first_term = term[term["business_type"] == "New"].rename(columns={c: c + "_term" for c in ("insurance_score", "payment_plan", "company_id")})
+    b = q[is_bound].merge(first_term, on="policy_id", how="left").merge(pol, on="policy_id", how="left", suffixes=("", "_policy"))
     new = term[(term["business_type"] == "New") & (term["offer_date"] >= quotes["quote_date"].min())]
     rep.check("the last version of a bound quote is the policy as written: given on the first term's offer date for its "
               "effective date at its written premium, with the policy's channel, agency, term, prior insurance and score; "
@@ -314,8 +315,8 @@ def integrity_quote_versions(rep, quotes, term, pol) -> None:
               bool((b["quote_date"] == b["offer_date"]).all() and (b["proposed_effective_date"] == b["effective_date"]).all()
                    and ((b["quoted_annual_premium"] - b["written_premium"] * 12 / b["term_months"]).abs() < 0.006).all()
                    and all((b[c] == b[c + "_policy"]).all() for c in ("distribution_channel", "agency_id", "term_months", "prior_insurance"))
-                   and ((b["insurance_score"] == b["insurance_score_policy"])
-                        | (b["insurance_score"].isna() & b["insurance_score_policy"].isna())).all()
+                   and ((b["insurance_score"] == b["insurance_score_term"])
+                        | (b["insurance_score"].isna() & b["insurance_score_term"].isna())).all()
                    and new["policy_id"].isin(b["policy_id"]).all()),
               f"{len(b):,} bound quotes, {(size[is_bound] > 1).sum():,} of them after a revision")
     declined, reason = status == "Declined", q["decline_reason"]
@@ -444,7 +445,7 @@ def integrity_billing(rep, inv, rec, term, ledger, pol, valuation, contact=None)
               and (inv.loc[inv["invoice_status"] == "Written Off", "invoice_type"] == "Final Balance").all()
               and (inv["write_off_date"].notna() == (inv["invoice_status"] == "Written Off")).all(),
               f"{inv['invoice_status'].value_counts().to_dict()}")
-    plan = pol.set_index("policy_id")["payment_plan"].reindex(inv["policy_id"]).to_numpy()
+    plan = term.set_index("policy_term_id")["payment_plan"].reindex(inv["policy_term_id"]).to_numpy()     # the term's own plan
     regular = inv["installment_number"].notna()
     months = pol.set_index("policy_id")["term_months"].reindex(inv["policy_id"]).to_numpy()
     rep.check("a paid-in-full term has one bill and a monthly term one installment a month",
@@ -1863,8 +1864,8 @@ def integrity_audit_v119(rep, t: dict, valuation, out: Path = None) -> None:
               f"{len(calls):,} calls; {len(after_end):,} contacts after a cancellation; {dup:,} repeated confirmations")
 
     # a new policy is placed with its company on what the insurer knew on the quote day
-    nb = term[term["business_type"] == "New"][["policy_id", "offer_date", "effective_date"]]
-    p = pol.merge(nb, on="policy_id")
+    nb = term[term["business_type"] == "New"][["policy_id", "offer_date", "effective_date", "company_id", "insurance_score"]]
+    p = pol.drop(columns=["company_id", "insurance_score"]).merge(nb, on="policy_id")     # as first written
     first = drv.merge(p[["policy_id", "effective_date"]], on="policy_id")
     first = first[first["added_date"] <= first["effective_date"]][["driver_id", "policy_id"]]
     i = inc.merge(first, on="driver_id").merge(p[["policy_id", "offer_date"]], on="policy_id")
@@ -1933,7 +1934,7 @@ def integrity_audit_v1111(rep, t: dict, valuation) -> None:
     rr = r.set_index("policy_term_id").join(first_rows).join(adj.rename("adjust"))
     booked = ledger[ledger["transaction_type"] == "Renewal"].set_index("policy_term_id")["processed_date"]
     bills = inv[inv["invoice_type"].isin(["Paid in Full", "Down Payment"])].set_index("policy_term_id")
-    plan = pol.set_index("policy_id")["payment_plan"].reindex(rr["policy_id"]).to_numpy()
+    plan = term.set_index("policy_term_id")["payment_plan"].reindex(rr.index).to_numpy()
     n_inst = np.where(plan == "Paid in Full", 1, pol.set_index("policy_id")["term_months"].reindex(rr["policy_id"]).to_numpy())
     first_bill = bills["premium_amount"].reindex(rr.index).to_numpy()
     issued_ok = np.abs(first_bill * n_inst - rr["written_premium"].to_numpy()) <= 0.01 * n_inst + 0.005
@@ -2022,9 +2023,8 @@ def integrity_audit_v1112(rep, t: dict, valuation) -> None:
     tid = lambda x: x.astype("int64")
     booked = ledger[ledger["transaction_type"] == "Renewal"].set_index("policy_term_id")["processed_date"]
     first = inv[inv["installment_number"] == 1].set_index("policy_term_id")
-    plan = pol.set_index("policy_id")
-    n_inst = lambda pid: np.where(plan["payment_plan"].reindex(pid).to_numpy() == "Paid in Full", 1,
-                                  plan["term_months"].reindex(pid).to_numpy())
+    plan, months = term.set_index("policy_term_id")["payment_plan"], pol.set_index("policy_id")["term_months"]
+    n_inst = lambda pid, tid_: np.where(plan.reindex(tid_).to_numpy() == "Paid in Full", 1, months.reindex(pid).to_numpy())
 
     # retained salvage: the renewal after the loss, by when the claim was reported
     kept = feat[feat["coverage_code"].isin(["COLL", "COMP"]) & (feat["total_loss"] == "Y") & (feat["owner_retained_salvage"] == "Y")]
@@ -2050,8 +2050,9 @@ def integrity_audit_v1112(rep, t: dict, valuation) -> None:
     unknown = (k["report_date"] > V).to_numpy() & on_it
     rows_prem = e0.groupby("policy_term_id")["total_premium"].sum().reindex(k["renewal_policy_term_id"]).to_numpy()
     alone = (sx["reason"].to_numpy() == "Physical Damage Removed (Salvage Title)")
-    bill_ok = np.abs(first["premium_amount"].reindex(k["renewal_policy_term_id"]).to_numpy() * n_inst(k["policy_id"])
-                     - k["written_premium"].to_numpy()) <= 0.01 * n_inst(k["policy_id"]) + 0.005
+    n_k = n_inst(k["policy_id"], k["renewal_policy_term_id"])
+    bill_ok = np.abs(first["premium_amount"].reindex(k["renewal_policy_term_id"]).to_numpy() * n_k
+                     - k["written_premium"].to_numpy()) <= 0.01 * n_k + 0.005
     ok_before = (pd_prem[before] == 0).all() and sx["amount"].isna().to_numpy()[before].all()
     ok_after = ((pd_prem[after] == 0).all() and sx["amount"].notna().to_numpy()[after].all()
                 and (sx["eff"].to_numpy()[after] == k["effective_date"].to_numpy()[after]).all()
@@ -2439,6 +2440,38 @@ def calibration_work_changes(rep, t: dict) -> None:
               f"{int(stop.sum()):,} to pleasure, {int(start.sum()):,} to commute, of {int(same.sum()):,} renewals of a car")
 
 
+def integrity_account_changes(rep, t: dict, valuation) -> None:
+    """The account over time: a policy's company and payment plan are those of its last term; a term's first rows carry
+    the paid-in-full discount exactly on that plan; the score changes only between terms; a policy changes company one
+    step at a time."""
+    term, pol, risk = t["policy_term"], t["policy"], t["exposure"]
+    tt = term.sort_values(["policy_id", "term_number"])
+    last = tt.groupby("policy_id").tail(1).set_index("policy_id").reindex(pol["policy_id"])
+    rep.check("a policy's company and payment plan are its last term's",
+              bool((pol["company_id"].to_numpy() == last["company_id"].to_numpy()).all())
+              and bool((pol["payment_plan"].to_numpy() == last["payment_plan"].to_numpy()).all()))
+    plan = term.set_index("policy_term_id")["payment_plan"].reindex(risk["policy_term_id"]).to_numpy()
+    rep.check("every exposure row has the paid-in-full discount exactly when its term is on the paid-in-full plan",
+              bool(((risk["paid_in_full_discount"] == "Y").to_numpy() == (plan == "Paid in Full")).all()))
+    prev = tt.groupby("policy_id")[["company_id", "payment_plan", "insurance_score"]].shift()
+    renewal = prev["company_id"].notna()
+    step = (tt["company_id"] - prev["company_id"])[renewal]
+    scored = renewal & tt["insurance_score"].notna() & prev["insurance_score"].notna()
+    moved = (tt["insurance_score"] - prev["insurance_score"])[scored]
+    rep.check("a renewal moves a policy at most one company up or down, a household keeps having a score or not, and a "
+              "score ordered again moves by less than 100 points",
+              bool(step.abs().le(1).all()) and bool((tt["insurance_score"].isna() == prev["insurance_score"].isna())[renewal].all())
+              and bool(moved.abs().lt(100).all()),
+              f"{int(renewal.sum()):,} renewals: {int((step != 0).sum()):,} change company, {int((moved != 0).sum()):,} a new score")
+    if renewal.sum() >= 5_000:
+        rep.band("renewals on another payment plan than the term before", float((tt["payment_plan"] != prev["payment_plan"])[renewal].mean()),
+                 (0.010, 0.045), "{:.1%}", key="payment plan changes at renewal")
+        rep.band("renewals written in another of the group's companies", float((step != 0).mean()), (0.010, 0.050), "{:.1%}",
+                 key="company changes at renewal")
+        rep.band("renewals rated on a newly ordered score, of those with a score", float((moved != 0).mean()), (0.15, 0.45), "{:.1%}",
+                 key="score reordered at renewal")
+
+
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
     """A collision with an animal happens while someone drives the car: its claim names one of the car's drivers, drawn
     as for other crashes, not the named insured by default."""
@@ -2731,6 +2764,7 @@ def main() -> None:
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)
+    integrity_account_changes(rep, t, valuation)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",
