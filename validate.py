@@ -1853,7 +1853,10 @@ def integrity_audit_v119(rep, t: dict, valuation, out: Path = None) -> None:
     div = drv[drv["removal_reason"] == "Divorce"]
     dead = drv[drv["removal_reason"] == "Deceased"]
     pair = dead.merge(dead, on=["policy_id", "removed_date"])
-    pair = pair[pair["driver_id_x"] != pair["driver_id_y"]]
+    # (a couple: the named insured and the spouse. Two other members of a household can die the same day, when the
+    # named insured's death ends the policy, and one of them may long have been widowed)
+    pair = pair[(pair["driver_id_x"] != pair["driver_id_y"]) & pair["driver_role_x"].isin(["Named Insured", "Spouse"])
+                & pair["driver_role_y"].isin(["Named Insured", "Spouse"])]
     rep.check("a spouse who leaves in a divorce is divorced, and a couple killed together leaves no widow",
               bool((div["marital_status"] == "D").all() and not (pair["marital_status_x"] == "W").any()),
               f"{len(div):,} divorces, {len(pair) // 2:,} couples killed together")

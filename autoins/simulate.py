@@ -534,11 +534,13 @@ def run(cfg: C.Config, ref, pop) -> Result:
     if len(scores):
         scores["eid"] = new_id.reindex(scores.eid).to_numpy()
     no_offers = pd.DataFrame(columns=["pol"])
-    return Result(terms=terms, rows=pd.concat(rows, ignore_index=True), occ=occ, feat=feat, pays=pays, reserves=reserves,
+    rows = pd.concat(rows, ignore_index=True)
+    return Result(terms=terms, rows=rows, occ=occ, feat=feat, pays=pays, reserves=reserves,
                   plan=plan, static=st, tele={"enrol": enrol, "scores": scores},
                   offers=pd.concat(offers, ignore_index=True) if offers else no_offers,
                   offer_cars=pd.concat(offer_cars, ignore_index=True) if offer_cars else no_offers, sim=sim,
-                  issued_rows=pd.concat(issued_rows, ignore_index=True) if issued_rows else pd.DataFrame(columns=["term", "pol", "s", "x"]))
+                  # (none: an empty table with the rows' own columns and types, so the two can be read together)
+                  issued_rows=pd.concat(issued_rows, ignore_index=True) if issued_rows else rows.iloc[:0].copy())
 
 
 def revision_day(day, known_from, expires) -> np.ndarray:
