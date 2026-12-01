@@ -45,7 +45,7 @@ Comprehensive
 :   Coverage for damage to the insured’s car from causes other than a crash: theft, vandalism, hail, flood, fire, animals and glass breakage. Also called *other than collision*. In the data: `claim_feature.coverage_code` `COMP`.
 
 Conversion rate
-:   The share of quotes that are bound. Also called the *close rate* or *hit rate*.
+:   The share of quotes that are bound. Also called the *close rate* or *hit rate*. In the data: `quote.quote_status`, counting each quote once (its last version), not its superseded versions.
 
 Deductible
 :   The part of a physical damage claim the customer pays before the insurer pays anything. In the data: `exposure.collision_deductible`, `exposure.comprehensive_deductible`.

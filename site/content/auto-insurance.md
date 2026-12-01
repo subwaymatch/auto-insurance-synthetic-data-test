@@ -45,10 +45,12 @@ Physical damage coverage pays the cost of repair or the car’s **actual cash va
 
 ### Extras
 
-**Rental reimbursement** pays for a rental car while the insured car is being repaired, up to a daily limit and a maximum per claim. **Towing and labor** pays for a tow. **Full glass** removes the deductible for glass repairs and replacement.
+**Rental reimbursement** pays for a rental car while the insured car is being repaired, up to a daily limit and a maximum per claim. **Towing and labor** pays for a tow, after a loss or when the car simply will not go: roadside assistance for a breakdown, a flat tire, a lockout, a dead battery or an empty tank. **Full glass** removes the deductible for glass repairs and replacement. **Uninsured motorist property damage** pays for damage to a car without collision coverage when the driver at fault has no insurance. **Loan/lease gap** covers a financed or leased car: when it is a total loss and the loan or lease balance is more than the car is worth, it pays the lender the difference, up to a limit.
+
+A household can also **exclude a driver** by name: the policy then does not cover that person at the wheel, and their age and record stay out of the premium.
 
 <div class="in-the-data" markdown="1">
-Each `exposure` row holds the coverage terms in force for one car for a period: `exposure.bi_limit`, `exposure.pd_limit`, `exposure.um_limit`, `exposure.med_pay_limit`, `exposure.collision_deductible` and `exposure.comprehensive_deductible` (`0` when the car has no such coverage), `exposure.full_glass_coverage`, `exposure.rental_reimbursement` and `exposure.towing_and_labor`, and the premium for each coverage. On a claim, each coverage that responds is a separate **feature** in `claim_feature`, identified by `claim_feature.coverage_code`.
+Each `exposure` row holds the coverage terms in force for one car for a period: `exposure.bi_limit`, `exposure.pd_limit`, `exposure.um_limit`, `exposure.med_pay_limit`, `exposure.collision_deductible` and `exposure.comprehensive_deductible` (`0` when the car has no such coverage), `exposure.full_glass_coverage`, `exposure.rental_reimbursement`, `exposure.towing_and_labor` and `exposure.umpd_coverage`, and the premium for each coverage. An excluded driver is `driver.driver_status` = `Excluded`; a crash with one at the wheel is denied (`claim.denial_reason`). On a claim, each coverage that responds is a separate **feature** in `claim_feature`, identified by `claim_feature.coverage_code`.
 </div>
 
 ## How a premium is set
@@ -84,12 +86,12 @@ Premium is counted in three ways, and mixing them up is the most common mistake 
 
 ## Selling and keeping customers
 
-New business starts with a **quote**. Some quotes are **bound** (become policies); the share that do is the **conversion** or **close rate**. It depends on price: a quote far above what competitors charge rarely binds. Insurers sell through **independent agents** (who also sell other insurers’ policies and earn a **commission**), **exclusive** or **captive agents** (who sell only one insurer’s), and **direct** online or by phone.
+New business starts with a **quote**. A quote is often revised before the customer decides (other limits, another start date, a car added), and the rating system keeps each **version**. Some quotes are **bound** (become policies); the share that do is the **conversion** or **close rate**. It depends on price: a quote far above what competitors charge rarely binds. **Underwriting** declines a few quotes it will not offer cover for. Insurers sell through **independent agents** (who also sell other insurers’ policies and earn a **commission**), **exclusive** or **captive agents** (who sell only one insurer’s), and **direct** online or by phone.
 
 Keeping customers matters as much. **Retention** is the share of renewal offers the customer accepts. A big price increase, a claim, or a cheaper offer elsewhere makes a customer likelier to leave. Insurers also choose not to renew some policies, for example after several at-fault accidents.
 
 <div class="in-the-data" markdown="1">
-`quote` holds every new-business quote, bound or not, with `quote.quoted_annual_premium`, the best competing premium an independent agent saw (`quote.competitor_annual_premium`), and `quote.bound`. `renewal_offer` has each renewal’s expiring and offered premium, `renewal_offer.underwriting_decision` and `renewal_offer.outcome`. Commission is on `premium_transaction` and summed by agency and month in `agency_statement`.
+`quote` holds every version of every new-business quote, bound or not, with `quote.quoted_annual_premium`, the best competing premium an independent agent saw (`quote.competitor_annual_premium`), and `quote.quote_status`: `Bound`, `Not Taken`, `Declined` (with `quote.decline_reason`) or `Superseded` for a version that was replaced. Count conversion over quotes, not versions: leave the `Superseded` rows out. `renewal_offer` has each renewal’s expiring and offered premium, `renewal_offer.underwriting_decision` and `renewal_offer.outcome`. Commission is on `premium_transaction` and summed by agency and month in `agency_statement`.
 </div>
 
 ## Billing and collections

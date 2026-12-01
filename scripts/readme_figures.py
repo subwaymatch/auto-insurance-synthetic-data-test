@@ -88,7 +88,13 @@ def main() -> None:
     p("claims / features / reserve transactions",
       f"{len(clm):,} / {len(feat):,} / {len(res):,} ({(closed.closed_without_payment[liab] == 'Y').mean():.0%} of closed liability "
       f"and medical features and {(closed.closed_without_payment[phys] == 'Y').mean():.0%} of closed physical damage features paid nothing)")
+    versions, q = q, q[q.quote_status != "Superseded"]          # one row per quote, its last version: the prospect's decision
+    status = versions.quote_status.value_counts()
     p("quotes", f"{len(q):,}, {(q.bound == 'Y').mean():.1%} bound; telematics opt-in {q.telematics_opt_in.eq('Y').mean():.1%}")
+    p("quote versions", f"{len(versions):,} rows: " + ", ".join(f"{k} {v:,}" for k, v in status.items())
+      + "; by version " + ", ".join(f"{k}: {v:,}" for k, v in versions.quote_version.value_counts().sort_index().items())
+      + f"; revised {(q.quote_version > 1).mean():.1%} of quotes, declined {(q.quote_status == 'Declined').mean():.1%} ("
+      + ", ".join(f"{k} {v:,}" for k, v in versions.decline_reason.value_counts().items()) + ")")
     in_force = pol.policy_status == "In Force"
     p("in force at valuation", f"{in_force.sum():,} policies, {pol.number_of_vehicles[in_force].sum():,} vehicles")
 
@@ -239,7 +245,7 @@ def operations(out: Path) -> None:
     p("report dates", wd(clm.report_date))
     p("claim payment dates", wd(pay.payment_date))
     q = read(out, "quote")
-    p("agent quote dates", wd(q[q.distribution_channel != "Direct"].quote_date))
+    p("agent quote dates", wd(q[(q.distribution_channel != "Direct") & (q.quote_status != "Superseded")].quote_date))
     nb = term[(term.business_type == "New") & (term.effective_date >= "2022-01-01")]
     p("new business starting on the 1st", f"{(pd.to_datetime(nb.effective_date).dt.day == 1).mean():.1%}")
     daily = pd.Series(0, index=pd.date_range("2022-01-01", "2026-12-31")).add(pd.to_datetime(crash.loss_date).value_counts(), fill_value=0)
@@ -311,6 +317,7 @@ def market_and_ledger(out: Path) -> None:
     p("commission statements", f"{len(stmt):,}; {(stmt.commission_amount < 0).sum()} negative; unpaid at valuation ${stmt[stmt.payment_date.isna()].commission_amount.sum():,.0f}")
 
     print("MARKET")
+    quote = quote[quote.quote_status != "Superseded"]           # quotes, not versions: each prospect's last version
     q = quote.assign(y=quote.quote_date.str[:4], m=quote.quote_date.str[5:7].astype(int), b=quote.bound == "Y")
     by = q.groupby("y").agg(quotes=("b", "size"), bound=("b", "sum"))
     p("quotes, bound and conversion by year", "; ".join(f"{y}: {r.quotes:,} / {r.bound:,} / {r.bound / r.quotes:.1%}" for y, r in by.iterrows()))

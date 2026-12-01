@@ -65,8 +65,10 @@ CHANNEL_P = [0.45, 0.25, 0.30]
 STABILITY_FREQ = 0.30                 # log at-fault propensity per unit of stability (lower is safer)
 STABILITY_SHIFT = {"opening": 0.30, "new": -0.30}      # the book in force at the start has already been selected
 STABILITY_CHANNEL = {"Independent Agent": -0.05, "Exclusive Agent": 0.20, "Direct": -0.15}
-STABILITY_ON = dict(homeowner=1.00, married=0.25, multi_policy=0.70, prior_insurance=1.00, paid_in_full=0.16,
-                    eft=0.20, tenure=0.40, score=0.25)     # log-odds (or as noted in population.py) per unit
+STABILITY_ON = dict(homeowner=1.00, married=0.25, multi_policy=0.70, prior_insurance=1.00, paid_in_full=0.30,
+                    eft=0.20, tenure=0.60, score=0.25)     # log-odds (or as noted in population.py) per unit
+# (paid_in_full and tenure were raised from 0.16 and 0.40 after the audit of v1.1.14: TUNED toward the real portfolio
+# of docs/real_data_comparison.md, where installment payers and newer customers claim more than here)
 STABILITY_RETENTION = 0.45            # renewal logit per unit of stability
 STABILITY_CANCEL = {"nonpay": -0.55, "request": -0.30}    # log mid-term cancellation rate per unit
 # Channel and agency effects beyond stability (ASSUMED). Independent agents place harder-to-place risks; direct
@@ -122,6 +124,16 @@ P_REPLACE_AFTER_TOTAL_LOSS = {"single": 0.93, "multi": 0.80}   # by vehicles on 
 # total loss ~20 (CCC Crash Course 2020; Hi Marley 2023); buying follows the settlement (ASSUMED).
 TOTAL_LOSS_REPLACEMENT_DELAY = dict(min_days=7, shape=2.0, scale=15.0)
 
+# Sales tax and title fees on a total loss. An insurer that settles a total loss in cash reimburses the applicable
+# sales tax and the title and transfer fees when the insured buys or leases another vehicle within 30 days of the
+# settlement, up to the tax on the value of the car lost (ANCHORED: 215 ILCS 5/154.9; 50 Ill. Adm. Code 919.80).
+# The rates are ASSUMED (the 6.25% state rate plus regional taxes on titled vehicles; local rates vary), as are the
+# title and registration transfer fees and how often the replacement costs less than the car lost. `takeup` is the
+# share of paid total losses that earn it in the simulation (TUNED to the simulated share: the replacement rates and
+# delays above against the settlement dates), used only for the expected losses.
+TOTAL_LOSS_TAX = dict(window_days=30, rates={"City of Chicago": 0.0725, "Suburban Cook": 0.0725}, rate_default=0.07,
+                      fees=190.0, p_costs_less=0.30, costs_less=(0.60, 1.00), takeup=0.55)
+
 # A few owners keep a car the company paid as a total loss (the salvage value comes off the settlement);
 # it stays on the policy, without physical damage cover from the next renewal. Illinois allows this only
 # for hail damage or a vehicle 9 or more model years old (625 ILCS 5/3-117.1(b)(1)); the share of eligible
@@ -158,8 +170,55 @@ MORTALITY_RATE = [0.012, 0.0177, 0.0426, 0.138, 0.22]
 # Age at which a newly licensed teenager joins: 26% of 16-year-olds, 44% of 17s and 60% of 18s hold a
 # licence (FHWA Highway Statistics 2024, table DL-20), so many teenagers license after 16.
 TEEN_LICENCE_AGE_P = {16: 0.35, 17: 0.24, 18: 0.21, 19: 0.11, 20: 0.09}
+# The age at which the drivers already in a household were first licensed (population.licence_age): the share of
+# people holding a licence by age (ANCHORED to the same table for 16 to 18, read at mid-year ages; the later ages
+# follow its shape: about seven in ten at 19, eight in ten in the early twenties, nine in ten by the thirties:
+# ASSUMED values), conditional on being licensed by now, as every listed driver is. So most were licensed in their
+# teens, some in their twenties, and a few as adults (people who learned late or arrived from abroad). Licensing is
+# later where more people commute by transit: the curve is raised to the power 1 + LICENCE_TRANSIT * that share (ASSUMED).
+LICENSED_BY_AGE = {16.0: 0.0, 16.5: 0.26, 17.5: 0.44, 18.5: 0.60, 19.5: 0.69, 20.5: 0.75, 22.5: 0.80, 27.5: 0.87,
+                   32.5: 0.90, 40.0: 0.92, 50.0: 0.935, 65.0: 0.94, 92.0: 0.9401}
+LICENCE_TRANSIT = 3.0
 # Coverage changes at renewal
 LOAN_YEARS = 5.75                                    # average auto loan ~69 months (Experian, Q2 2026)
+# Car loans and leases (population.equip_cars). A financed or leased car carries a contract from the day it was bought:
+# its term, rate and amount decide what is still owed on any day (truth.amortized_balance), so a total loss pays the
+# lender the balance and the owner the rest, and a loan ends on a date. Terms in months: the loan mix is ASSUMED
+# (72 months the commonest, a quarter at 84) with its average ANCHORED to LOAN_YEARS (68.9 months against Experian's
+# ~69); lease terms are ASSUMED (36 months the standard).
+LOAN_TERM_P = {36: 0.04, 48: 0.08, 60: 0.22, 72: 0.42, 84: 0.24}
+LEASE_TERM_P = {24: 0.12, 36: 0.58, 39: 0.15, 48: 0.15}
+LEASE_NEW_WITHIN_YEARS = 1.26      # a lease starts on a new car: within this long of its model year going on sale, which
+                                   # is to the end of the model year's own calendar year (ASSUMED, as population.draw_ownership)
+# The annual rate (ASSUMED levels, near the averages lenders reported for 2024-25: under 7% on new cars and 11% to 12%
+# on used ones): by whether the car was new when bought, lower for a better insurance score (the household's score in
+# standard deviations, config's `score_z`, as a stand-in for credit), with lognormal noise, kept within `low` and `high`.
+LOAN_APR = dict(new=0.065, used=0.105, score=-0.30, sigma=0.15, low=0.019, high=0.24)
+# The amount borrowed as a share of the car's value on the day it was bought (ASSUMED): a median of 95%, higher for a
+# weaker score, lognormal, between 40% and 140%. Above 100% the loan carries the sales tax, fees and a previous
+# loan's unpaid balance, so the car is worth less than is owed on it from the first day.
+LOAN_TO_VALUE = dict(median=0.95, score=-0.06, sigma=0.18, low=0.40, high=1.40)
+# A lease (ASSUMED): the capitalized cost as a share of the car's value at the start, and the residual value the
+# lessor set for the end of the term, as a share of that value, by term. The lease balance runs down from the one to
+# the other like a loan with a final payment (truth.amortized_balance's `balloon`), at a rate drawn as a new car's.
+LEASE_COST = (0.94, 1.02)
+LEASE_RESIDUAL = {24: 0.62, 36: 0.55, 39: 0.53, 48: 0.47}
+# A loan is recorded as paid off at the first renewal on or after its last instalment; a few borrowers pay early, at
+# this rate a year (ASSUMED), recorded at a renewal too.
+EARLY_PAYOFF_RATE = 0.03
+# Loan/lease gap cover (ASSUMED take-up and terms, typical of the "loan/lease payoff" endorsements insurers file).
+# Offered on a financed or leased car with collision cover, and taken by the share below: more often on a lease,
+# on a newer financed car (by the car's age when it is insured) and by those who borrowed more against the car
+# (`ltv_factor` multiplies the financed share, from the first value at a loan-to-value of `ltv`'s first or less to
+# the second at its second or more: the buyers a lender or dealer tells to buy it, and the ones who claim). On a
+# total loss the company pays, it pays the lender what the loan or lease balance on the loss date exceeds the car's
+# actual cash value by, up to GAP_MAX_SHARE of that value. The deductible is not covered: the gap is measured from the
+# car's value, not from the settlement. The premium is GAP_PREMIUM_LOAD times the car's collision and comprehensive
+# premiums (a percentage load, the usual market form at 5% to 7%; not fitted to experience, so its loss ratio is
+# whatever the loans make it).
+P_GAP = dict(leased=0.35, financed_age=[0, 3, 8], financed=[0.20, 0.12, 0.04], ltv=[0.80, 1.10], ltv_factor=[0.5, 2.0])
+GAP_MAX_SHARE = 0.25
+GAP_PREMIUM_LOAD = 0.06
 # Owned vehicles dropping collision as they age, per year (shape ASSUMED). Overall about 2% of vehicles a
 # year, near the 1.9% of drivers who dropped collision or comprehensive in a 2026 consumer survey.
 DROP_PD_AGE_KNOTS = [0, 6, 10, 15, 20]
@@ -172,6 +231,37 @@ FULL_COVERAGE = dict(base=4.55, per_year=-0.26, income=0.5, score=0.3, non_stand
 KEEP_COMP_WHEN_DROPPING_COLL_P = 0.35                # (ASSUMED)
 RAISE_DEDUCTIBLE = dict(base=0.02, per_increase=0.40, cap=0.25)   # after a renewal increase above 10%
 LIMIT_CHANGE = dict(up=0.03, down=0.01, down_per_increase=0.15)  # liability limit changes at renewal, per year (ASSUMED)
+# Agency terminations (ASSUMED: about 1.5% of agencies a year, the small ones far more often than the large). From
+# its termination date an agency gives no quotes and writes no new policies: a household that would have gone to it
+# goes to another agency of its channel. The policies it wrote stay with it and renew (vested renewals), and it is
+# still paid commission on them. None in the last `quiet_days` before the valuation date.
+AGENCY_TERMINATION = dict(rate=0.015, small=2.5, large=0.25, quiet_days=120)
+# What changes about an account as the years pass (ASSUMED throughout).
+# The company orders the insurance score again when it prepares a renewal, about every `every_years`. The score moves
+# around the household's own level: `keep` of its distance from that level persists, with noise of `sd` (in standard
+# deviations of the score scale), and the level rises `per_year` a year as the household ages. A household with no
+# score on file stays without one.
+SCORE_REFRESH = dict(every_years=2.0, keep=0.85, sd=0.20, per_year=0.015)
+# It also reviews which of its companies the policy belongs in, by the rules it places new business with
+# (population.build): a standard policy with a preferred-level score and a clean record moves to the preferred
+# company, a non-standard one that is now sound to the standard company, and one whose record or score has slipped
+# below its company's rules moves down a company. Each happens with probability `p` at a renewal where it applies,
+# upward moves only after `min_tenure_years` with the group. The policy keeps its number.
+RETIER = dict(p=0.50, min_tenure_years=1.0, preferred_score=740, standard_score=680, nonstandard_score=560)
+# The customer's own changes at a renewal, per year: the payment plan (from paid in full to a monthly plan, more often
+# after an increase above 10%; to paid in full; between the two monthly plans) and the multi-policy discount (another
+# policy bought, sooner by homeowners, or dropped). At a move, a renter who becomes an owner insures the home with
+# the company `with_new_home` of the time, and an owner who becomes a renter keeps a second policy
+# `keep_without_home` of the time.
+PLAN_CHANGE = dict(to_monthly=0.02, to_monthly_per_increase=0.25, to_full=0.03, bill_to_eft=0.05, eft_to_bill=0.01,
+                   monthly_eft_share=0.60)
+BUNDLE_CHANGE = dict(gain_owner=0.025, gain_renter=0.010, lose=0.015, with_new_home=0.45, keep_without_home=0.50)
+# Mid-term coverage changes (ASSUMED: about 4 per 100 policy-years, among the commonest endorsements in a real book).
+# The household changes what it buys and nothing else: a deductible a step up (`raise_p` of them) or down, the
+# liability limits a step up (`raise_p`) or down, rental, towing or full glass added to a car without it, or collision
+# dropped on an owned car at least `drop_age` years old. A change that is not open to the household does not happen.
+COVERAGE_CHANGE = dict(rate=0.045, mix=dict(deductible=0.35, limits=0.25, add_on=0.25, drop_collision=0.15),
+                       raise_p=0.60, drop_age=6)
 
 # Good-student discount: the insurer's eligibility rule, evaluated on each term's effective date (ASSUMED).
 # A driver qualifies while under GOOD_STUDENT_MAX_AGE, still in full-time school and keeping B grades.
@@ -238,7 +328,8 @@ FULL_GLASS_FACTOR = 1.12
 
 # Optional physical damage add-ons (ASSUMED take-up and terms, typical of filed plans). Rental reimbursement
 # pays a daily amount up to a per-claim maximum while a covered car is repaired or replaced; towing and labor
-# pays for towing after a crash. Both need comprehensive (rental needs collision too).
+# pays for towing after a crash (and for roadside assistance: ROADSIDE below). Both need comprehensive (rental needs
+# collision too).
 RENTAL_OPTIONS = [(30, 900), (40, 1_200), (50, 1_500)]       # (daily limit, maximum per claim)
 RENTAL_OPTION_P = [0.45, 0.40, 0.15]
 RENTAL_FACTOR = [1.00, 1.25, 1.45]
@@ -252,6 +343,29 @@ RENTAL_DAYS = {"repair": dict(median=11.0, sigma=0.55), "total": dict(median=21.
 TOW_P = {"AF_MV": 0.40, "AF_SV": 0.60, "NAF": 0.35, "PARKED": 0.05, "ANIMAL": 0.30, "FLOOD": 0.50, "FLOOD_CAT": 0.50,
          "FIRE": 0.50, "WIND_CAT": 0.10}
 TOW_COST = dict(median=135.0, sigma=0.40)
+# Roadside assistance. Towing and labor also answers a car that will not go without having crashed: a breakdown towed
+# to a shop, a flat tire, a lockout, a jump-start, fuel delivery (cause of loss ROADSIDE: no damage to the car, no
+# other coverage, no fault, no police report). A call costs what a tow does (TOW_COST, paid up to TOWING_LIMIT) and
+# is nearly always dispatched and paid to the tow operator (payments.VENDOR_SHARE). How often: ASSUMED about 8 calls
+# a year per 100 cars carrying the cover, far above the 2.75 tows after a crash or a comprehensive loss, as towing
+# and labor is the most frequently used coverage on a real policy; `rate` is the annual rate at an age factor of 1.0,
+# TUNED so the cars with the cover average those 8 calls. Older cars break down more: the rate follows the car's age
+# (`age_factor` at `age_knots`, in years; ASSUMED shape: a car ten or more years old is stranded about twice as often
+# as one under five, the direction motor clubs report). No season is modeled. The rating plan picks the cost up by
+# itself: it is fitted to the expected losses (truth.expected), which include these calls.
+ROADSIDE = dict(rate=0.0708, age_knots=[0, 3, 6, 10, 15, 20], age_factor=[0.6, 0.7, 0.9, 1.2, 1.5, 1.7])
+# Uninsured motorist property damage (ANCHORED: 215 ILCS 5/143a(2), as site/content/illinois.md summarizes it: offered
+# with uninsured motorist cover, a deductible of $250, nothing paid unless the uninsured driver is identified, and
+# only for a car that does not carry collision; the limit, $15,000 or the car's value if less, is the statute's as
+# remembered, not checked against a source in this repository). `takeup`: the share of cars without collision that
+# buy it (ASSUMED; every policy here carries uninsured motorist cover). `p_claim`: of the not-at-fault crashes of
+# such a car whose other driver is uninsured or fled (truth.simulate), the share where that driver is identified and
+# the insured claims (ASSUMED: a driver who fled is seldom identified); most of the rest are reported and closed
+# without payment (P_FIRST_PARTY_WITHDRAWN). Nothing is recovered from a driver with no insurer. A car destroyed and
+# worth no more than the limit is paid as a total loss, as under collision (the company takes the wreck; its owner
+# never keeps it: not modeled); one worth more is paid the limit and its owner keeps the wreck. Sales tax and title
+# fees follow a total loss as under collision (TOTAL_LOSS_TAX).
+UMPD = dict(limit=15_000, deductible=250, takeup=0.35, p_claim=0.55)
 # Underinsured motorist (part of the UM coverage, as in Illinois): when an insured hurt by an insured driver
 # has damages above that driver's bodily injury limit, the policy pays the excess up to its own UM limit,
 # less what the other driver's insurer paid. Other drivers' per-person limits (ASSUMED; Illinois minimum $25,000):
@@ -271,7 +385,21 @@ MARRIED_FACTOR = 0.93
 GOOD_STUDENT_FACTOR = 0.80
 INEXPERIENCE_KNOTS = [0, 1, 3, 5]
 INEXPERIENCE_FACTOR = [1.35, 1.25, 1.10, 1.0]
-MILEAGE_ELASTICITY = 0.45             # frequency ~ (miles / 10,000) ** elasticity
+MILEAGE_ELASTICITY = 0.45             # frequency ~ (miles / MILEAGE_REFERENCE) ** elasticity
+# Annual mileage (population.draw_mileage). A car is driven NON_COMMUTE_MILES a year on errands and trips (ASSUMED),
+# plus its main driver's commute, less in the city, by the old and the young and for a household's spare car. TUNED
+# so the cars in the book average about 10,000 miles a year: light-duty vehicles averaged 11,026 miles in 2023 and
+# 10,812 in 2024 nationally (ANCHORED: FHWA Highway Statistics, table VM-1), and a dense metropolitan area with
+# transit runs somewhat below that (no Chicago-area figure is published on these terms; validate.py holds the mean to
+# 9,000 to 11,500). MILEAGE_REFERENCE is the mileage at which the base rates below apply (TUNED with them: it keeps
+# the book's average mileage factor where the frequency targets were tuned).
+# The share of people in work at each age (ASSUMED, the shape of the US employment-population ratio by age). The
+# opening book and every driver added later are drawn from it (population.draw_commute); as drivers age, they start
+# and stop work at the rates that keep each age on it (population.employment_changes): the young take first jobs,
+# people in their sixties retire. A change is declared at the next renewal, with the use and mileage of the car.
+EMPLOYED_BY_AGE = {16: 0.15, 18: 0.45, 22: 0.78, 60: 0.74, 66: 0.30, 75: 0.05}
+NON_COMMUTE_MILES = 9_000
+MILEAGE_REFERENCE = 15_000
 BUSINESS_USE_FACTOR = 1.10
 ADAS_FREQ_FACTOR = {"AF_MV": 0.86, "AF_SV": 0.95}   # automatic emergency braking (ASSUMED, direction per IIHS)
 # Share of each model year built with automatic emergency braking (ASSUMED, after IIHS's reports on the automakers'
@@ -304,6 +432,21 @@ BASE_RATE = {
 }
 SEGMENT_FREQ = {"economy": 1.05, "mainstream": 1.00, "luxury": 1.00, "truck": 0.97, "sports": 1.25,
                 "ev": 1.05, "minivan": 0.88}
+# Named-driver exclusions. Illinois lets an insurer and its policyholder exclude a named person from a policy (the
+# exclusion is noted on the insurance card: 625 ILCS 5/7-602; the reference is ASSUMED, from memory of the statute,
+# not checked against a source in this repository). `share` of policies list a household member who is excluded
+# (ASSUMED), more often in the non-standard company and less in the preferred one (`tier_weight`, relative odds by
+# company tier; ASSUMED): a son or daughter aged 16 to 24 (`youthful_p` of the exclusions in households whose named
+# insured is 36 to 62) or another adult with a bad driving record (at least one major violation in the three years
+# before the policy was underwritten). The policyholder excludes them to keep the premium down, so they are not
+# rated: never a car's rated driver, and their age and record enter no premium, no underwriting review and no
+# discount. They are riskier than their age alone says (`latent`: a multiplier on their at-fault propensity,
+# ASSUMED), and they still take a household car now and then: `use` is their at-fault crash rate in the household's
+# cars as a share of what it would be if they drove one as its main driver (ASSUMED). Such a crash is reported and
+# denied: every coverage claimed is opened and closed without payment or expense (claim.denial_reason). An exclusion
+# is written with the policy and lasts as long as it does; a driver who joins mid-term is always rated.
+EXCLUDED = dict(share=0.020, tier_weight=[0.5, 1.0, 2.5], youthful_p=0.70, latent=1.8, use=0.15,
+                majors=0.4, minors=1.5)      # the bad record: one major violation plus Poisson(majors), and Poisson(minors)
 PARKING = ["Street", "Driveway/Lot", "Garage"]
 PARKING_HIT_FACTOR = [1.5, 1.0, 0.6]      # hit-while-parked, vandalism
 PARKING_THEFT_FACTOR = [1.3, 1.0, 0.5]
@@ -388,11 +531,47 @@ USED_CAR_VALUE_INDEX = {2021: 1.39, 2022: 1.52, 2023: 1.42, 2024: 1.31, 2025: 1.
 # value only by how far used prices have run ahead of those, and only once it is a used car (fully from a year
 # old): a new car is worth what it cost.
 NEW_VEHICLE_PRICE_LEVEL = {2019: 1.00, 2020: 1.02, 2021: 1.06, 2022: 1.16, 2023: 1.20, 2024: 1.20, 2025: 1.21, 2026: 1.22}
+# The used-car index before the calendars begin, for the value of a car on the day its loan was taken out (ASSUMED,
+# read off the same Manheim path: 1.00 through 2019, about 5% up by mid-2020 before the 2021 run-up above).
+USED_CAR_VALUE_INDEX_BEFORE = {2019: 1.00, 2020: 1.05}
+# One car against another of its model year (truth.car_factor; all ASSUMED). The value above is the model year's; a
+# particular car is worth that times its own condition factor (trim, options, condition and history: lognormal with
+# this sigma, mean 1, fixed for the car) and a mileage adjustment: MILEAGE_VALUE_PER_1000 of its value for each 1,000
+# miles its odometer stands under or over the norm for the years since it was first sold, within MILEAGE_VALUE_RANGE
+# (valuation guides adjust a car some 4% to 6% for 10,000 miles either way). A mile matters less on an older car:
+# past MILEAGE_VALUE_YEARS years in service the rate per 1,000 miles falls in proportion to the car's years, so the
+# same proportional distance from the norm moves the value as much at any age. The norm (truth.norm_miles) is
+# MILEAGE_NORM miles a year for a car's first MILEAGE_NORM_YEARS years and MILEAGE_NORM_LATE of that a year afterwards
+# (an old car is little driven). MILEAGE_NORM is TUNED to the book's own average (cars here average about 9,750 miles
+# a year), so the average adjustment is about nil; the others are ASSUMED.
+CAR_CONDITION_SIGMA = 0.10
+MILEAGE_NORM = 9_750
+MILEAGE_NORM_YEARS = 20
+MILEAGE_NORM_LATE = 0.25
+MILEAGE_VALUE_PER_1000 = 0.004
+MILEAGE_VALUE_YEARS = 5
+MILEAGE_VALUE_RANGE = (0.80, 1.20)
+# The odometer when a car joins a policy (population.equip_cars; ASSUMED). A model year is first sold over the year
+# after it goes on sale (October 1 of the year before), and a car bought before that day comes has delivery miles
+# only. Otherwise it has run the norm for its years in service, times a factor of its own: part the household's own
+# driving (its true annual mileage against the norm, to the power PRIOR_MILEAGE_OWN: the car was not always theirs),
+# part lognormal noise (PRIOR_MILEAGE_SIGMA), within PRIOR_MILEAGE_RANGE. From then on it runs the car's true annual
+# mileage. Customers report the reading rounded (ODOMETER_ROUNDING: to the nearest this many miles, with these shares).
+DELIVERY_MILES = (5, 150)
+PRIOR_MILEAGE_OWN = 0.5
+PRIOR_MILEAGE_SIGMA = 0.25
+PRIOR_MILEAGE_RANGE = (0.30, 2.00)
+ODOMETER_ROUNDING = {1_000: 0.40, 100: 0.40, 1: 0.20}
 
 # Severity medians/sigmas at the 2024 level (lognormal; TUNED to the severity targets, compared with the
-# national figures on their own definitions: see BENCHMARK in validate.py)
-PD_SEV = dict(median=4_450, sigma=0.95)
-BI_SEV = dict(median=21_000, sigma=1.40)
+# national figures on their own definitions: see BENCHMARK in validate.py). PD_SEV and BI_SEV are the other party's
+# damages; the policy pays them times the insured's share of fault (FAULT_SHARE: 92.5% on average in a crash with
+# another vehicle). Their medians are TUNED to keep the expected paid loss where it was before the share applied
+# (4,450 and 21,000 then): the answer key's expected property damage loss is 0.999 of what it was and its expected
+# bodily injury loss 1.000. (The medians rise 7.9% and 8.8%, more than the share takes off the damages: the limits
+# cap the largest claims whatever the share)
+PD_SEV = dict(median=4_800, sigma=0.95)
+BI_SEV = dict(median=22_850, sigma=1.40)
 UM_SEV = dict(median=9_500, sigma=1.35)
 MED_SEV = dict(median=1_900, sigma=0.95)
 COLL_SEV = dict(median=6_900, sigma=0.90)          # ground-up repair cost for a reference vehicle
@@ -427,7 +606,31 @@ P_UNINSURED_BASE = 0.16             # other driver uninsured or fled; Chicago hi
 P_UM_INJURY = 0.20
 P_FILE_COLL = {"AF_MV": 0.86, "AF_SV": 0.86, "NAF": 0.48, "NAF_UNINSURED": 0.90, "PARKED": 0.70}
 P_SUBROGATION = {"NAF": 0.85, "PARKED": 0.10}
+# Of what the other party owes, the part the company collects (ASSUMED). The other party owes the loss less the
+# insured's own share of fault (FAULT_SHARE below), so the recovery is this times the other party's share
 SUBROGATION_SHARE = (0.75, 1.00)
+# The insured's share of fault in a crash with another vehicle, in whole percent, drawn with the crash
+# (truth.fault_share). The rule is ANCHORED: Illinois' modified comparative negligence (735 ILCS 5/2-1116) bars a
+# party more than 50% at fault from recovering and reduces anyone else's damages by their own share. So an insured
+# at fault (AF_MV) is 51% to 100% at fault and pays the other party's damages times that share; an insured not at
+# fault (NAF) is 0% to 49% at fault, the other party recovers nothing from the policy, and the company's subrogation
+# recovers at most the other party's share of the insured's loss. A single-vehicle crash is the insured's alone
+# (100%). The shape is ASSUMED: most crashes are settled as one driver's fault (p_whole: the share of crashes at
+# `whole`, 100% or 0%), the rest spread evenly over the whole percents from low to high.
+FAULT_SHARE = {"AF_MV": dict(whole=100, p_whole=0.70, low=51, high=99), "AF_SV": dict(whole=100, p_whole=1.0, low=100, high=100),
+               "NAF": dict(whole=0, p_whole=0.80, low=5, high=49)}
+# The insured's collision deductible comes back with a subrogation recovery (ANCHORED: 215 ILCS 5/143b: an insurer
+# whose collision payment was reduced by a deductible is subrogated to the insured's whole collision claim, the
+# deductible included, and pays the insured the full pro rata deductible share out of the recovery). The other
+# insurer's payment is recorded gross, and the company pays the insured the deductible times the share recovered the
+# day it banks the recovery (claims._schedule: a `Deductible Reimbursement`). Nothing is taken off for collection
+# costs (ASSUMED: the statute allows only actual attorney, collection and adjuster fees, which are not modeled).
+#
+# A car is in the shop, off the road, while a paid collision or comprehensive repair (glass aside) is done: for the
+# days a rental car is kept (RENTAL_DAYS["repair"], drawn for every paid repair, rented car or not). It has none of
+# these losses on those days (truth.off_the_road; ASSUMED which: the ones that happen while it is driven, an animal
+# strike among them; a car at a body shop can still be stolen, vandalized, hit where it stands or caught in a storm)
+OFF_ROAD_PERILS = ("AF_MV", "AF_SV", "NAF", "ANIMAL")
 # How the costs of one crash move together (ASSUMED). Each crash has a severity, a standard normal draw, and each
 # of these draws is correlated with it (a Gaussian copula): the damage to the insured car, the damage to the other
 # car, whether anyone is hurt and how badly, medical payments, whether the car is towed, and the days in a rental
@@ -455,7 +658,8 @@ CRASH_DEATH_DELAY_MEAN, CRASH_DEATH_DELAY_MAX = 7.0, 30
 RIDE_ALONG_P = [0.18, 0.18, 0.10, 0.12]
 PASSENGER_DEATH_FACTOR = 0.8
 P_FILE_BELOW_DEDUCTIBLE = 0.75      # claims opened then closed without payment
-CWP = {"PD": 0.05, "BI": 0.14, "UM": 0.14, "MED": 0.05, "COLL": 0.03, "COMP": 0.04, "RENT": 0.02, "TOW": 0.02}
+CWP = {"PD": 0.05, "BI": 0.14, "UM": 0.14, "MED": 0.05, "COLL": 0.03, "COMP": 0.04, "RENT": 0.02, "TOW": 0.02, "UMPD": 0.03,
+       "GAP": 0.02}
 # Claims opened and closed without payment, beyond those above (ASSUMED rates). Together they bring the share
 # of closed claims without payment near the 2025 industry figures: about 45% for liability and medical
 # claims and just under 25% for collision and comprehensive (WSJ analysis of insurer filings with the NAIC).
@@ -509,9 +713,15 @@ COMP_CAT_LOAD = 1.16                # catastrophe provision in comprehensive rat
 # the whole book's experience.
 EXPERIENCE_YEARS = 3
 EXPERIENCE_SEVERITY = {"BI": (25_000, 1.5), "PD": (6_500, 1.0), "UM": (25_000, 1.5), "MED": (4_000, 1.3),
-                       "COLL": (6_300, 1.0), "COMP": (2_800, 1.5), "RENT": (800, 0.6), "TOW": (120, 0.5)}
+                       "COLL": (6_300, 1.0), "COMP": (2_800, 1.5), "RENT": (800, 0.6), "TOW": (120, 0.5),
+                       "UMPD": (2_800, 0.9)}
 FULL_CREDIBILITY_CLAIMS = 1082
 BUREAU_ERROR = 0.05
+# Coverages too thin for the company's own experience to set their rate level (ASSUMED practice: a carrier files the
+# bureau's loss cost for a minor coverage): the level is the bureau's (the true expected cost, off by BUREAU_ERROR),
+# credibility-weighted with the book's own experience by its claim count, as each rating level is. Their experience
+# and bureau draws come from a stream of their own (rating.fit), so adding one leaves the other coverages' plan alone.
+BUREAU_RATED = ["UMPD"]
 N_TERRITORIES = 12
 PLANTED_DISTORTIONS = {
     # the class factor multipliers apply to the coverages a driver's age drives (DRIVER_COVERAGES)
@@ -554,6 +764,9 @@ RENEWAL_BASE_LOGIT = {6: 2.57, 12: 1.90}
 # logit; ASSUMED, sized to a real motor portfolio in which a contract with a claim in the period was 1.45
 # times as likely to end as one without: docs/real_data_comparison.md).
 CLAIM_RETENTION = dict(any=-0.55, at_fault=-0.45, repeat=-0.30)
+# (a roadside assistance call is a service used, not a claim that sends a customer shopping: it does not count here,
+# nor on any driving record or in any underwriting review, which read only at-fault accidents)
+NOT_A_CLAIM_AT_RENEWAL = ["ROADSIDE"]
 PRICE_ELASTICITY = 6.0              # logit points per 100% premium increase above the tolerance
 PRICE_TOLERANCE = 0.03
 MIDTERM_INSURED_REQUEST_RATE = 0.030   # per year
@@ -565,10 +778,37 @@ NONPAY_NEW_BUSINESS = 1.6            # new customers miss payments more often in
 # one is this much less likely than the one before (new customers default early).
 NONPAY_INSTALLMENT_DECAY = {"new": 0.55, "renewal": 0.85}
 NONPAY_GRACE_DAYS = (21, 28)         # from the missed due date to the cancellation taking effect
+# Reinstatement (ASSUMED: carriers commonly reinstate a policy cancelled for non-payment when the past-due amount
+# is paid within about 30 days). A share `p` of the households cancelled for a missed instalment pay everything past
+# due, and a reinstatement fee, `mean_days` after the cancellation on average and within `window_days`; the policy
+# is then reinstated with no lapse in cover: a Reinstatement transaction, effective the cancellation date, puts back
+# the premium the Cancellation returned. A cancellation too close to the term's end to be reinstated before its
+# renewal is offered stands, as does one whose payment would arrive after the valuation date.
+REINSTATEMENT = dict(p=0.30, window_days=30, mean_days=7.0, fee=25.00)
 UW_CANCEL_NEW_BUSINESS_P = 0.008
 UW_CANCEL_DAYS = (36, 60)            # an underwriting cancellation takes effect this many days after inception
 UW_NOTICE_DAYS = 31                  # its notice of cancellation is mailed at least this many days before
 CANCEL_KEYING_MAX_DAYS = 10                # an insured-request cancellation is keyed within two weeks of taking effect
+
+# The manual's waiver rule (ASSUMED; filed manuals commonly waive a few dollars): an additional or return premium
+# under this amount on a mid-term change or a cancellation is waived, not billed or refunded, and a balance under it
+# left on a cancelled account, either way, is waived on the cancellation (tables._transactions).
+# The least a claim pays (ASSUMED). A physical damage loss that exceeds its deductible by less is not pursued (it is
+# filed and closed without payment as often as one under the deductible), and no single payment of a settlement is
+# smaller: an interim payment that would be is paid with the settlement.
+MIN_CLAIM_PAYMENT = 25.00
+# Nobody insures a car against a loss its deductible would swallow: a collision deductible is no more than this share
+# of the car's value (ASSUMED), stepped down to the highest option that qualifies when the car is insured and at each
+# renewal as it loses value.
+MAX_DEDUCTIBLE_SHARE = 0.50
+PREMIUM_WAIVER_UNDER = 5.00
+# The mailing address (ASSUMED; tables._mailing_zip). Nearly every household gets its mail where the cars are kept. A
+# few do not (a post office box, a second home, a student away, a relative who handles the paperwork): their mailing
+# ZIP code is another one of the area's, most of them near the garaging address (weighted by population and by
+# exp(-miles / MAILING_NEARBY_MILES)), the rest anywhere in it. It is an address only: nothing is rated on it.
+MAILING_ELSEWHERE_P = 0.03
+MAILING_NEARBY_P = 0.80
+MAILING_NEARBY_MILES = 8.0
 
 # --------------------------------------------------------------------------
 # Quotes (ASSUMED). Conversion at the market price by channel, how strongly it falls as our price rises
@@ -658,12 +898,16 @@ PERIL_DESCRIPTION = {
     "FLOOD": "Flood or water damage", "FIRE": "Fire", "OTHER_COMP": "Other comprehensive loss",
     "HAIL_CAT": "Hail (catastrophe)", "WIND_CAT": "Wind or tree damage (catastrophe)",
     "FLOOD_CAT": "Flood (catastrophe)",
+    "ROADSIDE": "Roadside assistance (breakdown tow, flat tire, lockout, jump-start or fuel delivery)",
 }
 COVERAGE_NAMES = {"BI": "Bodily Injury Liability", "PD": "Property Damage Liability",
                   "UM": "Uninsured/Underinsured Motorist BI", "MED": "Medical Payments",
                   "COLL": "Collision", "COMP": "Comprehensive", "RENT": "Rental Reimbursement",
-                  "TOW": "Towing and Labor"}
+                  "TOW": "Towing and Labor", "UMPD": "Uninsured Motorist Property Damage", "GAP": "Loan/Lease Gap"}
+DENIAL_REASONS = ["", "Excluded Driver"]          # claim.denial_reason
 COVERAGES = list(COVERAGE_NAMES)
+# Coverages priced as a percentage of other coverages' premiums, not fitted to experience (rating.premium)
+LOADED_COVERAGES = ["GAP"]
 
 
 def year_series(table: dict[int, float], years: np.ndarray) -> np.ndarray:

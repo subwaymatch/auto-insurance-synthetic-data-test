@@ -4,7 +4,12 @@ The same severity functions are used twice: with random draws to simulate claims
 on a fixed grid of quantiles to compute the expected loss of every vehicle. The
 expected loss is what the rating plan is fitted to, and it is written to the answer key.
 Per-accident limits on injury coverages, which depend on several claimants at once, enter
-the expected loss through a table built by simulation (AGG_SHARE).
+the expected loss through a table built by simulation (AGG_SHARE). The insured's share of fault in a
+crash (fault_share) scales what liability pays and what subrogation recovers, in both.
+
+One thing the expected loss leaves out: a car in the shop for a paid repair has no driving loss on those
+days (off_the_road). That takes about 0.3% off the crashes simulated (the repair days are about 0.2% of
+the car-days insured, and the cars repaired are the ones that crash more), well inside claim luck.
 """
 from __future__ import annotations
 
@@ -26,11 +31,57 @@ DRIVING_PERILS = ["AF_MV", "AF_SV", "NAF", "PARKED"]
 COMP_PERILS = ["GLASS", "THEFT_TOTAL", "THEFT_PARTIAL", "VANDALISM", "ANIMAL", "WEATHER", "FLOOD", "FIRE", "OTHER_COMP"]
 PERIL_GROUP = {"AF_MV": "crash", "AF_SV": "crash", "NAF": "crash", "PARKED": "crash", "GLASS": "glass",
                "THEFT_TOTAL": "theft", "THEFT_PARTIAL": "theft", "VANDALISM": "flat", "ANIMAL": "animal",
-               "WEATHER": "weather", "FLOOD": "weather", "FIRE": "flat", "OTHER_COMP": "flat"}
+               "WEATHER": "weather", "FLOOD": "weather", "FIRE": "flat", "OTHER_COMP": "flat", "ROADSIDE": "flat"}
 SEGMENTS = ["economy", "mainstream", "luxury", "truck", "sports", "ev", "minivan"]
 MEAN_CLAIMANTS = float(np.dot(np.arange(1, 5), C.BI_CLAIMANTS_P))
 MEAN_SALVAGE = float(np.mean(C.SALVAGE_RANGE))
 MEAN_SUBRO = float(np.mean(C.SUBROGATION_SHARE))
+
+
+# ---------------------------------------------------------------------------- comparative fault
+def fault_share(peril: str, n: int, rng: np.random.Generator) -> np.ndarray:
+    """The insured's share of fault in n crashes of one kind, in whole percent (config.FAULT_SHARE): 51 to 100 when
+    at fault in a crash with another vehicle, 100 in a single-vehicle crash, 0 to 49 when not at fault. -1 for a
+    loss with no fault to share (a car hit while parked, a comprehensive loss)."""
+    spec = C.FAULT_SHARE.get(peril)
+    if spec is None:
+        return np.full(n, -1, dtype=np.int64)
+    whole = rng.random(n) < spec["p_whole"]
+    return np.where(whole, spec["whole"], rng.integers(spec["low"], spec["high"] + 1, n)).astype(np.int64)
+
+
+def other_party_share(fault) -> np.ndarray:
+    """The share of the insured's own loss that the other party owes, given the insured's share of fault in
+    percent: nothing to an insured more than 50% at fault, otherwise the loss less the insured's own share
+    (735 ILCS 5/2-1116). A negative `fault` (none assessed: a car hit while parked) leaves the other party all."""
+    f = np.asarray(fault, dtype=float)
+    return np.where(f > 50, 0.0, 1.0 - np.clip(f, 0, 100) / 100)
+
+
+def _fault_points(peril: str, k: int = 4) -> tuple[np.ndarray, np.ndarray]:
+    """The insured's fault share in crashes of one kind as a few weighted points (shares as fractions, weights),
+    for the expected loss: the crashes that are one driver's fault, and Gauss-Legendre nodes over the range of
+    the rest (taken as continuous over the whole percents: the same mean and spread)."""
+    spec = C.FAULT_SHARE[peril]
+    x, w = np.polynomial.legendre.leggauss(k)
+    lo, hi = (spec["low"] - 0.5) / 100, (spec["high"] + 0.5) / 100
+    return (np.r_[spec["whole"] / 100, (lo + hi) / 2 + (hi - lo) / 2 * x],
+            np.r_[spec["p_whole"], (1 - spec["p_whole"]) * w / 2])
+
+
+def _mean_other_share(peril: str) -> float:
+    """The other party's expected share of the insured's loss in crashes of one kind (other_party_share)."""
+    spec = C.FAULT_SHARE.get(peril)
+    if spec is None:
+        return 1.0
+    spread = other_party_share(np.arange(spec["low"], spec["high"] + 1)).mean()
+    return float(spec["p_whole"] * other_party_share(spec["whole"]) + (1 - spec["p_whole"]) * spread)
+
+
+FAULT_POINTS = _fault_points("AF_MV")           # the insured's share of the other party's damages, at fault
+# the expected share of a paid collision claim recovered by subrogation, by peril: whether it is pursued, the part
+# of what is owed that is collected, and the other party's share of the fault
+MEAN_RECOVERED = {k: p * MEAN_SUBRO * _mean_other_share(k) for k, p in C.P_SUBROGATION.items()}
 
 
 def _rental_means() -> np.ndarray:
@@ -72,16 +123,145 @@ def driver_multiplier(drv: pd.DataFrame, day, cal: Calendar) -> np.ndarray:
     return f * drv.latent.to_numpy()
 
 
-def actual_cash_value(msrp, model_year, day, cal: Calendar, level_day=None) -> np.ndarray:
+def used_car_level(cal: Calendar, day) -> np.ndarray:
+    """The used-car price level on `day` (config.USED_CAR_VALUE_INDEX): the calendar's inside the extract; before it,
+    the same index read back through config.USED_CAR_VALUE_INDEX_BEFORE (a loan taken out in 2019 financed a car at
+    2019's prices). The two meet on the first day."""
+    day = np.asarray(day)
+    table = {**C.USED_CAR_VALUE_INDEX_BEFORE, **C.USED_CAR_VALUE_INDEX}
+    years = np.array(sorted(table))
+    past = np.interp(cal.year_frac(day), years + 0.5, [table[y] for y in years])
+    return np.where(day >= 0, cal.used_car[np.clip(day, 0, cal.horizon)], past)
+
+
+def actual_cash_value(msrp, model_year, day, cal: Calendar, level_day=None, factor=1.0, history: bool = False) -> np.ndarray:
     """What a car is worth on `day` (config.RESIDUAL_VALUE), at the used-car prices of `level_day` (default: the
-    same day)."""
+    same day). `factor`: the particular car's own factor on its model year's value (car_factor: its condition and
+    its odometer); without it, the value is the model year's. `history`: price a day before the extract at the
+    used-car prices of its own time (used_car_level), not at the first day's."""
     age = (cal.year_frac(day) - np.asarray(model_year) + 0.5).clip(0)
     resid = np.exp(np.interp(age, C.RESIDUAL_VALUE_AGE, np.log(C.RESIDUAL_VALUE)))
-    level = cal.used_car[np.clip(day if level_day is None else level_day, 0, cal.horizon)]
+    at = day if level_day is None else level_day
+    level = used_car_level(cal, at) if history else cal.used_car[np.clip(at, 0, cal.horizon)]
     # the used-car market against the new-car prices the model year was sold at, felt fully from a year old
     new = np.interp(model_year, list(C.NEW_VEHICLE_PRICE_LEVEL), list(C.NEW_VEHICLE_PRICE_LEVEL.values()))
     level = 1 + (level / new - 1) * np.minimum(age, 1.0)
-    return np.maximum(np.asarray(msrp) * np.minimum(resid * level, C.NEW_VALUE_CAP), C.MIN_VEHICLE_VALUE)
+    return np.maximum(np.asarray(msrp) * np.minimum(resid * level, C.NEW_VALUE_CAP) * factor, C.MIN_VEHICLE_VALUE)
+
+
+# ---------------------------------------------------------------------------- one car against its model year
+# The columns a vehicle carries for its own value (population.equip_cars): `condition` (its condition factor),
+# `service_day` (the day it was first sold), and its odometer: `odo_at` miles on `odo_day`, the day it joined the
+# policy or the day its annual mileage last changed (simulate._redraw_mileage moves both), running on at `true_miles`.
+VALUE_COLUMNS = ["msrp", "model_year", "condition", "service_day", "odo_at", "odo_day", "true_miles"]
+
+
+def norm_miles(years_in_service) -> np.ndarray:
+    """The miles a car is expected to have run so many years after it was first sold (config.MILEAGE_NORM): the norm
+    a year for its first MILEAGE_NORM_YEARS years, a fraction of it a year from then on."""
+    years = np.maximum(np.asarray(years_in_service, dtype=float), 0.0)
+    return C.MILEAGE_NORM * (np.minimum(years, C.MILEAGE_NORM_YEARS)
+                             + C.MILEAGE_NORM_LATE * np.maximum(years - C.MILEAGE_NORM_YEARS, 0.0))
+
+
+def odometer(v, V, day) -> np.ndarray:
+    """Each car's odometer reading on `day`: its reading on its reference day plus the miles driven since at its
+    true annual mileage; before the reference day, the share of that reading it had run up by then, as the norm
+    builds up from the day it was first sold. `v`: the vehicle columns (VALUE_COLUMNS), `V`: which vehicles."""
+    day = np.asarray(day, dtype=float)
+    at, ref, first = v["odo_at"][V], v["odo_day"][V], v["service_day"][V]
+    earlier = at * np.clip(norm_miles((day - first) / 365.25) / np.maximum(norm_miles((ref - first) / 365.25), 1.0), 0.0, 1.0)
+    return np.where(day >= ref, at + v["true_miles"][V] * (day - ref) / 365.25, earlier)
+
+
+def mileage_factor(miles, years_in_service) -> np.ndarray:
+    """The mileage adjustment to a car's value (config.MILEAGE_*): a share of its value for every 1,000 miles its
+    odometer stands under (worth more) or over (worth less) the norm for the years since it was first sold; the
+    share for each 1,000 miles is smaller on a car past config.MILEAGE_VALUE_YEARS years, in proportion."""
+    years = np.asarray(years_in_service, dtype=float)
+    over = (np.asarray(miles, dtype=float) - norm_miles(years)) / 1000
+    rate = C.MILEAGE_VALUE_PER_1000 * np.minimum(1.0, C.MILEAGE_VALUE_YEARS / np.maximum(years, 1e-9))
+    return np.clip(1 - rate * over, *C.MILEAGE_VALUE_RANGE)
+
+
+def car_factor(v, V, day) -> np.ndarray:
+    """What each car is worth on `day` against its model year's value: its condition factor times the mileage
+    adjustment for its odometer that day. Two cars of one model year are not worth the same."""
+    years = np.maximum(np.asarray(day, dtype=float) - v["service_day"][V], 0.0) / 365.25
+    return v["condition"][V] * mileage_factor(odometer(v, V, day), years)
+
+
+def car_value(v, V, day, cal: Calendar, level_day=None, off: int = 0, history: bool = False) -> np.ndarray:
+    """The actual cash value of the particular cars V on `day`: the model year's value (actual_cash_value) times the
+    car's own factor. Everything that values a car uses this: the value on its exposure rows, a total-loss
+    settlement, the expected losses, and the deductibles worth insuring over. `off`: how many days `day` runs ahead of
+    the vehicle columns' day numbers (the warm-up's calendar begins earlier)."""
+    return actual_cash_value(v["msrp"][V], v["model_year"][V], day, cal, level_day,
+                             factor=car_factor(v, V, np.asarray(day) - off), history=history)
+
+
+# ---------------------------------------------------------------------------- loans, leases and gap cover
+NO_LOAN = -10 ** 9          # the loan start of a car bought without one
+
+
+def amortized_balance(amount, apr, term_months, months_paid, balloon=0.0) -> np.ndarray:
+    """What is still owed on a loan of `amount` at `apr` a year, repaid in `term_months` equal monthly instalments,
+    after `months_paid` of them: the standard amortization formula, amount (1 + i)^k - payment ((1 + i)^k - 1) / i
+    with i the monthly rate and the payment the one that leaves `balloon` owing after the last instalment (nothing
+    for a loan; a lease's residual value). Without interest the balance falls evenly. The full amount is owed until
+    the first instalment, and the balloon (or nothing) from the last one on. To the cent."""
+    amount, apr, n, balloon = (np.asarray(x, dtype=float) for x in (amount, apr, term_months, balloon))
+    n = np.maximum(n, 1.0)
+    k = np.clip(np.asarray(months_paid, dtype=float), 0.0, n)
+    i = np.where(apr > 0, apr / 12, 1.0)                      # (1.0: a stand-in where there is no interest)
+    grow_n, grow_k = (1 + i) ** n, (1 + i) ** k
+    payment = (amount - balloon / grow_n) * i / (1 - 1 / grow_n)
+    owed = np.where(apr > 0, amount * grow_k - payment * (grow_k - 1) / i, amount - (amount - balloon) * k / n)
+    return np.round(np.maximum(owed, 0.0), 2)
+
+
+def months_later(cal: Calendar, day, months) -> np.ndarray:
+    """The first day on which `months` whole months are completed since `day` (refdata.completed_months): the same
+    day of the month, or the 1st of the month after when that month is too short."""
+    d = cal.date(np.asarray(day)).astype("M8[D]")
+    m = d.astype("M8[M]") + np.asarray(months).astype("timedelta64[M]")
+    dom = (d - d.astype("M8[M]").astype("M8[D]")).astype(np.int64)
+    length = ((m + np.timedelta64(1, "M")).astype("M8[D]") - m.astype("M8[D]")).astype(np.int64)
+    return ((m.astype("M8[D]") + np.minimum(dom, length).astype("timedelta64[D]")) - cal.start.astype("M8[D]")).astype(np.int64)
+
+
+def loan_balance(v, V, day, cal: Calendar, off: int = 0) -> np.ndarray:
+    """What each car's lender or lessor is owed on `day`: the amortized balance of its loan or lease after the
+    instalments due by then (one a month from the day it was taken out), nothing for a car owned outright. `v`: the
+    vehicle columns, `V`: which vehicles; `off`: how many days `day` runs ahead of their day numbers (the warm-up)."""
+    day = np.asarray(day)
+    start = v["loan_start"][V]
+    has = (start > NO_LOAN) & (v["ownership"][V] != "Owned")
+    paid = cal.months_since(day, np.where(has, start + off, day))
+    return np.where(has, amortized_balance(v["loan_amount"][V], v["loan_apr"][V], v["loan_months"][V], paid, v["loan_balloon"][V]), 0.0)
+
+
+def gap_shortfall(balance, value) -> np.ndarray:
+    """What loan/lease gap cover pays on a total loss (config.GAP_MAX_SHARE): the loan or lease balance less the
+    car's actual cash value, up to a share of that value; nothing when that comes to less than the least a claim
+    pays. The deductible is the insured's own: the gap is measured from the car's value, not from the settlement."""
+    value = np.asarray(value, dtype=float)
+    short = np.round(np.minimum(np.asarray(balance, dtype=float) - value, C.GAP_MAX_SHARE * value), 2)
+    return np.where(short < C.MIN_CLAIM_PAYMENT, 0.0, short)
+
+
+def sales_tax_rate(region) -> np.ndarray:
+    """The sales tax rate on a replacement vehicle for a household garaged in `region` (config.TOTAL_LOSS_TAX)."""
+    t = C.TOTAL_LOSS_TAX
+    return pd.Series(np.asarray(region, dtype=object)).map(t["rates"]).fillna(t["rate_default"]).to_numpy(dtype=float)
+
+
+def expected_tax(total_paid, acv, rate) -> np.ndarray:
+    """Expected sales tax and title fees reimbursed on paid total losses (`total_paid`: which draws are one): the tax
+    on the car's value, less when the replacement costs less, and the fees, for the share that replace in time."""
+    t = C.TOTAL_LOSS_TAX
+    factor = 1 - t["p_costs_less"] * (1 - sum(t["costs_less"]) / 2)
+    return total_paid * (acv * rate * factor + t["fees"]) * t["takeup"]
 
 
 # ---------------------------------------------------------------------------- severity kernels
@@ -97,12 +277,19 @@ def med_paid(z, limit, trend):
     return np.minimum(C.MED_SEV["median"] * trend * np.exp(C.MED_SEV["sigma"] * z), limit)
 
 
+def net_of_deductible(gross, deductible) -> np.ndarray:
+    """What a physical damage loss pays: the loss less the deductible, and nothing when that comes to less than
+    config.MIN_CLAIM_PAYMENT (a loss barely over its deductible is not pursued)."""
+    net = np.asarray(gross) - deductible
+    return np.where(net < C.MIN_CLAIM_PAYMENT, 0.0, net)
+
+
 def collision(z, peril_factor, repair_factor, trend, acv, deductible):
     """Returns (gross loss, amount paid, total-loss flag)."""
     damage = C.COLL_SEV["median"] * peril_factor * repair_factor * trend * np.exp(C.COLL_SEV["sigma"] * z)
     total = damage >= C.TOTAL_LOSS_THRESHOLD * acv
     gross = np.where(total, acv, damage)
-    return gross, np.maximum(gross - deductible, 0.0), total
+    return gross, net_of_deductible(gross, deductible), total
 
 
 def comp_gross(peril: str, z, u, repair_factor, adas, trend, acv):
@@ -204,7 +391,8 @@ def underinsured(gross, um_pp, other_pp, accident=None, n_accidents: int = 0, ot
     return np.maximum(np.minimum(gross, um_pp) - other, 0.0), other
 
 
-AGG_SCALES = np.geomspace(0.5, 1.6, 12)        # severity level (segment factor x trend) the table is built on
+# severity level (segment factor x trend x the insured's share of fault) the table is built on
+AGG_SCALES = np.geomspace(0.5, 1.6, 12)[0] * (np.geomspace(0.5, 1.6, 12)[1] / 0.5) ** np.arange(-5, 12)
 
 
 def _aggregate_shares(n: int = 40_000) -> dict:
@@ -265,6 +453,8 @@ class Static:
     u_drv: np.ndarray
     u_w: np.ndarray
     cat_p: np.ndarray       # [event, zip] hit probability
+    region: np.ndarray = None   # each ZIP's reporting area (sales tax on a replacement car: sales_tax_rate)
+    excl_of: np.ndarray = None  # policy -> its excluded household member (a row of pop.excl), or -1 (config.EXCLUDED)
 
     @classmethod
     def build(cls, pop, ref) -> "Static":
@@ -276,8 +466,12 @@ class Static:
             d = (69.0 * np.hypot(z.lat - lat, (z.lon - lon) * np.cos(np.radians(lat)))).to_numpy()
             cat[i] = peak * np.exp(-1.5 * (d / radius) ** 2) * (d < 1.6 * radius)
         st = cls(pop=pop, v={}, p=p, zt=zt, u_veh=pop.usage.veh.to_numpy(), u_drv=pop.usage.drv.to_numpy(),
-                 u_w=pop.usage.weight.to_numpy(), cat_p=cat)
+                 u_w=pop.usage.weight.to_numpy(), cat_p=cat, region=z.region.to_numpy())
         st.v = st._columns(pop.veh)
+        ex = getattr(pop, "excl", None)
+        if ex is not None and len(ex):
+            st.excl_of = np.full(len(pop.pol), -1)
+            st.excl_of[ex.pol.to_numpy()] = np.arange(len(ex))
         return st
 
     def _columns(self, veh: pd.DataFrame) -> dict:
@@ -286,7 +480,7 @@ class Static:
         v["seg_freq"] = np.array([C.SEGMENT_FREQ[s] for s in seg])
         v["pd_factor"] = np.array([C.SEGMENT_PD_SEV.get(s, 1.0) for s in seg]) * np.where(v["body_type"] == "SUV", C.SUV_PD_SEV, 1.0)
         v["bi_factor"] = np.array([C.SEGMENT_BI_SEV.get(s, 1.0) for s in seg])
-        v["mile_rel"] = v["true_miles"] / 10_000
+        v["mile_rel"] = v["true_miles"] / C.MILEAGE_REFERENCE
         v["seg_code"] = np.array([SEGMENTS.index(x) for x in seg], dtype=int)
         v["use_factor"] = np.where(v["use"] == "Business", C.BUSINESS_USE_FACTOR, 1.0)
         v["zi"] = self.p["zi"][v["pol"]]
@@ -294,6 +488,8 @@ class Static:
         v.setdefault("tele_disc", np.zeros(len(veh)))
         v.setdefault("tele_on", np.zeros(len(veh), dtype=bool))
         v.setdefault("tele_since", np.full(len(veh), -10 ** 6))
+        v.setdefault("shop_until", np.full(len(veh), -10 ** 6))      # in the shop for a paid repair until this day
+        v.setdefault("has_umpd", np.zeros(len(veh), dtype=bool))      # uninsured motorist property damage (config.UMPD)
         return v
 
     def retire(self, old: np.ndarray, day: np.ndarray, reason: int, known=None) -> None:
@@ -361,9 +557,11 @@ def set_window(c: dict, cal: Calendar, s: np.ndarray, x: np.ndarray) -> None:
         c["expo"][k] = c["expo"][k] * c["nc"]
 
 
-def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarray, cost_day=None) -> dict:
+def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarray, cost_day=None, day_offset: int = 0) -> dict:
     """Everything needed to price or simulate vehicles V over the window [s, x).
-    cost_day fixes the cost level (used when fitting the rating plan); default is the window midpoint."""
+    cost_day fixes the cost level (used when fitting the rating plan); default is the window midpoint.
+    day_offset: how many days this calendar's day numbers run ahead of the vehicles' own (the warm-up's calendar
+    begins earlier: simulate._warm_up), for what is dated on the vehicle (its odometer, its loan)."""
     v, p, zt = st.v, st.p, st.zt
     pol = v["pol"][V]
     zi = v["zi"][V]
@@ -396,6 +594,7 @@ def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarr
     drive = mile ** C.MILEAGE_ELASTICITY * v["use_factor"][V] * v["seg_freq"][V] * multi
     adas = v["adas"][V]
     park = v["parking"][V]
+    age = (cal.year_frac(mid) - v["model_year"][V] + 0.5).clip(0)
     B = C.BASE_RATE
     c["rate"] = {
         "AF_MV": B["AF_MV"] * c["h_af"] * drive * np.where(adas, C.ADAS_FREQ_FACTOR["AF_MV"], 1.0) * crash,
@@ -412,6 +611,8 @@ def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarr
         "FLOOD": np.full(len(V), B["FLOOD"]),
         "FIRE": np.full(len(V), B["FIRE"]),
         "OTHER_COMP": np.full(len(V), B["OTHER_COMP"]),
+        # roadside assistance calls (a claim only on a car with towing and labor cover): more on an older car
+        "ROADSIDE": C.ROADSIDE["rate"] * np.interp(age, C.ROADSIDE["age_knots"], C.ROADSIDE["age_factor"]),
     }
     kh = v["kia_hyundai"][V]
     c["kh"] = kh
@@ -430,7 +631,10 @@ def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarr
     c["comp_ded"] = np.array(C.COMP_DEDUCTIBLES)[v["comp_ded_opt"][V]]
     c["glass_ded"] = np.where(v["full_glass"][V], 0, c["comp_ded"])
     c["has_rent"], c["rent_opt"], c["has_tow"] = v["has_rent"][V], v["rent_opt"][V], v["has_tow"][V]
-    c["acv"] = actual_cash_value(v["msrp"][V], v["model_year"][V], mid, cal, level_day=cost)
+    c["has_umpd"] = v["has_umpd"][V] & ~c["has_coll"]            # (only a car without collision carries it)
+    # the particular car's value (its condition and odometer), and what its lender is owed, at the window's midpoint
+    c["acv"] = car_value(v, V, mid, cal, level_day=cost, off=day_offset)
+    c["has_gap"], c["balance"], c["off"] = v["has_gap"][V], loan_balance(v, V, mid, cal, day_offset), day_offset
     age = (cal.year_frac(mid) - v["model_year"][V] + 0.5).clip(0)
     c["repair"] = (v["msrp"][V] / 32_000) ** 0.5 * np.where(adas, 1.12, 1.0) * np.where(v["segment"][V] == "ev", 1.15, 1.0) \
         * np.clip(1.05 - 0.012 * age, 0.80, 1.05)
@@ -439,7 +643,26 @@ def context(st: Static, cal: Calendar, V: np.ndarray, s: np.ndarray, x: np.ndarr
     c["p_bi"] = np.clip(C.P_BI_GIVEN_AF_MV * crash ** C.BI_TERRITORY_EXPONENT, 0, 0.6)
     c["p_un"] = zt["p_other_driver_uninsured"][zi]
     c["cost"] = cost
+    c["tax_rate"] = sales_tax_rate(st.region[zi])
+    _excluded_rates(c, st, cal)
     return c
+
+
+def _excluded_rates(c: dict, st: Static, cal: Calendar) -> None:
+    """The at-fault crash rates of each policy's excluded household member in its cars (config.EXCLUDED): what the
+    car's rate would be with them as its only driver, times the share of such use they make of the household's cars,
+    spread over the cars now on the policy. Sets c["excl"] (the member, a row of pop.excl, or -1) and
+    c["excl_rate"]; nothing if the book has no exclusions. These crashes pay nothing, so they are not in `expected`."""
+    if st.excl_of is None:
+        return
+    who = st.excl_of[c["pol"]]
+    on = np.flatnonzero(who >= 0)
+    m = np.zeros(c["n"])
+    m[on] = driver_multiplier(st.pop.excl.iloc[who[on]], c["s"][on], cal)
+    share = C.EXCLUDED["use"] * m / np.maximum(st.p["n_veh"][c["pol"]], 1)
+    per_driver = lambda k: np.divide(c["rate"][k], c["h_af"], out=np.zeros(c["n"]), where=c["h_af"] > 0)
+    c["excl"] = who
+    c["excl_rate"] = {k: per_driver(k) * share for k in ("AF_MV", "AF_SV")}
 
 
 def _trend(cal, key, day):
@@ -448,17 +671,25 @@ def _trend(cal, key, day):
 
 # ---------------------------------------------------------------------------- expected losses
 def expected(c: dict, cal: Calendar) -> dict:
-    """Expected net loss by coverage for each vehicle over its window (catastrophes excluded)."""
+    """Expected net loss by coverage for each vehicle over its window (catastrophes excluded). Liability pays the
+    other party's damages times the insured's share of fault: all of them in a single-vehicle crash, and in a crash
+    with another vehicle the average over that share's distribution (FAULT_POINTS). The days a car spends in the
+    shop are not taken off its exposure (see the module's note)."""
     n = {k: c["rate"][k] * c["expo"][k] for k in c["rate"]}
     col = lambda a: np.asarray(a, dtype=float)[:, None]
     t = {k: col(_trend(cal, k, c["cost"])) for k in C.SEVERITY_TREND}
     E = {}
-    e_pd = pd_paid(ZG, col(c["pd_lim"]), col(c["pd_factor"]), t["PD"]).mean(1)
-    E["PD"] = (n["AF_MV"] * C.P_PD_GIVEN_AF_MV + n["AF_SV"] * C.P_PD_GIVEN_AF_SV) * (1 - C.CWP["PD"]) * e_pd
+    # (a payment at each share of fault, averaged over the shares; `whole`: the payment at 100%)
+    shared = lambda paid_at, whole: sum(w * (whole if f >= 1 else paid_at(f)) for f, w in zip(*FAULT_POINTS))
+    pd_at = lambda f: pd_paid(ZG, col(c["pd_lim"]), col(c["pd_factor"]) * f, t["PD"]).mean(1)
+    e_pd = pd_at(1.0)
+    E["PD"] = (n["AF_MV"] * C.P_PD_GIVEN_AF_MV * shared(pd_at, e_pd) + n["AF_SV"] * C.P_PD_GIVEN_AF_SV * e_pd) * (1 - C.CWP["PD"])
     tb = t["BI"][:, 0]
-    e_bi = injury_paid(ZG, col(c["bi_pp"]), col(c["bi_factor"]), t["BI"], C.BI_SEV).mean(1) \
-        * aggregate_share("BI", c["bi_opt"], c["bi_factor"] * tb)
-    E["BI"] = (n["AF_MV"] * c["p_bi"] + n["AF_SV"] * C.P_BI_GIVEN_AF_SV) * MEAN_CLAIMANTS * (1 - C.CWP["BI"]) * e_bi
+    bi_at = lambda f: injury_paid(ZG, col(c["bi_pp"]), col(c["bi_factor"]) * f, t["BI"], C.BI_SEV).mean(1) \
+        * aggregate_share("BI", c["bi_opt"], c["bi_factor"] * tb * f)
+    e_bi = bi_at(1.0)
+    E["BI"] = (n["AF_MV"] * c["p_bi"] * shared(bi_at, e_bi) + n["AF_SV"] * C.P_BI_GIVEN_AF_SV * e_bi) \
+        * MEAN_CLAIMANTS * (1 - C.CWP["BI"])
     e_um = injury_paid(ZG, col(c["um_pp"]), 1.0, t["BI"], C.UM_SEV).mean(1) * aggregate_share("UM", c["um_opt"], tb)
     g = C.UM_SEV["median"] * t["BI"] * np.exp(C.UM_SEV["sigma"] * ZG)      # underinsured: the excess over the other limit
     e_uim = sum(w * underinsured(g, col(c["um_pp"]), lim)[0].mean(1) for lim, w in C.OTHER_DRIVER_BI_LIMIT.items()) \
@@ -470,40 +701,62 @@ def expected(c: dict, cal: Calendar) -> dict:
     coll = np.zeros(c["n"])
     tow_back = {}                                  # expected tows recovered by subrogation, per peril
     rentals = np.zeros((c["n"], 2))                # expected paid repairs and total losses that lead to a rental
+    totals = np.zeros(c["n"])                      # expected total losses the company pays (gap cover follows them)
     acv, ded, rep = col(c["acv"]), col(c["coll_ded"]), col(c["repair"])
     for k in DRIVING_PERILS:
-        _, paid, total = collision(ZG, C.COLL_PERIL_SEV[k], rep, t["COLL"], acv, ded)
-        net = (paid - np.minimum(total * acv * MEAN_SALVAGE, paid)).mean(1) * (1 - C.CWP["COLL"])
-        if k == "NAF":
-            insured_other = C.P_FILE_COLL["NAF"] * (1 - C.P_SUBROGATION["NAF"] * MEAN_SUBRO)
+        gross, paid, total = collision(ZG, C.COLL_PERIL_SEV[k], rep, t["COLL"], acv, ded)
+        tax = expected_tax(total & (paid > 0), acv, col(c["tax_rate"]))
+        net = (paid + tax - np.minimum(total * acv * MEAN_SALVAGE, paid)).mean(1) * (1 - C.CWP["COLL"])
+        back = MEAN_RECOVERED.get(k, 0.0)          # of a paid claim that can be subrogated (the insured's deductible,
+        if k == "NAF":                             # recovered with it and passed on to the insured, nets to nothing)
+            # uninsured motorist property damage: the same damage, to a car without collision, when the uninsured
+            # driver is identified; within the limit, less the deductible; a total loss only of a car worth no more
+            # than the limit (then net of the wreck's salvage, with tax and fees); nothing recovered
+            u_paid = net_of_deductible(np.minimum(gross, C.UMPD["limit"]), C.UMPD["deductible"])
+            u_total = total & (u_paid > 0) & (acv <= C.UMPD["limit"])
+            u_net = (u_paid + expected_tax(u_total, acv, col(c["tax_rate"])) - np.minimum(u_total * acv * MEAN_SALVAGE, u_paid)).mean(1)
+            E["UMPD"] = c["has_umpd"] * n[k] * c["p_un"] * C.UMPD["p_claim"] * (1 - C.CWP["UMPD"]) * u_net
+            insured_other = C.P_FILE_COLL["NAF"] * (1 - back)
             coll += n[k] * net * (c["p_un"] * C.P_FILE_COLL["NAF_UNINSURED"] + (1 - c["p_un"]) * insured_other)
             filed = c["p_un"] * C.P_FILE_COLL["NAF_UNINSURED"] + (1 - c["p_un"]) * C.P_FILE_COLL["NAF"]
         else:
-            coll += n[k] * net * C.P_FILE_COLL[k] * (1 - C.P_SUBROGATION.get(k, 0.0) * MEAN_SUBRO)
+            coll += n[k] * net * C.P_FILE_COLL[k] * (1 - back)
             filed = C.P_FILE_COLL[k]
         paid_n = n[k] * filed * (1 - C.CWP["COLL"])
         # recovered with the collision payment: the share of filed claims subrogated (NAF: only an insured other driver)
-        recovered = C.P_SUBROGATION.get(k, 0.0) * MEAN_SUBRO * (C.P_FILE_COLL[k] * (1 - c["p_un"]) / filed if k == "NAF" else 1.0)
+        recovered = back * (C.P_FILE_COLL[k] * (1 - c["p_un"]) / filed if k == "NAF" else 1.0)
         rentals += (paid_n * (1 - recovered))[:, None] * np.stack([((paid > 0) & ~total).mean(1), ((paid > 0) & total).mean(1)], axis=1)
+        totals += c["has_coll"] * paid_n * ((paid > 0) & total).mean(1)
         tow_back[k] = c["has_coll"] * n[k] * C.P_FILE_COLL[k] * (1 - c["p_un"] if k == "NAF" else 1.0) * (1 - C.CWP["COLL"]) * (paid > 0).mean(1) \
-            * C.P_SUBROGATION.get(k, 0.0) * MEAN_SUBRO
+            * back
     E["COLL"] = c["has_coll"] * coll
 
     comp = np.zeros(c["n"])
     for k in COMP_PERILS:
         gross, total = comp_gross(k, ZG, UG, rep, col(c["adas"]).astype(bool), t["COMP"], acv)
-        paid = np.maximum(gross - col(c["glass_ded"] if k == "GLASS" else c["comp_ded"]), 0)
+        paid = net_of_deductible(gross, col(c["glass_ded"] if k == "GLASS" else c["comp_ded"]))
         salvage = np.minimum(salvageable(k, total, UG) * acv * MEAN_SALVAGE, paid)
-        comp += n[k] * (paid - salvage).mean(1) * (1 - C.CWP["COMP"])
+        tax = expected_tax(total & (paid > 0), acv, col(c["tax_rate"]))
+        comp += n[k] * (paid + tax - salvage).mean(1) * (1 - C.CWP["COMP"])
         if k != "GLASS":
             rentals += (n[k] * (1 - C.CWP["COMP"]))[:, None] * np.stack(
                 [((paid > 0) & ~total).mean(1), ((paid > 0) & total).mean(1)], axis=1)
+            totals += c["has_comp"] * n[k] * (1 - C.CWP["COMP"]) * ((paid > 0) & total).mean(1)
     E["COMP"] = c["has_comp"] * comp
     per_rental = RENTAL_MEAN[c["rent_opt"]]
     E["RENT"] = c["has_rent"] * C.RENTAL_USE_P * (1 - C.CWP["RENT"]) * (rentals * per_rental).sum(1)
+    # towing: after a crash or a comprehensive loss (catastrophes aside), and every roadside assistance call
     E["TOW"] = c["has_tow"] * (1 - C.CWP["TOW"]) * TOW_MEAN \
-        * sum(n[k] * q - tow_back.get(k, 0.0) * q for k, q in C.TOW_P.items() if k in n)     # catastrophes aside
+        * sum(n[k] * q - tow_back.get(k, 0.0) * q for k, q in C.TOW_P.items() if k in n) + expected_roadside(c)     # catastrophes aside
+    # gap cover: the shortfall as it stands at the window's midpoint, on each total loss the company pays
+    E["GAP"] = c["has_gap"] * (1 - C.CWP["GAP"]) * gap_shortfall(c["balance"], c["acv"]) * totals
     return E
+
+
+def expected_roadside(c: dict) -> np.ndarray:
+    """Expected cost of roadside assistance calls (config.ROADSIDE) for each vehicle over its window: the part of
+    the towing coverage's expected loss that no crash or comprehensive loss brings."""
+    return c["has_tow"] * (1 - C.CWP["TOW"]) * TOW_MEAN * c["rate"]["ROADSIDE"] * c["expo"]["ROADSIDE"]
 
 
 def salvageable(peril: str, total, u):
@@ -534,15 +787,53 @@ def number_claimants(feat: pd.DataFrame) -> pd.DataFrame:
     return feat
 
 
-def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_offset: int):
+def off_the_road(car, day, occ, driven, repair_days, off_until=None) -> np.ndarray:
+    """Which losses never happen because the car is in the shop (config.OFF_ROAD_PERILS). `car`, `day` and `occ`
+    give each loss's car, day and number (their order on a day), `driven` whether it is one that needs the car on
+    the road, and `repair_days` how long a paid repair of it keeps the car in the shop (0: none). A car is off the
+    road from a paid repair's loss through that many days after it; a driven loss in that time does not happen,
+    and so starts no repair of its own, while another paid repair in it (a hailstorm on the body shop's lot) keeps
+    the car longer. `off_until`, by car: the day each car is in the shop until as the window begins (an earlier
+    period's repair). Returns a mask of the losses that do not happen."""
+    car, day, occ = (np.asarray(x, dtype=np.int64) for x in (car, day, occ))
+    driven, days = np.asarray(driven, dtype=bool), np.asarray(repair_days, dtype=float)
+    out = np.zeros(len(car), dtype=bool)
+    if len(car) == 0:
+        return out
+    until = np.full(int(car.max()) + 1, -np.inf)
+    if off_until is not None:
+        known = np.asarray(off_until, dtype=float)[:len(until)]
+        until[:len(known)] = known
+    repaired = np.bincount(car[days > 0], minlength=len(until)) > 0
+    look = np.flatnonzero(repaired[car] | (day <= until[car]))           # the cars with a repair to look at
+    for i in look[np.lexsort((occ[look], day[look], car[look]))]:
+        if driven[i] and day[i] <= until[car[i]]:
+            out[i] = True
+        elif days[i] > 0:
+            until[car[i]] = max(until[car[i]], day[i] + days[i])
+    return out
+
+
+def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_offset: int,
+             rng_fault: np.random.Generator = None, rng_repair: np.random.Generator = None,
+             side: np.random.Generator = None):
     """Simulate losses for the vehicles in context c. Returns (occurrences, features, wrecks, crash deaths, next
     occurrence id). A crash death (occ, vrow, pol, drv, day, death_delay) is a listed driver killed in a crash, at
     the wheel or riding along.
     An occurrence is one loss event; a feature is one coverage (and claimant) paying on it. A wreck is a
     vehicle destroyed or stolen without a company-paid total loss (no physical damage cover, the other
-    driver's insurer paid, or the claim was not paid); it leaves the policy all the same."""
+    driver's insurer paid, or the claim was not paid); it leaves the policy all the same.
+    The insured's share of fault in each crash (occ.fault, fault_share) is drawn from `rng_fault`, and the repair
+    days of cars with no rental car from `rng_repair`: streams of their own, so neither moves the other draws
+    (both default to `rng`). c["off_until"], if given, is the day each car is in the shop until (an earlier
+    period's paid repair): a car has no driving loss while it is there (off_the_road).
+    `side`: the draws of the roadside assistance calls and of the crashes of excluded drivers (a stream of their
+    own, so they leave every other loss as it was; default: rng)."""
+    rng_fault = rng if rng_fault is None else rng_fault
+    rng_repair = rng if rng_repair is None else rng_repair
     occs, feats, wrecks = [], [], []
     n_occ = occ_offset
+    side = rng if side is None else side
     severity = []                                      # each occurrence's severity (config.CRASH_SEVERITY_CORR)
     rho = C.CRASH_SEVERITY_CORR
 
@@ -569,29 +860,49 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         salvage = np.where(retained, 0.0, np.minimum(total * salvage_value, paid))
         return np.where(retained, paid - salvage_value, paid), salvage, retained
 
-    def new_occurrences(peril, vi, day, driver, at_fault=False, cat=-1, uninsured=None):
+    def new_occurrences(peril, vi, day, driver, at_fault=False, cat=-1, uninsured=None, fault=-1, excl=-1, r=None):
+        """fault: the insured's share of fault in percent (fault_share), -1 where there is none to share.
+        excl: the excluded household member at the wheel (a row of pop.excl; the claim is denied), -1 for none.
+        r: the stream the occurrence's severity is drawn from (default rng)."""
         nonlocal n_occ
         ids = np.arange(n_occ, n_occ + len(vi))
         n_occ += len(vi)
-        severity.append(rng.standard_normal(len(vi)))
+        severity.append((rng if r is None else r).standard_normal(len(vi)))
         occs.append(pd.DataFrame(dict(occ=ids, vrow=vi, veh=c["V"][vi], pol=c["pol"][vi], day=day, peril=peril, drv=driver,
                                       at_fault=at_fault, cat=cat,
-                                      other_uninsured=False if uninsured is None else uninsured)))
+                                      other_uninsured=False if uninsured is None else uninsured, fault=fault, excl=excl)))
         return ids
 
     def add(cov, ids, gross, paid, cwp, claimant=1, total=False, salvage=0.0, subro=0.0, retained=False, nominal=False,
-            um_type="", offset=0.0, cap=np.inf, room=np.inf, rent_days=0, death=False, injured=-1):
+            um_type="", offset=0.0, cap=np.inf, room=np.inf, rent_days=0, death=False, injured=-1, ded_back=0.0):
         """cap: the most the feature could pay under the policy (its per-person or per-claim limit, or the car's
         value less the deductible); room: for injury coverages, what the per-accident limit allows for all the
         accident's claimants under the coverage together. Case reserves obey both, the second shared among the
         claimants from what the adjuster knows at each review (claims._share_accident_limit). rent_days: how long a
         rental car was kept (the rental is paid once it is returned). injured: the policy's listed driver the
         feature is for (its own people's medical payments and uninsured motorist claims), -1 for anyone else. death:
-        that person died in the crash (simulate._crash_deaths takes them off the policy)."""
+        that person died in the crash (simulate._crash_deaths takes them off the policy). subro: the company's own
+        loss recovered from the other party; ded_back: the insured's deductible recovered with it, in the same share
+        (claims._schedule pays it on to the insured). Every feature also carries repair_days, the days a paid repair
+        keeps the car in the shop (0 unless `in_shop` sets them)."""
         feats.append(pd.DataFrame(dict(occ=ids, cvg=cov, claimant=claimant, gross=gross, paid=np.where(cwp, 0.0, paid),
                                        cwp=cwp, total=total, salvage=salvage, subro=subro, retained=retained,
                                        nominal=nominal, um_type=um_type, offset=offset, cap=cap, room=room,
-                                       rent_days=rent_days, death=death, injured=injured)))
+                                       rent_days=rent_days, death=death, injured=injured, ded_back=ded_back,
+                                       repair_days=0.0)))
+
+    def in_shop(slot, keep, paid_now, total, rented, damage=None):
+        """Set the repair days of the physical damage features just added as feats[slot] (the losses in mask
+        `keep`). A paid repair (`paid_now` and not `total`) keeps the car in the shop for the days its rental car
+        was kept (`rented`: 0 where there was none) or, with no rental, for days drawn alike from the repair stream
+        (config.RENTAL_DAYS; longer for a bigger collision repair: `damage`, the collision damage draws)."""
+        repair = paid_now & ~total
+        need = repair & (rented <= 0)
+        spec = C.RENTAL_DAYS["repair"]
+        z = rng_repair.standard_normal(int(need.sum())) if damage is None else correlated(damage[need], rho["RENT_DAYS"], rng_repair)
+        days = np.where(repair, rented, 0.0)
+        days[need] = np.ceil(spec["median"] * np.exp(spec["sigma"] * z))
+        feats[slot]["repair_days"] = days[keep]
 
     died = []                                          # (occurrence, days from the crash to the death)
 
@@ -643,9 +954,11 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         the crashes with one keep the average they are calibrated to (selection_lift)."""
         return selection_lift(p, rho["INJURY"] * rho["INJURY_SEV"], sigma)
 
-    def injury_features(cov, ids, vi, day, dist, pp, pa, factor, p, dies=None, pas=None, driver=None):
+    def injury_features(cov, ids, vi, day, dist, pp, pa, factor, p, dies=None, pas=None, driver=None, owed=None):
         """For uninsured motorist claims, the policy's own people: the insured driver is the first claimant (dies:
-        died in the crash), and the household's dead passengers (pas) the next ones; other claimants are not."""
+        died in the crash), and the household's dead passengers (pas) the next ones; other claimants are not.
+        owed: for bodily injury, the insured's share of fault in each crash, as a fraction: a claimant settles for
+        their damages times it (`gross` stays the damages: the settlement over the share)."""
         if len(ids) == 0:
             return
         k = 1 + rng.choice(4, len(ids), p=C.BI_CLAIMANTS_P)
@@ -665,36 +978,96 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         death = np.zeros(len(o), dtype=bool) if dies is None else dies[o] & (claimant == 1)
         if pas is not None and len(pas):
             death[at] = True
-        gross = round_settlement(death_claim(gross, pp[o], death), rng)
+        # the settlement is what is negotiated: the damages times the insured's share of fault, in round figures
+        # (a death is worth more than the limit even so)
+        share = np.ones(len(o)) if owed is None else owed[o]
+        settled = round_settlement(death_claim(gross, pp[o] / share, death) * share, rng)
+        gross = settled / share
         cwp = (rng.random(len(o)) < C.CWP[cov]) & ~death                 # a death claim is paid
-        paid = cap_per_accident(np.where(cwp, 0.0, np.minimum(gross, pp[o])), o, len(ids), pa)   # per-accident limit
+        paid = cap_per_accident(np.where(cwp, 0.0, np.minimum(settled, pp[o])), o, len(ids), pa)   # per-accident limit
+        # (the last few dollars of a limit shared among claimants are not pursued: config.MIN_CLAIM_PAYMENT)
+        tiny = (paid > 0) & (paid < C.MIN_CLAIM_PAYMENT)
+        paid, cwp = np.where(tiny, 0.0, paid), cwp | tiny
         add(cov, ids[o], gross, paid, cwp, claimant=claimant, um_type="Uninsured" if cov == "UM" else "",
             cap=pp[o], room=pa[o], death=death, injured=injured)
 
-    def collision_features(peril, ids, vi, day, file_p, subro_p, no_rental=None):
+    def gap(ids, vi, day, paid_total):
+        """Loan/lease gap cover (config.GAP_*): on a total loss the company pays (`paid_total`), what the car's loan or
+        lease balance on the loss day exceeds its value by, up to a share of that value. It all goes to the lender
+        (claims._schedule), who has by then taken the whole settlement."""
+        m = np.flatnonzero(paid_total & c["has_gap"][vi])
+        if len(m) == 0:
+            return
+        owed = loan_balance(st.v, c["V"][vi[m]], day[m], cal, c.get("off", 0))
+        value = c["acv"][vi[m]]
+        short = gap_shortfall(owed, value)
+        hit = short > 0
+        add("GAP", ids[m][hit], (owed - value)[hit], short[hit], rng.random(int(hit.sum())) < C.CWP["GAP"],
+            cap=(C.GAP_MAX_SHARE * value)[hit])
+
+    def collision_features(peril, ids, vi, day, file_p, subro_p, no_rental=None, fault=None, umpd=False):
+        """fault: the insured's share of fault in percent, where one is assessed: subrogation recovers no more
+        than the other party's share of the loss (other_party_share).
+        umpd: the other driver is uninsured, so a car without collision that carries uninsured motorist property
+        damage cover (config.UMPD) claims the same damage under it, decided by the same draws."""
         # the damage to the insured car happens whether or not anyone claims it from us
         z = sev(ids, "COLL")
         gross, paid, total = collision(z, C.COLL_PERIL_SEV[peril], c["repair"][vi],
                                        _trend(cal, "COLL", day), c["acv"][vi], c["coll_ded"][vi])
-        filed = c["has_coll"][vi] & (rng.random(len(vi)) < file_p)
+        u_file, u_withdrawn = rng.random(len(vi)), rng.random(len(vi))
+        u_small, u_cwp = rng.random(len(vi)), rng.random(len(vi))
+        salvage_value = total * c["acv"][vi] * rng.uniform(*C.SALVAGE_RANGE, len(vi))
+        filed = c["has_coll"][vi] & (u_file < file_p)
         below = paid <= 0
-        withdrawn = c["has_coll"][vi] & ~filed & (rng.random(len(vi)) < C.P_FIRST_PARTY_WITHDRAWN)
-        keep = filed & (~below | (rng.random(len(vi)) < C.P_FILE_BELOW_DEDUCTIBLE)) | withdrawn
-        cwp = below | withdrawn | (rng.random(len(vi)) < C.CWP["COLL"])
+        withdrawn = c["has_coll"][vi] & ~filed & (u_withdrawn < C.P_FIRST_PARTY_WITHDRAWN)
+        keep = filed & (~below | (u_small < C.P_FILE_BELOW_DEDUCTIBLE)) | withdrawn
+        cwp = below | withdrawn | (u_cwp < C.CWP["COLL"])
         paid = np.where(cwp, 0.0, paid)
         paid_total = total & (paid > 0) & filed
-        paid, salvage, retained = settle_total(paid, paid_total, total * c["acv"][vi] * rng.uniform(*C.SALVAGE_RANGE, len(vi)), vi, day)
+        paid, salvage, retained = settle_total(paid, paid_total, salvage_value, vi, day)
+        # the share of the loss recovered: of what the other party owes (all of it, less the insured's own share of
+        # the fault), the part the company collects
         share = (rng.random(len(vi)) < subro_p) * rng.uniform(*C.SUBROGATION_SHARE, len(vi))
+        if fault is not None:
+            share = share * other_party_share(fault)
         subro = share * (paid - salvage)
+        # the insured's deductible is part of the claim made on the other party, and comes back in the same share
+        # (215 ILCS 5/143b)
+        ded_back = np.where(subro > 0, share * c["coll_ded"][vi], 0.0)
         add("COLL", ids[keep], gross[keep], paid[keep], cwp[keep], total=paid_total[keep], salvage=salvage[keep],
-            subro=subro[keep], retained=retained[keep], cap=np.maximum(c["acv"][vi] - c["coll_ded"][vi], 0.0)[keep])
+            subro=subro[keep], retained=retained[keep], cap=np.maximum(c["acv"][vi] - c["coll_ded"][vi], 0.0)[keep],
+            ded_back=ded_back[keep])
+        slot = len(feats) - 1
+        gap(ids, vi, day, keep & paid_total & (paid > 0))
         paid_now = keep & (paid > 0)
         # the other driver's insurer that pays back the repair pays back the rental and the tow in the same share;
         # no rental when the crash killed everyone in the household who drives
         rent = paid_now & (True if no_rental is None else ~no_rental)
-        rental(ids[rent], vi[rent], total[rent], z[rent], share[rent])
+        rented = np.zeros(len(vi))
+        rented[rent] = rental(ids[rent], vi[rent], total[rent], z[rent], share[rent])
+        in_shop(slot, keep, paid_now, total, rented, z)
         tow(ids, vi, peril, np.where(paid_now, share, 0.0))
-        w = total & ~(keep & paid_total)
+        settled = keep & paid_total                     # the company paid the car as a total loss and took the wreck
+        if umpd and c["has_umpd"][vi].any():
+            # Uninsured motorist property damage: claimed when the uninsured driver is identified (otherwise often
+            # reported and closed without payment), paid within the limit less the deductible. A car destroyed and
+            # worth no more than the limit is a total loss the company pays and takes the wreck from; one worth more
+            # is paid the limit and stays its owner's wreck. Nothing is recovered: the other driver has no insurer.
+            U = C.UMPD
+            on = c["has_umpd"][vi]
+            claimed = on & (u_file < U["p_claim"])
+            pays = net_of_deductible(np.minimum(gross, U["limit"]), U["deductible"])
+            small = pays <= 0
+            dropped = on & ~claimed & (u_withdrawn < C.P_FIRST_PARTY_WITHDRAWN)
+            kept = claimed & (~small | (u_small < C.P_FILE_BELOW_DEDUCTIBLE)) | dropped
+            unpaid_ = small | dropped | (u_cwp < C.CWP["UMPD"])
+            pays = np.where(unpaid_, 0.0, pays)
+            whole = total & (pays > 0) & claimed & (c["acv"][vi] <= U["limit"])
+            add("UMPD", ids[kept], gross[kept], pays[kept], unpaid_[kept], total=whole[kept],
+                salvage=np.where(whole, np.minimum(salvage_value, pays), 0.0)[kept],
+                cap=np.maximum(np.minimum(c["acv"][vi], U["limit"]) - U["deductible"], 0.0)[kept])
+            settled = settled | (kept & whole)
+        w = total & ~settled
         wreck(vi[w], day[w], ids[w])
 
     def med_features(ids, vi, day, p, dies, pas, driver):
@@ -719,12 +1092,14 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
     def rental(ids, vi, total, damage=None, share=None):
         """Rental reimbursement while a covered car is repaired, or replaced after a total loss. `damage`: the
         collision damage draws, when the rental follows a repair (a bigger repair keeps the car in the shop longer).
-        `share`: the part of the collision payment recovered by subrogation, recovered on the rental too."""
+        `share`: the part of the collision payment recovered by subrogation, recovered on the rental too.
+        Returns the days each rental car was kept (0 where none was rented): the days the repair took."""
+        kept = np.zeros(len(ids))
         m = c["has_rent"][vi] & (rng.random(len(vi)) < C.RENTAL_USE_P)
         ids, vi, total = ids[m], vi[m], total[m]
         share = np.zeros(len(ids)) if share is None else share[m]
         if len(ids) == 0:
-            return
+            return kept
         med = np.where(total, C.RENTAL_DAYS["total"]["median"], C.RENTAL_DAYS["repair"]["median"])
         sig = np.where(total, C.RENTAL_DAYS["total"]["sigma"], C.RENTAL_DAYS["repair"]["sigma"])
         z = rng.standard_normal(len(ids)) if damage is None else correlated(damage[m], rho["RENT_DAYS"], rng)
@@ -733,6 +1108,8 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         daily, most = np.array(C.RENTAL_OPTIONS)[c["rent_opt"][vi]].T
         paid, cwp = np.minimum(days * np.minimum(cost, daily), most), rng.random(len(ids)) < C.CWP["RENT"]
         add("RENT", ids, days * cost, paid, cwp, subro=np.where(cwp, 0.0, share * paid), cap=most, rent_days=days)
+        kept[m] = days
+        return kept
 
     def tow(ids, vi, peril, share=None):
         m = c["has_tow"][vi] & happens(ids, "TOW", C.TOW_P.get(peril, 0.0))
@@ -766,6 +1143,9 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         cwp = (rng.random(len(o)) < C.CWP["UM"]) & ~death
         room = c["um_pa"][vi] - np.bincount(o, other, len(ids))
         paid = cap_per_accident(np.where(cwp, 0.0, excess), o, len(ids), room)
+        # (nor is an excess of a few dollars over the other driver's limit)
+        tiny = (paid > 0) & (paid < C.MIN_CLAIM_PAYMENT)
+        paid, cwp = np.where(tiny, 0.0, paid), cwp | tiny
         cap = np.maximum(c["um_pp"][vi][o] - other, 0.0)
         keep = (excess > 0) & (cwp | (paid > 0))
         add("UM", ids[o][keep], gross[keep], paid[keep], cwp[keep], claimant=claimant[keep], um_type="Underinsured",
@@ -805,21 +1185,27 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
     # --- driving perils ---
     vi, day = draw("AF_MV")
     who = _pick_driver(c, "key_af", vi, rng)
-    ids = new_occurrences("AF_MV", vi, day, who, at_fault=True)
+    # the insured, 51% to 100% at fault, owes the other party's damages times that share (735 ILCS 5/2-1116); more
+    # than half at fault, the insured recovers nothing from the other party: no subrogation on the insured's own car
+    fault = fault_share("AF_MV", len(vi), rng_fault)
+    owed = fault / 100
+    ids = new_occurrences("AF_MV", vi, day, who, at_fault=True, fault=fault)
     dies, pas = fatal(ids, vi, "AF_MV", who, day)
     m = rng.random(len(vi)) < C.P_PD_GIVEN_AF_MV
     g = pd_paid(sev(ids[m], "PD"), np.inf, c["pd_factor"][vi[m]], _trend(cal, "PD", day[m]))
-    add("PD", ids[m], g, np.minimum(g, c["pd_lim"][vi[m]]), rng.random(m.sum()) < C.CWP["PD"], cap=c["pd_lim"][vi[m]])
+    # (the share never takes a settlement under the least a claim pays, config.MIN_CLAIM_PAYMENT, unless the damage is)
+    settled = np.maximum(g * owed[m], np.minimum(g, C.MIN_CLAIM_PAYMENT))
+    add("PD", ids[m], g, np.minimum(settled, c["pd_lim"][vi[m]]), rng.random(m.sum()) < C.CWP["PD"], cap=c["pd_lim"][vi[m]])
     m = happens(ids, "INJURY", c["p_bi"][vi])
     injury_features("BI", ids[m], vi[m], day[m], C.BI_SEV, c["bi_pp"][vi[m]], c["bi_pa"][vi[m]], c["bi_factor"][vi[m]],
-                    c["p_bi"][vi[m]])
+                    c["p_bi"][vi[m]], owed=owed[m])
     unpaid("BI", ids[~m], C.P_INJURY_NOT_PURSUED["AF_MV"])
-    collision_features("AF_MV", ids, vi, day, C.P_FILE_COLL["AF_MV"], 0.0, no_one_left(vi, dies, pas))
+    collision_features("AF_MV", ids, vi, day, C.P_FILE_COLL["AF_MV"], 0.0, no_one_left(vi, dies, pas), fault)
     med_features(ids, vi, day, C.P_MED["AF_MV"], dies, pas, who)
 
     vi, day = draw("AF_SV")
     who = _pick_driver(c, "key_af", vi, rng)
-    ids = new_occurrences("AF_SV", vi, day, who, at_fault=True)
+    ids = new_occurrences("AF_SV", vi, day, who, at_fault=True, fault=fault_share("AF_SV", len(vi), rng_fault))
     dies, pas = fatal(ids, vi, "AF_SV", who, day)
     m = rng.random(len(vi)) < C.P_PD_GIVEN_AF_SV
     g = pd_paid(sev(ids[m], "PD"), np.inf, c["pd_factor"][vi[m]], _trend(cal, "PD", day[m]))
@@ -834,7 +1220,10 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
     vi, day = draw("NAF")
     unins = rng.random(len(vi)) < c["p_un"][vi]
     who = _pick_driver(c, "key_any", vi, rng)
-    ids = new_occurrences("NAF", vi, day, who, uninsured=unins)
+    # the insured, not at fault, may still carry a part of it (under half): the other party, more than half at fault,
+    # recovers nothing from the policy, and owes the insured's loss less the insured's own share
+    fault = fault_share("NAF", len(vi), rng_fault)
+    ids = new_occurrences("NAF", vi, day, who, uninsured=unins, fault=fault)
     dies, pas = fatal(ids, vi, "NAF", who, day)
     hurt = happens(ids, "INJURY", C.P_UM_INJURY) | dies | np.isin(np.arange(len(ids)), pas.i.to_numpy())
     m = unins & hurt
@@ -843,9 +1232,10 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
     uim = ~unins & hurt & has_uim(c)[vi]
     uim_features(ids[uim], vi[uim], day[uim], dies[uim], passengers_of(pas, uim), who[uim])
     alone = no_one_left(vi, dies, pas)
-    collision_features("NAF", ids[unins], vi[unins], day[unins], C.P_FILE_COLL["NAF_UNINSURED"], 0.0, alone[unins])
+    collision_features("NAF", ids[unins], vi[unins], day[unins], C.P_FILE_COLL["NAF_UNINSURED"], 0.0, alone[unins], fault[unins],
+                       umpd=True)
     collision_features("NAF", ids[~unins], vi[~unins], day[~unins], C.P_FILE_COLL["NAF"], C.P_SUBROGATION["NAF"],
-                       alone[~unins])
+                       alone[~unins], fault[~unins])
     med_features(ids, vi, day, C.P_MED["NAF"], dies, pas, who)
     unpaid("PD", ids, C.P_LIABILITY_DENIED["PD"])
     unpaid("BI", ids, C.P_LIABILITY_DENIED["BI"])
@@ -862,7 +1252,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         gross, total = comp_gross(peril, rng.standard_normal(len(vi)), u, c["repair"][vi], c["adas"][vi],
                                   _trend(cal, "COMP", day), c["acv"][vi])
         covered = c["has_comp"][vi]
-        paid = np.maximum(gross - (c["glass_ded"] if peril == "GLASS" else c["comp_ded"])[vi], 0.0)
+        paid = net_of_deductible(gross, (c["glass_ded"] if peril == "GLASS" else c["comp_ded"])[vi])
         below = paid <= 0
         keep = covered & (~below | (rng.random(len(vi)) < C.P_FILE_BELOW_DEDUCTIBLE))
         cwp = below | (rng.random(len(vi)) < C.CWP["COMP"])
@@ -880,8 +1270,12 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         ded = (c["glass_ded"] if peril == "GLASS" else c["comp_ded"])[vi]
         add("COMP", ids[keep], gross[keep], paid[keep], cwp[keep], total=paid_total[keep], salvage=salvage[keep],
             retained=retained[keep], cap=np.maximum(c["acv"][vi] - ded, 0.0)[keep])
+        slot = len(feats) - 1
+        gap(ids, vi, day, keep & paid_total & (paid > 0))
         paid_now = keep & ~cwp & (paid > 0) & (peril != "GLASS")
-        rental(ids[paid_now], vi[paid_now], total[paid_now])
+        rented = np.zeros(len(vi))
+        rented[paid_now] = rental(ids[paid_now], vi[paid_now], total[paid_now])
+        in_shop(slot, keep, paid_now, total, rented)        # (a windshield is replaced in an hour or two: no days)
         cost = C.TOW_COST["median"] * np.exp(C.TOW_COST["sigma"] * rng.standard_normal(towed.sum()))
         add("TOW", ids[towed], cost, np.minimum(cost, C.TOWING_LIMIT), rng.random(towed.sum()) < C.CWP["TOW"], cap=C.TOWING_LIMIT)
         w = total & ~(keep & paid_total)
@@ -904,14 +1298,63 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         vi = np.flatnonzero(rng.random(c["n"]) < p_hit)
         comp_features(peril, vi, np.full(len(vi), d), cat=i)
 
+    # --- roadside assistance (config.ROADSIDE): a car with towing and labor cover that will not go, without a crash.
+    # One towing feature within the towing limit; no driver, no fault, no other coverage
+    lam = c["rate"]["ROADSIDE"] * cal.exposure(PERIL_GROUP["ROADSIDE"], c["s"], c["x"]) * c["has_tow"]
+    vi = np.repeat(np.arange(c["n"]), side.poisson(lam))
+    day = cal.sample_days(PERIL_GROUP["ROADSIDE"], c["s"][vi], c["x"][vi], side)
+    ids = new_occurrences("ROADSIDE", vi, day, np.full(len(vi), -1), r=side)
+    cost = C.TOW_COST["median"] * np.exp(C.TOW_COST["sigma"] * side.standard_normal(len(vi)))
+    add("TOW", ids, cost, np.minimum(cost, C.TOWING_LIMIT), side.random(len(vi)) < C.CWP["TOW"], cap=C.TOWING_LIMIT)
+
+    # --- crashes with an excluded household member at the wheel (config.EXCLUDED): at fault, reported, and denied.
+    # What a rated driver's crash would bring is claimed (the other party's damage and injuries, the insured's own
+    # collision damage) and every feature is closed without payment. No one is followed as hurt or killed in them,
+    # and the car is not written off (ASSUMED: kept simple)
+    if "excl_rate" in c:
+        driven = ~c["idle"] if "idle" in c else 1.0
+        for peril, p_pd, p_inj in (("AF_MV", C.P_PD_GIVEN_AF_MV, c["p_bi"]),
+                                   ("AF_SV", C.P_PD_GIVEN_AF_SV, np.full(c["n"], C.P_BI_GIVEN_AF_SV))):
+            lam = c["excl_rate"][peril] * cal.exposure("crash", c["s"], c["x"]) * driven
+            vi = np.repeat(np.arange(c["n"]), side.poisson(lam))
+            if len(vi) == 0:
+                continue
+            day = cal.sample_days("crash", c["s"][vi], c["x"][vi], side)
+            ids = new_occurrences(peril, vi, day, np.full(len(vi), -1), at_fault=True, excl=c["excl"][vi], r=side)
+            m = side.random(len(vi)) < p_pd
+            add("PD", ids[m], np.zeros(m.sum()), np.zeros(m.sum()), np.ones(m.sum(), dtype=bool), cap=c["pd_lim"][vi[m]])
+            m = c["has_coll"][vi] & (side.random(len(vi)) < C.P_FILE_COLL[peril])
+            add("COLL", ids[m], np.zeros(m.sum()), np.zeros(m.sum()), np.ones(m.sum(), dtype=bool),
+                cap=np.maximum(c["acv"][vi] - c["coll_ded"][vi], 0.0)[m])
+            hurt = np.flatnonzero(side.random(len(vi)) < p_inj[vi])
+            k = 1 + side.choice(4, len(hurt), p=C.BI_CLAIMANTS_P)
+            o = np.repeat(hurt, k)
+            claimant = np.arange(len(o)) - np.repeat(np.cumsum(k) - k, k) + 1
+            gross = C.BI_SEV["median"] * c["bi_factor"][vi[o]] * _trend(cal, "BI", day[o]) \
+                * np.exp(C.BI_SEV["sigma"] * side.standard_normal(len(o)))
+            add("BI", ids[o], gross, np.zeros(len(o)), np.ones(len(o), dtype=bool), claimant=claimant,
+                cap=c["bi_pp"][vi[o]], room=c["bi_pa"][vi[o]])
+
     occ = pd.concat(occs, ignore_index=True) if occs else pd.DataFrame()
     feat = number_claimants(pd.concat(feats, ignore_index=True)) if feats else pd.DataFrame()
+    wrecks = pd.concat(wrecks, ignore_index=True)
+    # a car in the shop for a paid repair is not on the road: the crashes drawn for those days do not happen (nor
+    # what they would have brought: a claim, a wreck, a death). Each car's losses are independent Poisson processes,
+    # so taking these out leaves exactly the losses of a car not driven on those days
+    if len(occ):
+        days = occ.occ.map(feat.groupby("occ").repair_days.max()).fillna(0.0).to_numpy() if len(feat) else np.zeros(len(occ))
+        off = off_the_road(occ.vrow.to_numpy(), occ.day.to_numpy(), occ.occ.to_numpy(),
+                           np.isin(occ.peril.to_numpy(), list(C.OFF_ROAD_PERILS)), days, c.get("off_until"))
+        if off.any():
+            gone = occ.occ.to_numpy()[off]
+            occ = occ[~off].reset_index(drop=True)
+            feat = feat[~feat.occ.isin(gone)].reset_index(drop=True)
+            wrecks = wrecks[~wrecks.occ.isin(gone)].reset_index(drop=True)
     # the insured who died in a crash: the death stands whether or not anything is claimed for it
     dead = pd.concat(died, ignore_index=True) if died else pd.DataFrame(dict(occ=[], victim=[], death_delay=[]))
     cols = ["occ", "vrow", "pol", "drv", "day", "death_delay"]
     deaths = occ.drop(columns="drv").merge(dead, on="occ").rename(columns={"victim": "drv"})[cols] if len(occ) else \
         pd.DataFrame(columns=cols)
     occ = occ[occ.occ.isin(feat.occ)].reset_index(drop=True)      # a loss with no payable coverage is not a claim
-    wrecks = pd.concat(wrecks, ignore_index=True)
     wrecks.loc[~wrecks.occ.isin(occ.occ), "occ"] = -1
     return occ, feat, wrecks, deaths, n_occ

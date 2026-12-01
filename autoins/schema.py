@@ -36,9 +36,15 @@ PRIMARY_KEYS = {
     "billing_invoice": "invoice_id",
     "billing_receipt": "receipt_id",
     "agency_statement": "statement_id",
+    "policy_producer_history": "policy_producer_history_id",
     # general ledger
     "gl_account": "account_number",
     "gl_journal": "journal_line_id",
+    "ibnr_estimate": "ibnr_estimate_id",
+    # reinsurance
+    "reinsurance_treaty": "treaty_id",
+    "reinsurance_cession": "cession_id",
+    "reinsurance_recovery": "recovery_id",
     # claims
     "claim": "claim_id",
     "claim_feature": "claim_feature_id",
@@ -46,6 +52,10 @@ PRIMARY_KEYS = {
     "claim_reserve_transaction": "reserve_transaction_id",
     "employee": "employee_id",
     "vendor": "vendor_id",
+    "claimant": "claimant_id",
+    "claim_assignment": "assignment_id",
+    "claim_status_history": "status_id",
+    "siu_referral": "siu_referral_id",
     # answer key
     "exposure_truth": "exposure_id",
     "driver_truth": "driver_id",
@@ -65,24 +75,32 @@ FOREIGN_KEYS = {
     "producer": {"agency_id": ("agency", "agency_id")},
     "agency_statement": {"agency_id": ("agency", "agency_id")},
     "gl_journal": {"company_id": ("underwriting_company", "company_id"), "account_number": ("gl_account", "account_number")},
+    "ibnr_estimate": {"company_id": ("underwriting_company", "company_id")},
+    "reinsurance_treaty": {"company_id": ("underwriting_company", "company_id")},
+    "reinsurance_cession": {"treaty_id": ("reinsurance_treaty", "treaty_id"), "company_id": ("underwriting_company", "company_id")},
+    "reinsurance_recovery": {"treaty_id": ("reinsurance_treaty", "treaty_id"), "company_id": ("underwriting_company", "company_id"),
+                             "payment_id": ("claim_payment", "payment_id"), "catastrophe_id": ("catastrophe", "catastrophe_id")},
     "employee": {"claim_office_id": ("claim_office", "claim_office_id"), "supervisor_employee_id": ("employee", "employee_id")},
     "vendor": {"zip_code": ("location", "zip_code")},
     "billing_invoice": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id")},
     "billing_receipt": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id"),
                         "invoice_id": ("billing_invoice", "invoice_id")},
-    "policy": {"location_id": ("location", "location_id"), "agency_id": ("agency", "agency_id"),
+    "policy": {"location_id": ("location", "location_id"), "mailing_zip_code": ("location", "zip_code"),
+               "agency_id": ("agency", "agency_id"),
                "producer_id": ("producer", "producer_id"),
                "company_id": ("underwriting_company", "company_id"),
                "named_insured_driver_id": ("driver", "driver_id")},
-    "policy_term": {"policy_id": ("policy", "policy_id")},
+    "policy_term": {"policy_id": ("policy", "policy_id"), "company_id": ("underwriting_company", "company_id")},
+    "policy_producer_history": {"policy_id": ("policy", "policy_id"), "producer_id": ("producer", "producer_id")},
     "premium_transaction": {"policy_id": ("policy", "policy_id"), "policy_term_id": ("policy_term", "policy_term_id")},
     "quote": {"agency_id": ("agency", "agency_id"), "location_id": ("location", "location_id"),
-              "policy_id": ("policy", "policy_id")},
+              "policy_id": ("policy", "policy_id"), "original_quote_id": ("quote", "quote_id")},
     "driver": {"policy_id": ("policy", "policy_id")},
     "driver_incident": {"driver_id": ("driver", "driver_id"), "claim_id": ("claim", "claim_id")},
     "insured_vehicle": {"policy_id": ("policy", "policy_id"),
                         "vehicle_model_year_id": ("vehicle_model_year", "vehicle_model_year_id"),
                         "primary_driver_id": ("driver", "driver_id"),
+                        "lienholder_vendor_id": ("vendor", "vendor_id"),
                         "replaces_insured_vehicle_id": ("insured_vehicle", "insured_vehicle_id")},
     "exposure": {"policy_term_id": ("policy_term", "policy_term_id"), "policy_id": ("policy", "policy_id"),
                  "insured_vehicle_id": ("insured_vehicle", "insured_vehicle_id"),
@@ -104,7 +122,12 @@ FOREIGN_KEYS = {
               "catastrophe_id": ("catastrophe", "catastrophe_id"), "claim_office_id": ("claim_office", "claim_office_id"),
               "adjuster_id": ("employee", "employee_id"), "cause_of_loss": ("cause_of_loss", "cause_of_loss")},
     "claim_feature": {"claim_id": ("claim", "claim_id"), "coverage_code": ("coverage", "coverage_code"),
-                      "injured_driver_id": ("driver", "driver_id")},
+                      "injured_driver_id": ("driver", "driver_id"), "claimant_id": ("claimant", "claimant_id"),
+                      "attorney_vendor_id": ("vendor", "vendor_id")},
+    "claimant": {"zip_code": ("location", "zip_code")},
+    "claim_assignment": {"claim_id": ("claim", "claim_id"), "employee_id": ("employee", "employee_id")},
+    "claim_status_history": {"claim_feature_id": ("claim_feature", "claim_feature_id"), "claim_id": ("claim", "claim_id")},
+    "siu_referral": {"claim_id": ("claim", "claim_id"), "investigator_employee_id": ("employee", "employee_id")},
     "unreported_claim": {"policy_id": ("policy", "policy_id"), "exposure_id": ("exposure", "exposure_id"),
                          "insured_vehicle_id": ("insured_vehicle", "insured_vehicle_id"),
                          "coverage_code": ("coverage", "coverage_code"), "cause_of_loss": ("cause_of_loss", "cause_of_loss")},
@@ -123,7 +146,7 @@ FOREIGN_KEYS = {
 }
 
 # Columns stored as text whatever their values look like (ZIP codes are labels, not numbers).
-TEXT_COLUMNS = {"zip_code"}
+TEXT_COLUMNS = {"zip_code", "mailing_zip_code"}
 
 
 def unique_columns(table: str) -> set[str]:

@@ -1,0 +1,504 @@
+"""The claim files around the payments: who handled each claim and when, each feature's status changes, the special
+investigations unit's files, the people who claim against a policy and their attorneys, and the injury diagnoses.
+
+Everything here is a record a claims system keeps about claims the simulation has already decided: no claim,
+feature, payment or reserve changes its amount or its dates. Each part draws from its own named random stream.
+
+* Handling history (`claim_assignment`). A claim belongs to an adjuster's desk (payments.details draws it), and
+  payments.Roster says who works a desk's files on each day: its adjuster, the office supervisor while the desk is
+  empty, the claims manager while the supervisor's desk is empty too. The history is that roster read day by day
+  from the claim's report to its close (or the valuation date): a new row whenever the handler changes. So the last
+  row is `claim.adjuster_id`, and the handler on a payment's date is the one whose authority decided who approved it.
+* Status history (`claim_status_history`). A feature opens, closes, and sometimes reopens and closes again: one row
+  for each of those by the valuation date.
+* Special investigations (`siu_referral`). Each referral (claims._claim_detail draws whether and when) gets an
+  investigator employed that day, the signal it was referred for, and, once the file is closed, an outcome that
+  agrees with what the claim's features did.
+* Claimants (`claimant`, `claim_feature.claimant_id` and `attorney_vendor_id`). The people outside the policy who
+  claim against it are the people payments.details already names on their payments; a few of them are the same
+  person as a claimant of an earlier claim on another policy (same_people).
+* Diagnoses (`claim_feature.diagnosis_code` and `body_part`). An ICD-10-CM code for each injured person, drawn from
+  a short list of real codes for the feature's injury type.
+
+Every share, weight and length of time here is ASSUMED unless marked otherwise.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from . import config as C
+from . import payments
+from .claims import INJURY_TYPES, NO_DAY, SIU_REFERRAL_P
+from .refdata import stream
+
+INJURY_COVERAGES = ["BI", "UM", "MED"]
+
+# ------------------------------------------------------------------------------------------- handling history
+NEW_CLAIM, DESK_VACANT, DESK_FILLED, SUPERVISOR_CHANGE = "New Claim", "Desk Vacant", "Desk Filled", "Supervisor Change"
+
+# ------------------------------------------------------------------------------------------- claimants
+REPEAT_CLAIMANT_P = 0.015        # ASSUMED: share of people outside the policy who were a claimant of an earlier claim
+REPEAT_REACH_MILES = 10.0        # ASSUMED: the earlier claim is likelier the nearer its ZIP (people crash near home)
+REPEAT_MIN_GAP_DAYS = 180        # ASSUMED: the two accidents are at least six months apart (no overlapping injury claims)
+CLAIMANT_MIN_AGE = 16            # ASSUMED: claimants are born from 1945 to 2005 (payments.details), 16 or older at the loss
+
+# ------------------------------------------------------------------------------------------- special investigations
+# Why a claim was referred: one of the signals claims._claim_detail raises the referral probability for, drawn in
+# proportion to what each adds there, or none of them (its base rate, SIU_REFERRAL_P). The weights and the 30 days
+# are that function's own (ASSUMED there), repeated here because they are not named constants in claims.py: a total
+# theft adds 0.07, a report more than 30 days after the loss 0.06, an injury claimed 0.02
+SIU_SIGNALS = {"Vehicle Theft": 0.07, "Late Report": 0.06, "Injury Claim": 0.02}
+SIU_OTHER = "Other Indicators"
+LATE_REPORT_DAYS = 30
+# ASSUMED: an investigation runs `min` days plus a log-normal number of days (half are closed within five weeks of
+# the referral, nearly all within three months)
+SIU_DAYS = dict(min=10, median=25.0, sigma=0.7)
+# ASSUMED shares. The outcome agrees with what the claim's features did by the valuation date. Where the claim is
+# closed and no feature paid a loss, most files end in a denial or in the claimant dropping the claim, a few of the
+# denials going on to the state's attorney; the rest closed unpaid for an ordinary reason (under the deductible, no
+# liability). Where some features paid and at least one closed unpaid, part of the claim was denied in a share of
+# files (SIU_PARTIAL_DENIAL_P). A claim paid on every feature, or still open, was cleared.
+SIU_UNPAID_OUTCOME = {"Claim Denied": 0.40, "Claim Withdrawn": 0.30, "Referred to Prosecution": 0.06, "No Fraud Found": 0.24}
+SIU_PARTIAL_DENIAL_P = 0.30
+SIU_CLEARED, SIU_PARTIAL = "No Fraud Found", "Partial Denial"
+SIU_UNPAID_ONLY = ["Claim Denied", "Claim Withdrawn", "Referred to Prosecution"]     # only where no feature paid a loss
+SIU_CLOSE_AFTER_CLAIM_DAYS = (0, 10)   # ASSUMED: a denied or withdrawn claim's file is closed this long after the claim
+
+# ------------------------------------------------------------------------------------------- diagnoses
+# ICD-10-CM codes by injury type: (code, body part, weight). Real, billable codes of the injury chapter (S00-T88),
+# all for the initial encounter (seventh character A); "?" is the side, 1 for right and 2 for left, each as likely.
+# The lists are short and the weights ASSUMED: whiplash and back strains lead soft-tissue claims, as in any auto
+# injury book. A fatality carries the injury that caused the death. validate.py holds the same lists, written out.
+DIAGNOSES = {
+    "Soft Tissue": [
+        ("S13.4XXA", "Neck", 28),            # sprain of ligaments of cervical spine (whiplash)
+        ("S16.1XXA", "Neck", 14),            # strain of muscle, fascia and tendon at neck level
+        ("S39.012A", "Lower Back", 16),      # strain of muscle, fascia and tendon of lower back
+        ("S33.5XXA", "Lower Back", 8),       # sprain of ligaments of lumbar spine
+        ("S23.3XXA", "Upper Back", 4),       # sprain of ligaments of thoracic spine
+        ("S29.012A", "Upper Back", 3),       # strain of muscle and tendon of back wall of thorax
+        ("S43.40?A", "Shoulder", 6),         # unspecified sprain of shoulder joint
+        ("S46.91?A", "Shoulder", 2),         # strain of unspecified muscle, fascia and tendon at shoulder and upper arm level
+        ("S83.9?XA", "Knee", 4),             # sprain of unspecified site of knee
+        ("S63.50?A", "Wrist", 3),            # unspecified sprain of wrist
+        ("S93.40?A", "Ankle", 2),            # sprain of unspecified ligament of ankle
+        ("S20.21?A", "Chest", 5),            # contusion of front wall of thorax (seat belt)
+        ("S80.0?XA", "Knee", 3),             # contusion of knee (dashboard)
+        ("S40.01?A", "Shoulder", 1),         # contusion of shoulder
+        ("S30.0XXA", "Lower Back", 1)],      # contusion of lower back and pelvis
+    "Laceration": [
+        ("S01.01XA", "Head", 14),            # laceration without foreign body of scalp
+        ("S01.81XA", "Head", 22),            # laceration without foreign body of other part of head (forehead, chin)
+        ("S01.41?A", "Face", 8),             # laceration without foreign body of cheek and temporomandibular area
+        ("S01.511A", "Face", 6),             # laceration without foreign body of lip
+        ("S51.81?A", "Forearm", 14),         # laceration without foreign body of forearm
+        ("S61.41?A", "Hand", 14),            # laceration without foreign body of hand
+        ("S81.81?A", "Lower Leg", 10),       # laceration without foreign body of lower leg
+        ("S81.01?A", "Knee", 8),             # laceration without foreign body of knee
+        ("S41.11?A", "Upper Arm", 4)],       # laceration without foreign body of upper arm
+    "Fracture": [
+        ("S42.00?A", "Shoulder", 10),        # fracture of unspecified part of clavicle
+        ("S22.3?XA", "Chest", 12),           # fracture of one rib
+        ("S22.4?XA", "Chest", 8),            # multiple fractures of ribs
+        ("S22.20XA", "Chest", 4),            # unspecified fracture of sternum
+        ("S52.50?A", "Forearm", 12),         # unspecified fracture of the lower end of radius
+        ("S62.10?A", "Wrist", 5),            # fracture of unspecified carpal bone
+        ("S82.20?A", "Lower Leg", 9),        # unspecified fracture of shaft of tibia
+        ("S82.6?XA", "Ankle", 8),            # displaced fracture of lateral malleolus of fibula
+        ("S72.00?A", "Hip", 5),              # fracture of unspecified part of neck of femur
+        ("S72.30?A", "Thigh", 4),            # unspecified fracture of shaft of femur
+        ("S32.89XA", "Pelvis", 4),           # fracture of other parts of pelvis
+        ("S02.2XXA", "Face", 7),             # fracture of nasal bones
+        ("S42.20?A", "Upper Arm", 6),        # unspecified fracture of upper end of humerus
+        ("S92.30?A", "Foot", 6)],            # fracture of unspecified metatarsal bone(s)
+    "Head or Spinal Injury": [
+        ("S06.0X1A", "Head", 12),            # concussion with loss of consciousness of 30 minutes or less
+        ("S06.2X1A", "Head", 8),             # diffuse traumatic brain injury with loss of consciousness of 30 minutes or less
+        ("S06.5X0A", "Head", 8),             # traumatic subdural hemorrhage without loss of consciousness
+        ("S06.6X0A", "Head", 6),             # traumatic subarachnoid hemorrhage without loss of consciousness
+        ("S06.330A", "Head", 6),             # contusion and laceration of cerebrum without loss of consciousness
+        ("S02.0XXA", "Head", 4),             # fracture of vault of skull
+        ("S13.0XXA", "Neck", 14),            # traumatic rupture of cervical intervertebral disc
+        ("S33.0XXA", "Lower Back", 14),      # traumatic rupture of lumbar intervertebral disc
+        ("S12.9XXA", "Neck", 6),             # fracture of neck, unspecified
+        ("S22.009A", "Upper Back", 5),       # unspecified fracture of unspecified thoracic vertebra
+        ("S32.009A", "Lower Back", 7),       # unspecified fracture of unspecified lumbar vertebra
+        ("S14.109A", "Neck", 4),             # unspecified injury at unspecified level of cervical spinal cord
+        ("S24.109A", "Upper Back", 3),       # unspecified injury at unspecified level of thoracic spinal cord
+        ("S34.109A", "Lower Back", 3)],      # unspecified injury to unspecified level of lumbar spinal cord
+    "Fatality": [
+        ("S06.2X7A", "Head", 30),            # diffuse traumatic brain injury, death before regaining consciousness
+        ("S06.5X7A", "Head", 15),            # traumatic subdural hemorrhage, death before regaining consciousness
+        ("S14.101A", "Neck", 10),            # unspecified injury at C1 level of cervical spinal cord
+        ("S25.00XA", "Chest", 12),           # unspecified injury of thoracic aorta
+        ("S26.90XA", "Chest", 8),            # unspecified injury of heart
+        ("S36.116A", "Abdomen", 7),          # major laceration of liver
+        ("T07.XXXA", "Multiple Body Parts", 18)],   # unspecified multiple injuries
+}
+
+
+def _dates(cal, day, none: int = NO_DAY) -> np.ndarray:
+    """YYYY-MM-DD for day numbers (which may fall before the start); blank where the day is `none`."""
+    day = np.asarray(day, dtype=np.int64)
+    out = np.full(len(day), "", dtype=object)
+    m = day != none
+    out[m] = pd.Series(cal.date(day[m])).dt.strftime("%Y-%m-%d").to_numpy()
+    return out
+
+
+# ------------------------------------------------------------------------------------------- claimants
+def outside(f: pd.DataFrame) -> np.ndarray:
+    """Which features are claims by someone outside the policy: bodily injury claimants, the owners of the other
+    property (property damage liability), and the insured car's occupants claiming uninsured motorist cover who are
+    not its listed drivers. The policy's own people (payments.details: the first uninsured motorist claimant, who is
+    the driver, and anyone with a listed driver's id) and first-party coverages are not."""
+    cvg = f.cvg.to_numpy()
+    own = (cvg == "UM") & (f.claimant.to_numpy() == 1)
+    if "injured" in f:
+        own |= f["injured"].fillna(-1).to_numpy().astype(np.int64) >= 0
+    return np.isin(cvg, ["BI", "PD", "UM"]) & ~own
+
+
+def same_people(cfg: C.Config, ref, feats: pd.DataFrame, claims: pd.DataFrame, claim_zi: np.ndarray) -> np.ndarray:
+    """For each person of payments.claimant_person (one per claim), the person they are: themselves, or, for a few
+    people outside the policy (REPEAT_CLAIMANT_P), someone who claimed against another policy in an earlier accident
+    and now turns up again. The earlier person is drawn among the people outside the policy on claims of another
+    policy whose accident was at least REPEAT_MIN_GAP_DAYS earlier, likelier the nearer the two claims' ZIP codes
+    (REPEAT_REACH_MILES), never someone killed in the earlier accident, and nobody twice: a person is on at most two
+    claims. Nothing is planted with it: the two claims are otherwise unrelated, as a commuter hit twice in five years
+    would be, and far enough apart that the first injury is not still being treated when the second happens. The
+    share is of all the people outside the policy: those of the data's first six months of accidents have nobody
+    earlier to be, so the later ones are a little likelier.
+
+    feats: the reported features; claims: the reported claims in claim_id order (pol, day), with `claim_zi` the ZIP
+    index at each loss."""
+    f = feats.reset_index(drop=True)
+    who = payments.claimant_person(f.claim_id.to_numpy(), f.cvg.to_numpy(), f.claimant.to_numpy())
+    n = int(who.max()) + 1 if len(f) else 0
+    same = np.arange(n)
+    third, died, claim = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool), np.zeros(n, dtype=np.int64)
+    third[who[outside(f)]] = True
+    if not third.any():
+        return same
+    claim[who] = f.claim_id.to_numpy() - 1                   # claims are numbered 1..n in order
+    if "injury_type" in f:
+        np.logical_or.at(died, who, f.injury_type.to_numpy() == "Fatality")
+    pol, day, zi = claims.pol.to_numpy()[claim], claims.day.to_numpy()[claim], np.asarray(claim_zi)[claim]
+    R = stream(cfg.seed, "repeat claimants")
+    u, pick = R.random(n), R.random(n)
+    late = third & (day >= day[third].min() + REPEAT_MIN_GAP_DAYS)       # those with an earlier accident to have been in
+    again = np.flatnonzero(late & (u < min(REPEAT_CLAIMANT_P * third.sum() / max(late.sum(), 1), 1.0)))
+    again = again[np.lexsort((again, day[again]))]           # in the order the accidents happened
+    free = third & ~died                                     # who can turn up again
+    free[again] = False                                      # (someone who is a repeat is not repeated in turn)
+    lat, lon = ref.zips.lat.to_numpy(), ref.zips.lon.to_numpy()
+    for i in again:
+        cand = np.flatnonzero(free & (day <= day[i] - REPEAT_MIN_GAP_DAYS) & (pol != pol[i]))
+        if len(cand) == 0:
+            continue
+        miles = 69 * np.hypot(lat[zi[cand]] - lat[zi[i]], (lon[zi[cand]] - lon[zi[i]]) * 0.745)
+        cw = np.cumsum(np.exp(-miles / REPEAT_REACH_MILES) + 1e-12)
+        j = cand[min(int(np.searchsorted(cw, pick[i] * cw[-1], side="right")), len(cand) - 1)]
+        same[i], free[j] = j, False
+    return same
+
+
+def claimants(cfg: C.Config, cal, ref, f: pd.DataFrame, claims: pd.DataFrame, person: np.ndarray,
+              people: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
+    """The people outside the policy as a table, and each feature's row in it (-1 on the other features).
+
+    person: each feature's person (payments.claimant_person); people: by person, the name, sex, birth year and ZIP
+    index payments.details printed their payments with, and `same`, the person they are (same_people). One row per
+    distinct person, in the order their first feature was opened. The date of birth is a day of the birth year the
+    first name was drawn for, 16 or more years before the person's first accident here (CLAIMANT_MIN_AGE)."""
+    third = outside(f)
+    ident = people.same.to_numpy()[person]                   # the person each feature's claimant is
+    key = ident[third]
+    opened = pd.Series(f.open_day.to_numpy()[third]).groupby(key).min()
+    loss = pd.Series(claims.day.to_numpy()[f.claim_id.to_numpy()[third] - 1]).groupby(key).min()
+    ids = opened.index.to_numpy()
+    order = np.lexsort((ids, opened.to_numpy()))
+    ids, first_loss = ids[order], loss.to_numpy()[order].astype(np.int64)
+    p = people.iloc[ids]
+    u = stream(cfg.seed, "claimants").random(len(people))[ids]
+    year = p.born.to_numpy().astype(np.int64)
+    jan1 = (year - 1970).astype("M8[Y]").astype("M8[D]")
+    days_in_year = ((year - 1969).astype("M8[Y]").astype("M8[D]") - jan1).astype(np.int64)
+    latest = (pd.DatetimeIndex(cal.date(first_loss)) - pd.DateOffset(years=CLAIMANT_MIN_AGE)).to_numpy().astype("M8[D]")
+    room = np.clip((latest - jan1).astype(np.int64), 0, days_in_year - 1) + 1
+    born = jan1 + np.floor(u * room).astype(np.int64).astype("timedelta64[D]")
+    table = pd.DataFrame({
+        "claimant_id": np.arange(1, len(ids) + 1), "first_name": p.first_name.to_numpy(), "last_name": p.last_name.to_numpy(),
+        "gender": np.where(p.male.to_numpy(), "M", "F"),
+        "date_of_birth": pd.Series(born).dt.strftime("%Y-%m-%d").to_numpy() if len(ids) else np.array([], dtype=object),
+        "zip_code": ref.zips.zip.to_numpy()[p.zi.to_numpy()]})
+    row = pd.Series(np.arange(len(ids)), index=ids).reindex(ident).to_numpy()
+    return table, np.where(third, np.nan_to_num(row, nan=-1), -1).astype(np.int64)
+
+
+def attorney_firms(cfg: C.Config, ref, f: pd.DataFrame, person: np.ndarray, firm: np.ndarray, vend: pd.DataFrame,
+                   zi: np.ndarray) -> np.ndarray:
+    """The law firm (vendor index) representing the person on each feature, -1 where they are not represented (as
+    known at the valuation date). On injury liability and uninsured motorist features it is the firm payments.details
+    names on the joint payments (`firm`). Medical payments are never paid jointly, so a represented medical payments
+    feature has none there: it takes the firm acting for the same person on the claim's uninsured motorist feature,
+    or one picked as the others are (by size) from this module's own stream. zi: each feature's ZIP index."""
+    represented = f.attorney.to_numpy().astype(bool)
+    firm = np.asarray(firm).copy()
+    need = represented & (firm < 0)
+    if need.any():
+        have = firm >= 0
+        known = pd.Series(firm[have]).groupby(person[have]).first()
+        firm[need] = known.reindex(person[need]).fillna(-1).to_numpy().astype(np.int64)
+        need = represented & (firm < 0)
+        firm[need] = payments._pick_vendor(vend, "Plaintiff Law Firm", zi[need], ref, stream(cfg.seed, "attorney firms"))
+    return np.where(represented, firm, -1)
+
+
+# ------------------------------------------------------------------------------------------- diagnoses
+def _expand(code: str) -> list[str]:
+    """A code pattern's codes: itself, or its right and left sides."""
+    return [code.replace("?", "1"), code.replace("?", "2")] if "?" in code else [code]
+
+
+def diagnosis_codes() -> dict[str, dict[str, str]]:
+    """Every code this module can assign, by injury type: {injury type: {code: body part}}."""
+    return {kind: {c: part for pattern, part, _ in rows for c in _expand(pattern)} for kind, rows in DIAGNOSES.items()}
+
+
+def diagnoses(cfg: C.Config, f: pd.DataFrame, person: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(ICD-10-CM code, body part) for each feature: on injury and medical payments features the injured person's
+    diagnosis, blank elsewhere. One diagnosis per person per claim, drawn from DIAGNOSES for their injury type; where
+    someone's medical payments and uninsured motorist features carry different types (each is coded from its own
+    damages), from the more severe one."""
+    n = len(f)
+    code, part = np.full(n, "", dtype=object), np.full(n, "", dtype=object)
+    injury = np.isin(f.cvg.to_numpy(), INJURY_COVERAGES) & (f.injury_type.to_numpy() != "")
+    if not injury.any():
+        return code, part
+    rank = pd.Series(f.injury_type.to_numpy()[injury]).map({k: i for i, k in enumerate(INJURY_TYPES)}).to_numpy()
+    worst = pd.Series(rank).groupby(person[injury]).max()            # by person, in person order
+    R = stream(cfg.seed, "diagnosis codes")
+    u, left = R.random(len(worst)), R.random(len(worst)) < 0.5
+    p_code, p_part = np.empty(len(worst), dtype=object), np.empty(len(worst), dtype=object)
+    for i, kind in enumerate(INJURY_TYPES):
+        m = np.flatnonzero(worst.to_numpy() == i)
+        rows = DIAGNOSES[kind]
+        cw = np.cumsum([w for _, _, w in rows], dtype=float)
+        k = np.minimum(np.searchsorted(cw, u[m] * cw[-1], side="right"), len(rows) - 1)
+        p_code[m] = [rows[j][0].replace("?", "2" if side else "1") for j, side in zip(k, left[m])]
+        p_part[m] = [rows[j][1] for j in k]
+    at = pd.Series(np.arange(len(worst)), index=worst.index).reindex(person[injury]).to_numpy()
+    code[injury], part[injury] = p_code[at], p_part[at]
+    return code, part
+
+
+# ------------------------------------------------------------------------------------------- handling history
+def assignments(cal, roster: payments.Roster, desk: np.ndarray, office: np.ndarray, report_day: np.ndarray,
+                close_day: np.ndarray) -> pd.DataFrame:
+    """Who held each claim and when, from the desk roster: columns claim (index), emp, start, end, reason, in the
+    order the assignments were made.
+
+    desk, office: each claim's desk and office; report_day: its first notice; close_day: its close, beyond the
+    valuation date while it is open. A claim's file follows its desk from the report to the close (or the valuation
+    date): the first row is whoever works the desk's files on the report day (NEW_CLAIM), and a new row starts on
+    each day the roster names someone else: the supervisor or the claims manager covering once the adjuster has left
+    (DESK_VACANT), the adjuster hired to the desk (DESK_FILLED), or another supervisor or manager covering a desk
+    still empty (SUPERVISOR_CHANGE). A row ends (`end`) the day the next begins; the last ends on the close day, or
+    is still running (NO_DAY) at the valuation date. A claim closed for a time and reopened by a later feature stays
+    with its desk throughout."""
+    V = cal.valuation_day
+    desk, office = np.asarray(desk, dtype=np.int64), np.asarray(office, dtype=np.int64)
+    report, close = np.asarray(report_day, dtype=np.int64), np.asarray(close_day, dtype=np.int64)
+    n = len(desk)
+    cols = ["claim", "emp", "start", "end", "reason"]
+    if n == 0:
+        return pd.DataFrame({c: np.array([], dtype=object if c == "reason" else np.int64) for c in cols})
+    last = np.minimum(close, V)
+    lo = int(report.min())
+    days = np.arange(lo, V + 1)
+    width = len(days) + 1
+    # each desk's handlers day by day, as runs: (first day, employee, whether they hold the desk itself)
+    s_key, s_start, s_emp, s_own = [], [], [], []
+    used, at = np.unique(desk, return_index=True)                       # (a desk is in one office)
+    for d, o in zip(used.tolist(), office[at].tolist()):
+        h = roster.handler(np.full(len(days), d), np.full(len(days), o), days)
+        own = roster.holder(np.full(len(days), d), days) >= 0
+        # (a day the roster names nobody, a gap between two claims managers with every desk below empty, changes nothing)
+        h = pd.Series(h).where(h >= 0).ffill().bfill().fillna(-1).to_numpy().astype(np.int64)
+        first = np.flatnonzero(np.r_[True, h[1:] != h[:-1]])
+        s_key.append(d * width + first)
+        s_start.append(days[first]), s_emp.append(h[first]), s_own.append(own[first])
+    s_key, s_start, s_emp, s_own = (np.concatenate(x) for x in (s_key, s_start, s_emp, s_own))
+    base = desk * width
+    k0 = np.searchsorted(s_key, base + (report - lo), side="right") - 1
+    k1 = np.searchsorted(s_key, base + (last - lo), side="right") - 1
+    count = k1 - k0 + 1
+    c = np.repeat(np.arange(n), count)
+    j = np.arange(len(c)) - np.repeat(np.cumsum(count) - count, count)
+    seg = k0[c] + j
+    first_row, last_row = j == 0, j == count[c] - 1
+    start = np.where(first_row, report[c], s_start[seg])
+    end = np.where(last_row, np.where(close[c] <= V, close[c], NO_DAY), s_start[np.minimum(seg + 1, len(s_start) - 1)])
+    reason = np.where(first_row, NEW_CLAIM, np.where(s_own[seg], DESK_FILLED,
+                      np.where(s_own[np.maximum(seg - 1, 0)], DESK_VACANT, SUPERVISOR_CHANGE)))
+    out = pd.DataFrame(dict(claim=c, emp=s_emp[seg], start=start, end=end, reason=reason))
+    return out.sort_values(["start", "claim"], kind="stable").reset_index(drop=True)[cols]
+
+
+# ------------------------------------------------------------------------------------------- status history
+def status_history(cal, f: pd.DataFrame) -> pd.DataFrame:
+    """Every status change of each feature by the valuation date, in date order: columns feature (row of f), day,
+    status. A feature is opened, closed (its first close), and, when it reopens for a supplement, reopened and closed
+    again; a change after the valuation date is not yet known."""
+    V = cal.valuation_day
+    opened, closed = f.open_day.to_numpy(), f.close_day.to_numpy()
+    back, again = f.reopen_day.to_numpy(), f.final_close_day.to_numpy()
+    reopened = (back > NO_DAY) & (back <= V)
+    i = np.arange(len(f))
+    parts = [pd.DataFrame(dict(feature=i[m], day=day[m], status=status, step=step))
+             for step, (m, day, status) in enumerate(((opened <= V, opened, "Open"), (closed <= V, closed, "Closed"),
+                                                      (reopened, back, "Reopened"), (reopened & (again <= V), again, "Closed")))]
+    out = pd.concat(parts, ignore_index=True).astype({"feature": np.int64, "day": np.int64})
+    return out.sort_values(["day", "feature", "step"], kind="stable").reset_index(drop=True)[["feature", "day", "status"]]
+
+
+# ------------------------------------------------------------------------------------------- special investigations
+def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd.DataFrame, claim_open: np.ndarray,
+              claim_close: np.ndarray) -> pd.DataFrame:
+    """The special investigations unit's file on each referred claim: columns claim (index), day (the referral),
+    emp (the investigator), reason, closed (NO_DAY while open) and outcome ("" while open), in referral order.
+
+    claims: the reported claims in claim_id order (siu_day, peril, day, report_day); f: their features (claim_id,
+    cvg, open_day, paid_loss, closed); claim_open, claim_close: whether each claim is open at the valuation date and
+    the day it closed.
+
+    Reason: one of the signals present on the claim at the referral (SIU_SIGNALS), or none of them (SIU_OTHER).
+    Outcome (once the file is closed): from what the claim's features did by the valuation date. A denial, a
+    withdrawal or a referral to the prosecutor needs a closed claim on which no feature paid a loss; a partial denial
+    needs a feature closed unpaid beside one that paid; anything else was cleared (SIU_CLEARED).
+    Close: a cleared or partly denied file after the investigation's length (SIU_DAYS); a denied or withdrawn one a
+    few days after the claim closes (SIU_CLOSE_AFTER_CLAIM_DAYS); always on a business day after the referral, and
+    only if by the valuation date (otherwise the file is open and has no outcome yet).
+    Investigator: one of the SIU investigators at work on the referral day and the next business day (someone on
+    their last day takes no new file), at random among those still employed when the file closes (or at the
+    valuation date, for an open file). If none of them stays that long, the one who stays longest takes it and
+    closes it on their last working day. While both SIU desks are vacant the claims manager, to whom the unit
+    reports, takes the file on the same terms."""
+    V = cal.valuation_day
+    at = np.flatnonzero(claims.siu_day.to_numpy() > NO_DAY)
+    n = len(at)
+    r = claims.siu_day.to_numpy()[at].astype(np.int64)
+    R = stream(cfg.seed, "special investigations")
+    u_reason, u_outcome, u_partial, u_who = R.random(n), R.random(n), R.random(n), R.random(n)
+    length = SIU_DAYS["min"] + np.floor(SIU_DAYS["median"] * np.exp(SIU_DAYS["sigma"] * R.standard_normal(n))).astype(np.int64)
+    after = R.integers(SIU_CLOSE_AFTER_CLAIM_DAYS[0], SIU_CLOSE_AFTER_CLAIM_DAYS[1] + 1, n)
+    u_day = R.random(n)
+
+    # ---- why: the signals the adjuster had seen by the referral
+    nC = len(claims)
+    ci = f.claim_id.to_numpy() - 1                           # claims are numbered 1..n in order
+    hurt = np.isin(f.cvg.to_numpy(), INJURY_COVERAGES) & (f.open_day.to_numpy() <= claims.siu_day.to_numpy()[ci])
+    injury = np.bincount(ci[hurt], minlength=nC)[at] > 0
+    theft = claims.peril.to_numpy()[at] == "THEFT_TOTAL"
+    late = (claims.report_day.to_numpy() - claims.day.to_numpy())[at] > LATE_REPORT_DAYS
+    w = np.column_stack([theft * SIU_SIGNALS["Vehicle Theft"], late * SIU_SIGNALS["Late Report"],
+                         injury * SIU_SIGNALS["Injury Claim"], np.full(n, SIU_REFERRAL_P)])
+    cw = np.cumsum(w, axis=1)
+    reason = np.array(list(SIU_SIGNALS) + [SIU_OTHER], dtype=object)[
+        (u_reason[:, None] * cw[:, -1:] >= cw).sum(axis=1).clip(0, w.shape[1] - 1)]
+
+    # ---- how it ended, from what the claim's features did by the valuation date
+    paid = f.paid_loss.to_numpy() > 0.005
+    unpaid_closed = f.closed.to_numpy().astype(bool) & ~paid
+    any_paid = np.bincount(ci[paid], minlength=nC)[at] > 0
+    unpaid = ~np.asarray(claim_open, dtype=bool)[at] & ~any_paid          # closed, and no feature paid a loss
+    partial = any_paid & (np.bincount(ci[unpaid_closed], minlength=nC)[at] > 0)
+    names, cuts = np.array(list(SIU_UNPAID_OUTCOME), dtype=object), np.cumsum(list(SIU_UNPAID_OUTCOME.values()))
+    outcome = np.where(unpaid, names[np.searchsorted(cuts, u_outcome, side="right").clip(0, len(names) - 1)],
+                       np.where(partial & (u_partial < SIU_PARTIAL_DENIAL_P), SIU_PARTIAL, SIU_CLEARED)).astype(object)
+
+    # ---- when the file would close: after the investigation, or just after the claim it ended
+    with_claim = np.isin(outcome, SIU_UNPAID_ONLY)
+    plan = np.where(with_claim, np.maximum(np.asarray(claim_close, dtype=np.int64)[at] + after, r + 1), r + length)
+    plan = cal.spread_business(plan, u_day)
+
+    # ---- who: an investigator at work that day who stays until the file closes
+    who, closed = np.full(n, -1, dtype=np.int64), plan.copy()
+    nxt = cal.next_business(r + 1)
+    never = np.iinfo(np.int64).max
+    need = np.where(plan <= V, plan, never - 1)              # an open file needs someone still there at the valuation date
+    for title in ("SIU Investigator", "Claims Manager"):
+        pool = emp[emp.title == title].sort_values("emp", kind="stable")
+        todo = who < 0
+        if len(pool) == 0 or not todo.any():
+            continue
+        s, e, ids = pool.start.to_numpy(), np.where(pool.end.to_numpy() < 0, never, pool.end.to_numpy()), pool.emp.to_numpy()
+        on = (s[None, :] <= r[:, None]) & (nxt[:, None] < e[None, :])
+        stays = on & (need[:, None] < e[None, :])
+        k = np.floor(u_who * stays.sum(axis=1)).astype(np.int64)
+        col = np.argmax(stays & (np.cumsum(stays, axis=1) - 1 == k[:, None]), axis=1)
+        m = todo & stays.any(axis=1)
+        who[m] = ids[col[m]]
+        # nobody stays that long: whoever stays longest closes the file out on their last working day
+        col = np.argmax(np.where(on, e[None, :], -1), axis=1)
+        m = todo & ~stays.any(axis=1) & on.any(axis=1)
+        who[m], closed[m] = ids[col[m]], np.minimum(plan[m], cal.prev_business(e[col[m]] - 1))
+    if (who < 0).any():        # (no manager at work on both days: the manager changed that day; the one of the referral day)
+        mgr = emp[emp.title == "Claims Manager"].sort_values("start", kind="stable")
+        m = who < 0
+        who[m] = mgr.emp.to_numpy()[np.clip(np.searchsorted(mgr.start.to_numpy(), r[m], side="right") - 1, 0, len(mgr) - 1)]
+    done = closed <= V
+    out = pd.DataFrame(dict(claim=at, day=r, emp=who, reason=reason, closed=np.where(done, closed, NO_DAY),
+                            outcome=np.where(done, outcome, "")))
+    return out.sort_values(["day", "claim"], kind="stable").reset_index(drop=True)
+
+
+# ------------------------------------------------------------------------------------------- the tables
+def build(cfg: C.Config, cal, ref, feature_table: pd.DataFrame, feats: pd.DataFrame, claims: pd.DataFrame,
+          claim_open: np.ndarray, claim_close: np.ndarray, office: np.ndarray, claim_zi: np.ndarray, emp: pd.DataFrame,
+          desks: pd.DataFrame, vend: pd.DataFrame, files: dict) -> dict:
+    """The claim-file tables, and `claim_feature` with its claimant, attorney and diagnosis columns.
+
+    feature_table: the claim_feature table, one row per row of `feats` (the reported features) in the same order;
+    claims: the reported claims in claim_id order, with `claim_open`, `claim_close` (the day the claim closed),
+    `office` and `claim_zi` (ZIP index at the loss) aligned to them; emp, desks, vend: payments.employees and
+    payments.vendors; files: what payments.details hands over (each claim's desk, each feature's person and law
+    firm, the people). Identifiers are the tables' own row numbers, as everywhere in tables.build."""
+    f = feats.reset_index(drop=True)
+    V = cal.valuation_day
+    person, people = files["person"], files["people"]
+    claim_open, claim_close = np.asarray(claim_open, dtype=bool), np.asarray(claim_close, dtype=np.int64)
+    key = lambda x: pd.array(np.where(x >= 0, x + 1, pd.NA), dtype="Int64")
+    T = {}
+
+    claimant, row = claimants(cfg, cal, ref, f, claims, person, people)
+    firm = attorney_firms(cfg, ref, f, person, files["firm"], vend, np.asarray(claim_zi)[f.claim_id.to_numpy() - 1])
+    code, part = diagnoses(cfg, f, person)
+    ft = feature_table.copy()
+    ft.insert(ft.columns.get_loc("injured_driver_id") + 1, "claimant_id", key(row))
+    ft.insert(ft.columns.get_loc("injury_type") + 1, "diagnosis_code", code)
+    ft.insert(ft.columns.get_loc("diagnosis_code") + 1, "body_part", part)
+    ft.insert(ft.columns.get_loc("attorney_date") + 1, "attorney_vendor_id", key(firm))
+    T["claim_feature"], T["claimant"] = ft, claimant
+
+    a = assignments(cal, payments.Roster(emp, desks), files["desk"], office, claims.report_day.to_numpy(),
+                    np.where(claim_open, V + 1, claim_close))
+    T["claim_assignment"] = pd.DataFrame({
+        "assignment_id": np.arange(1, len(a) + 1), "claim_id": claims.claim_id.to_numpy()[a.claim.to_numpy()],
+        "employee_id": a.emp.to_numpy() + 1, "assigned_date": _dates(cal, a.start), "end_date": _dates(cal, a.end),
+        "reason": a.reason.to_numpy()})
+
+    h = status_history(cal, f)
+    T["claim_status_history"] = pd.DataFrame({
+        "status_id": np.arange(1, len(h) + 1), "claim_feature_id": f.feature_id.to_numpy()[h.feature.to_numpy()],
+        "claim_id": f.claim_id.to_numpy()[h.feature.to_numpy()], "status_date": _dates(cal, h.day),
+        "status": h.status.to_numpy()})
+
+    s = siu_files(cfg, cal, emp, claims, f, claim_open, claim_close)
+    T["siu_referral"] = pd.DataFrame({
+        "siu_referral_id": np.arange(1, len(s) + 1), "claim_id": claims.claim_id.to_numpy()[s.claim.to_numpy()],
+        "referral_date": _dates(cal, s.day), "investigator_employee_id": s.emp.to_numpy() + 1,
+        "referral_reason": s.reason.to_numpy(), "closed_date": _dates(cal, s.closed), "outcome": s.outcome.to_numpy()})
+    return T

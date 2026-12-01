@@ -1,101 +1,101 @@
-agency_id,agency_code,agency_name,channel,city,state,zip_code,appointment_date,new_business_commission_pct,renewal_commission_pct
-1,HO-00001,Direct - Online,Direct,Chicago,IL,60606,2000-01-03,0.0,0.0
-2,HO-00002,Direct - Contact Center,Direct,Chicago,IL,60606,2000-01-03,0.0,0.0
-3,IL-94174,Samuel Childress Agency,Exclusive Agent,Woodstock,IL,60098,2000-01-28,12.0,9.0
-4,IL-20760,Jones Agency,Independent Agent,Villa Park,IL,60181,2000-01-31,13.0,11.0
-5,IL-59468,Hunt Insurance Group,Independent Agent,Chicago Heights,IL,60411,2000-02-01,13.0,11.0
-6,IL-37988,Chicago Insurance Services,Independent Agent,Chicago,IL,60620,2000-02-07,12.0,10.0
-7,IL-14033,Cardinal Insurance Brokers,Independent Agent,Chicago,IL,60619,2000-02-08,13.0,11.0
-8,IL-95142,Arturo Leija Agency,Exclusive Agent,Westchester,IL,60154,2000-02-14,10.0,7.0
-9,IL-34890,Chicago Agency,Independent Agent,Chicago,IL,60623,2000-03-31,15.0,13.0
-10,IL-22531,Galler Insurance Agency,Independent Agent,Barrington,IL,60010,2000-04-05,15.0,13.0
-11,IL-67337,Tollway Insurance Services,Independent Agent,Evergreen Park,IL,60805,2000-04-12,15.0,13.0
-12,IL-18903,Null Insurance Group,Independent Agent,Round Lake,IL,60073,2000-05-05,12.0,10.0
-13,IL-19553,McHenry County Insurance Group,Independent Agent,Bolingbrook,IL,60490,2000-05-10,15.0,13.0
-14,IL-81974,Miller Insurance Agency,Independent Agent,Chicago,IL,60660,2000-05-18,13.0,11.0
-16,IL-04818,Illini Insurance Brokers,Independent Agent,Chicago,IL,60657,2000-05-25,15.0,13.0
-17,IL-02902,Beaulieu Insurance Services,Independent Agent,La Grange Park,IL,60526,2000-06-23,13.0,11.0
-18,IL-86248,Sentinel Insurance Group,Independent Agent,Westmont,IL,60559,2000-07-03,12.0,10.0
-19,IL-77659,Blalock Insurance Brokers,Independent Agent,Palos Hills,IL,60465,2000-07-07,12.0,10.0
-20,IL-26255,Bridgeview Insurance Brokers,Independent Agent,Palatine,IL,60067,2000-07-13,15.0,13.0
-21,IL-79763,Beacon Insurance Group,Independent Agent,Aurora,IL,60503,2000-07-21,13.0,11.0
-22,IL-17233,Skyline Insurance Brokers,Independent Agent,Chicago,IL,60609,2000-08-04,15.0,13.0
-23,IL-75383,Riverwalk Insurance Services,Independent Agent,Oak Park,IL,60304,2000-08-14,13.0,11.0
-24,IL-87492,Strong Insurance Agency,Independent Agent,Hinsdale,IL,60521,2000-08-16,12.0,10.0
-25,IL-77722,Williams Insurance Brokers,Independent Agent,Chicago,IL,60610,2000-08-24,12.0,10.0
-26,IL-92979,Manuel Lascano Agency,Exclusive Agent,Highland Park,IL,60035,2000-11-01,11.0,8.0
-27,IL-75086,Guzman Insurance Brokers,Independent Agent,Chicago,IL,60617,2000-11-02,12.0,10.0
-28,IL-12749,Pinnacle Insurance Group,Independent Agent,Chicago,IL,60608,2000-11-17,12.0,10.0
-29,IL-22104,Wooster & Smith Insurance,Independent Agent,Naperville,IL,60565,2000-11-22,15.0,13.0
-30,IL-58619,Crossroads Agency,Independent Agent,Crystal Lake,IL,60014,2000-11-27,13.0,11.0
-31,IL-37413,Haddix Agency,Independent Agent,Downers Grove,IL,60515,2000-12-05,15.0,13.0
-32,IL-58030,Batavia Insurance Brokers,Independent Agent,Batavia,IL,60510,2000-12-26,13.0,11.0
-33,IL-46167,Prairie Insurance Services,Independent Agent,Chicago,IL,60641,2000-12-27,12.0,10.0
-34,IL-51263,Great Lakes Insurance Agency,Independent Agent,Evanston,IL,60202,2000-12-27,12.0,10.0
-35,IL-77491,Coker Insurance Services,Independent Agent,Chicago,IL,60613,2001-01-11,15.0,13.0
-36,IL-74159,Compass Insurance Group,Independent Agent,Hanover Park,IL,60133,2001-01-26,13.0,11.0
-38,IL-88355,Daniel Sanchez Agency,Exclusive Agent,Melrose Park,IL,60164,2001-04-12,12.0,9.0
-39,IL-37057,Lumpkin Insurance Services,Independent Agent,Shorewood,IL,60404,2001-04-19,12.0,10.0
-40,IL-90962,Amanda Knight Agency,Exclusive Agent,Park Ridge,IL,60068,2001-05-01,12.0,9.0
-41,IL-92108,Patrick Taylor Agency,Exclusive Agent,Glen Ellyn,IL,60137,2001-05-03,11.0,8.0
-42,IL-94312,Thomas Bower Agency,Exclusive Agent,Des Plaines,IL,60016,2001-05-15,11.0,8.0
-44,IL-04301,Southland Insurance Group,Independent Agent,South Holland,IL,60473,2001-05-23,15.0,13.0
-45,IL-18168,Tri-County Insurance Group,Independent Agent,Chicago,IL,60632,2001-05-24,13.0,11.0
-47,IL-05255,Hawks Insurance Group,Independent Agent,Chicago,IL,60631,2001-07-03,12.0,10.0
-48,IL-87972,Misty Anderson Agency,Exclusive Agent,Elgin,IL,60123,2001-07-06,11.0,8.0
-50,IL-55960,Sanchez Insurance Agency,Independent Agent,Chicago,IL,60634,2001-08-17,13.0,11.0
-52,IL-53245,Shabazz Insurance Brokers,Independent Agent,Woodridge,IL,60517,2001-10-18,12.0,10.0
-53,IL-62542,Johnson Insurance Services,Independent Agent,Chicago,IL,60614,2001-10-26,12.0,10.0
-54,IL-90564,Timothy Hurlburt Agency,Exclusive Agent,Downers Grove,IL,60516,2001-10-29,10.0,7.0
-55,IL-47410,Anderson Insurance Agency,Independent Agent,Chicago,IL,60643,2002-01-11,12.0,10.0
-56,IL-77198,Garcia Insurance Services,Independent Agent,Chicago,IL,60622,2002-01-11,13.0,11.0
-57,IL-89950,Dayna Flagg Agency,Exclusive Agent,Midlothian,IL,60445,2002-01-15,10.0,7.0
-58,IL-44884,Kane County Insurance Agency,Independent Agent,Gurnee,IL,60031,2002-01-17,15.0,13.0
-59,IL-16532,Lincoln Agency,Independent Agent,Chicago,IL,60651,2002-01-28,15.0,13.0
-61,IL-46732,Goldfinch Insurance Group,Independent Agent,Palatine,IL,60074,2002-03-01,15.0,13.0
-63,IL-90537,Audrey Snyder Agency,Exclusive Agent,Addison,IL,60101,2002-03-25,12.0,9.0
-66,IL-29700,Fava Insurance Agency,Independent Agent,Chicago,IL,60652,2002-04-18,13.0,11.0
-68,IL-34979,Ali & Lynd Insurance,Independent Agent,Chicago,IL,60640,2002-06-18,13.0,11.0
-71,IL-51680,Towle Agency,Independent Agent,Bolingbrook,IL,60440,2002-07-09,12.0,10.0
-72,IL-95282,Michael Quattrone Agency,Exclusive Agent,Wheaton,IL,60189,2002-07-09,11.0,8.0
-73,IL-29781,Berwyn Insurance Services,Independent Agent,Berwyn,IL,60402,2002-08-06,12.0,10.0
-74,IL-26717,Keystone Insurance Group,Independent Agent,Warrenville,IL,60555,2002-09-05,12.0,10.0
-76,IL-58574,Messenger Agency,Independent Agent,Mchenry,IL,60050,2002-09-19,13.0,11.0
-77,IL-23015,Potter Insurance Agency,Independent Agent,Chicago,IL,60607,2002-09-23,12.0,10.0
-78,IL-36634,Anchor Insurance Agency,Independent Agent,Medinah,IL,60157,2002-10-04,15.0,13.0
-80,IL-89272,Antonio Torres Agency,Exclusive Agent,Calumet City,IL,60409,2002-11-01,11.0,8.0
-81,IL-78009,Blackhawk Insurance Services,Independent Agent,Lake Bluff,IL,60044,2002-11-13,13.0,11.0
-82,IL-62684,Chicago Insurance Brokers,Independent Agent,Chicago,IL,60656,2002-11-15,12.0,10.0
-84,IL-77860,Red Oak Insurance Brokers,Independent Agent,Richton Park,IL,60471,2003-03-06,12.0,10.0
-85,IL-44848,Yuhas & Elmore Insurance,Independent Agent,Grayslake,IL,60030,2003-03-13,15.0,13.0
-86,IL-42924,Lakeshore Insurance Brokers,Independent Agent,Wonder Lake,IL,60097,2003-03-18,13.0,11.0
-88,IL-21435,Spring Grove Insurance Services,Independent Agent,Spring Grove,IL,60081,2003-04-16,13.0,11.0
-91,IL-31653,Burnham Agency,Independent Agent,Carpentersville,IL,60110,2003-06-13,12.0,10.0
-93,IL-06397,Simmons Insurance Brokers,Independent Agent,Bartlett,IL,60103,2003-08-28,15.0,13.0
-94,IL-18164,Rodriguez & Corrales Insurance,Independent Agent,Zion,IL,60099,2003-10-09,12.0,10.0
-96,IL-57967,Garcia Agency,Independent Agent,Joliet,IL,60433,2003-10-28,13.0,11.0
-97,IL-92208,John Mason Agency,Exclusive Agent,Naperville,IL,60540,2003-11-10,11.0,8.0
-98,IL-68213,Fox River Insurance Brokers,Independent Agent,Vernon Hills,IL,60061,2003-11-20,15.0,13.0
-99,IL-61563,Lakeview Agency,Independent Agent,Chicago,IL,60628,2003-12-01,12.0,10.0
-100,IL-26311,Mu Insurance Services,Independent Agent,Evanston,IL,60201,2004-01-02,12.0,10.0
-103,IL-84630,Liberty Agency,Independent Agent,Arlington Heights,IL,60004,2004-04-12,15.0,13.0
-104,IL-03275,Fernandez & Arriaga Insurance,Independent Agent,Chicago,IL,60629,2004-05-06,13.0,11.0
-107,IL-82505,Geneva Insurance Brokers,Independent Agent,Geneva,IL,60134,2004-05-25,15.0,13.0
-110,IL-44539,Fleck Insurance Services,Independent Agent,Hoffman Estates,IL,60169,2004-06-24,13.0,11.0
-111,IL-59415,Brown Insurance Agency,Independent Agent,La Grange,IL,60525,2004-07-08,13.0,11.0
-112,IL-34849,Three Rivers Insurance Agency,Independent Agent,Wheeling,IL,60090,2004-07-16,12.0,10.0
-113,IL-02968,DuPage Insurance Services,Independent Agent,Chicago,IL,60630,2004-07-21,12.0,10.0
-115,IL-25158,Coffel Agency,Independent Agent,Oak Forest,IL,60452,2004-08-31,13.0,11.0
-116,IL-31000,Lighthouse Agency,Independent Agent,Chicago,IL,60624,2004-09-07,15.0,13.0
-119,IL-19306,Fisher Insurance Group,Independent Agent,Frankfort,IL,60423,2004-10-20,12.0,10.0
-120,IL-29468,Woods Insurance Agency,Independent Agent,Northbrook,IL,60062,2004-10-26,12.0,10.0
-121,IL-75102,Evergreen Insurance Agency,Independent Agent,Bloomingdale,IL,60108,2004-12-03,15.0,13.0
-122,IL-84523,Wicker Insurance Group,Independent Agent,Lake In The Hills,IL,60156,2004-12-03,13.0,11.0
-123,IL-17226,Marquette Insurance Services,Independent Agent,Mokena,IL,60448,2005-02-23,13.0,11.0
-124,IL-46619,Lombard Insurance Agency,Independent Agent,Lombard,IL,60148,2005-03-22,15.0,13.0
-126,IL-40614,Blue Heron Insurance Agency,Independent Agent,Lake Zurich,IL,60047,2005-07-15,15.0,13.0
-127,IL-59688,Chicago Insurance Group,Independent Agent,Chicago,IL,60646,2005-07-15,15.0,13.0
-131,IL-87247,Tinley Park Insurance Services,Independent Agent,Tinley Park,IL,60477,2005-10-03,15.0,13.0
-132,IL-80186,Fox Valley Agency,Independent Agent,Elmwood Park,IL,60707,2005-10-07,13.0,11.0
-137,IL-52467,Renteria Agency,Independent Agent,Chicago,IL,60661,2006-02-23,12.0,10.0
-138,IL-66601,Brookfield Insurance Brokers,Independent Agent,Brookfield,IL,60513,2006-04-05,13.0,11.0
+agency_id,agency_code,agency_name,channel,city,state,zip_code,appointment_date,termination_date,new_business_commission_pct,renewal_commission_pct
+1,HO-00001,Direct - Online,Direct,Chicago,IL,60606,2000-01-03,,0.0,0.0
+2,HO-00002,Direct - Contact Center,Direct,Chicago,IL,60606,2000-01-03,,0.0,0.0
+3,IL-07236,Illini Insurance Brokers,Independent Agent,Chicago,IL,60657,2000-01-11,,15.0,13.0
+4,IL-93961,Amanda Knight Agency,Exclusive Agent,Park Ridge,IL,60068,2000-02-18,,12.0,9.0
+6,IL-79182,Williams Insurance Brokers,Independent Agent,Chicago,IL,60610,2000-03-01,,12.0,10.0
+7,IL-29583,Keystone Insurance Group,Independent Agent,Warrenville,IL,60555,2000-03-03,,12.0,10.0
+8,IL-78808,Blalock Insurance Brokers,Independent Agent,Palos Hills,IL,60465,2000-03-14,,12.0,10.0
+10,IL-52256,Anderson Insurance Agency,Independent Agent,Chicago,IL,60643,2000-03-27,,12.0,10.0
+11,IL-33849,Chicago Agency,Independent Agent,Chicago,IL,60623,2000-03-31,,15.0,13.0
+12,IL-70909,Compass Insurance Group,Independent Agent,Hanover Park,IL,60133,2000-04-24,,13.0,11.0
+13,IL-96448,Arturo Leija Agency,Exclusive Agent,Westchester,IL,60154,2000-05-08,,10.0,7.0
+14,IL-85343,Miller Insurance Agency,Independent Agent,Chicago,IL,60660,2000-05-18,2025-06-09,13.0,11.0
+16,IL-91500,Antonio Torres Agency,Exclusive Agent,Calumet City,IL,60409,2000-06-21,,11.0,8.0
+17,IL-91764,Dayna Flagg Agency,Exclusive Agent,Midlothian,IL,60445,2000-06-30,,10.0,7.0
+18,IL-86644,Sentinel Insurance Group,Independent Agent,Westmont,IL,60559,2000-07-03,,12.0,10.0
+19,IL-94352,Patrick Taylor Agency,Exclusive Agent,Glen Ellyn,IL,60137,2000-07-07,,11.0,8.0
+20,IL-64613,Crossroads Agency,Independent Agent,Crystal Lake,IL,60014,2000-07-11,,13.0,11.0
+21,IL-93361,Timothy Hurlburt Agency,Exclusive Agent,Downers Grove,IL,60516,2000-08-10,,10.0,7.0
+22,IL-74341,Riverwalk Insurance Services,Independent Agent,Oak Park,IL,60304,2000-08-14,,13.0,11.0
+23,IL-61889,Sanchez Insurance Agency,Independent Agent,Chicago,IL,60634,2000-09-25,,13.0,11.0
+24,IL-33379,Three Rivers Insurance Agency,Independent Agent,Wheeling,IL,60090,2000-09-29,,12.0,10.0
+25,IL-37006,Lumpkin Insurance Services,Independent Agent,Shorewood,IL,60404,2000-11-01,,12.0,10.0
+26,IL-72416,Guzman Insurance Brokers,Independent Agent,Chicago,IL,60617,2000-11-02,,12.0,10.0
+27,IL-19362,McHenry County Insurance Group,Independent Agent,Bolingbrook,IL,60490,2000-11-09,,15.0,13.0
+28,IL-82462,Blackhawk Insurance Services,Independent Agent,Lake Bluff,IL,60044,2000-11-14,,13.0,11.0
+29,IL-94385,John Mason Agency,Exclusive Agent,Naperville,IL,60540,2000-11-22,2022-12-21,11.0,8.0
+31,IL-77915,Coker Insurance Services,Independent Agent,Chicago,IL,60613,2000-12-20,,15.0,13.0
+32,IL-63703,Batavia Insurance Brokers,Independent Agent,Batavia,IL,60510,2000-12-26,,13.0,11.0
+33,IL-44115,Prairie Insurance Services,Independent Agent,Chicago,IL,60641,2000-12-27,,12.0,10.0
+34,IL-58292,Great Lakes Insurance Agency,Independent Agent,Evanston,IL,60202,2000-12-27,,12.0,10.0
+35,IL-88367,Strong Insurance Agency,Independent Agent,Hinsdale,IL,60521,2000-12-29,,12.0,10.0
+36,IL-90213,Misty Anderson Agency,Exclusive Agent,Elgin,IL,60123,2000-12-29,,11.0,8.0
+37,IL-65071,Hunt Insurance Group,Independent Agent,Chicago Heights,IL,60411,2001-02-01,,13.0,11.0
+38,IL-38382,Chicago Insurance Services,Independent Agent,Chicago,IL,60620,2001-02-06,,12.0,10.0
+39,IL-77825,Garcia Insurance Services,Independent Agent,Chicago,IL,60622,2001-02-09,,13.0,11.0
+40,IL-19975,Jones Agency,Independent Agent,Villa Park,IL,60181,2001-03-08,,13.0,11.0
+42,IL-41321,Lakeshore Insurance Brokers,Independent Agent,Wonder Lake,IL,60097,2001-03-16,,13.0,11.0
+43,IL-83906,Fox Valley Agency,Independent Agent,Elmwood Park,IL,60707,2001-04-10,,13.0,11.0
+44,IL-30087,Woods Insurance Agency,Independent Agent,Northbrook,IL,60062,2001-04-25,,12.0,10.0
+47,IL-96315,Thomas Bower Agency,Exclusive Agent,Des Plaines,IL,60016,2001-05-15,,11.0,8.0
+48,IL-06126,Southland Insurance Group,Independent Agent,South Holland,IL,60473,2001-05-23,,15.0,13.0
+49,IL-18217,Tri-County Insurance Group,Independent Agent,Chicago,IL,60632,2001-05-24,,13.0,11.0
+50,IL-41938,Fleck Insurance Services,Independent Agent,Hoffman Estates,IL,60169,2001-06-25,,13.0,11.0
+51,IL-07533,Hawks Insurance Group,Independent Agent,Chicago,IL,60631,2001-07-03,,12.0,10.0
+52,IL-28286,Bridgeview Insurance Brokers,Independent Agent,Palatine,IL,60067,2001-07-13,,15.0,13.0
+53,IL-83674,Beacon Insurance Group,Independent Agent,Aurora,IL,60503,2001-07-20,,13.0,11.0
+55,IL-30703,Berwyn Insurance Services,Independent Agent,Berwyn,IL,60402,2001-08-06,,12.0,10.0
+56,IL-03014,Beaulieu Insurance Services,Independent Agent,La Grange Park,IL,60526,2001-08-22,,13.0,11.0
+57,IL-96573,Michael Quattrone Agency,Exclusive Agent,Wheaton,IL,60189,2001-09-10,,11.0,8.0
+58,IL-90312,Daniel Sanchez Agency,Exclusive Agent,Melrose Park,IL,60164,2001-09-11,,12.0,9.0
+59,IL-35698,Anchor Insurance Agency,Independent Agent,Medinah,IL,60157,2001-10-05,,15.0,13.0
+60,IL-65699,Johnson Insurance Services,Independent Agent,Chicago,IL,60614,2001-10-26,,12.0,10.0
+61,IL-01787,Leedy Insurance Brokers,Independent Agent,Buffalo Grove,IL,60089,2001-11-27,,12.0,10.0
+62,IL-85860,Wicker Insurance Group,Independent Agent,Lake In The Hills,IL,60156,2001-12-04,,13.0,11.0
+63,IL-68423,Tollway Insurance Services,Independent Agent,Evergreen Park,IL,60805,2001-12-12,,15.0,13.0
+65,IL-33309,Elmhurst Insurance Brokers,Independent Agent,Elmhurst,IL,60126,2002-01-17,,13.0,11.0
+66,IL-42524,Kane County Insurance Agency,Independent Agent,Gurnee,IL,60031,2002-01-17,2023-12-08,15.0,13.0
+67,IL-65404,Lakeview Agency,Independent Agent,Chicago,IL,60628,2002-01-28,,12.0,10.0
+68,IL-37152,Haddix Agency,Independent Agent,Downers Grove,IL,60515,2002-02-19,,15.0,13.0
+69,IL-26075,Coffel Agency,Independent Agent,Oak Forest,IL,60452,2002-02-28,,13.0,11.0
+70,IL-95232,Manuel Lascano Agency,Exclusive Agent,Highland Park,IL,60035,2002-03-08,,11.0,8.0
+71,IL-93255,Audrey Snyder Agency,Exclusive Agent,Addison,IL,60101,2002-03-25,2023-11-09,12.0,9.0
+72,IL-30490,Fava Insurance Agency,Independent Agent,Chicago,IL,60652,2002-04-18,,13.0,11.0
+74,IL-05156,Fernandez & Arriaga Insurance,Independent Agent,Chicago,IL,60629,2002-05-03,,13.0,11.0
+75,IL-42603,Lopez Insurance Brokers,Independent Agent,Tinley Park,IL,60487,2002-05-10,,12.0,10.0
+78,IL-34932,Ali & Lynd Insurance,Independent Agent,Chicago,IL,60640,2002-06-18,2025-06-16,13.0,11.0
+79,IL-05670,Homestead Agency,Independent Agent,Chicago,IL,60649,2002-07-24,,12.0,10.0
+80,IL-16756,Skyline Insurance Brokers,Independent Agent,Chicago,IL,60609,2002-08-02,,15.0,13.0
+81,IL-68885,Fox River Insurance Brokers,Independent Agent,Vernon Hills,IL,60061,2002-09-06,,15.0,13.0
+82,IL-30800,Lighthouse Agency,Independent Agent,Chicago,IL,60624,2002-09-09,,15.0,13.0
+83,IL-64150,Messenger Agency,Independent Agent,Mchenry,IL,60050,2002-09-19,,13.0,11.0
+84,IL-24691,Potter Insurance Agency,Independent Agent,Chicago,IL,60607,2002-09-23,,12.0,10.0
+85,IL-67234,Chicago Insurance Brokers,Independent Agent,Chicago,IL,60656,2002-11-15,,12.0,10.0
+88,IL-15615,Lincoln Agency,Independent Agent,Chicago,IL,60651,2003-01-16,,15.0,13.0
+90,IL-23552,Wooster & Smith Insurance,Independent Agent,Naperville,IL,60565,2003-01-24,,15.0,13.0
+91,IL-65106,Chicago Insurance Group,Independent Agent,Chicago,IL,60646,2003-01-28,,15.0,13.0
+93,IL-50201,Lombard Insurance Agency,Independent Agent,Lombard,IL,60148,2003-03-21,,15.0,13.0
+94,IL-23514,Spring Grove Insurance Services,Independent Agent,Spring Grove,IL,60081,2003-04-16,,13.0,11.0
+97,IL-50757,Noble Agency,Independent Agent,Schaumburg,IL,60173,2003-06-06,,13.0,11.0
+100,IL-11411,Simmons Insurance Brokers,Independent Agent,Bartlett,IL,60103,2003-08-28,,15.0,13.0
+101,IL-63449,Garcia Agency,Independent Agent,Joliet,IL,60433,2003-10-28,,13.0,11.0
+105,IL-50254,Goldfinch Insurance Group,Independent Agent,Palatine,IL,60074,2003-12-02,,15.0,13.0
+106,IL-28362,Mu Insurance Services,Independent Agent,Evanston,IL,60201,2004-01-02,,12.0,10.0
+107,IL-15004,Bluestem Insurance Brokers,Independent Agent,Harvey,IL,60426,2004-01-05,,12.0,10.0
+110,IL-74838,Martinez Insurance Brokers,Independent Agent,Glendale Heights,IL,60139,2004-02-27,,12.0,10.0
+111,IL-82031,Red Oak Insurance Brokers,Independent Agent,Richton Park,IL,60471,2004-03-05,,12.0,10.0
+112,IL-86448,Liberty Agency,Independent Agent,Arlington Heights,IL,60004,2004-03-05,,15.0,13.0
+114,IL-85544,Millennium Insurance Group,Independent Agent,Itasca,IL,60143,2004-04-23,,13.0,11.0
+119,IL-85642,Geneva Insurance Brokers,Independent Agent,Geneva,IL,60134,2004-05-25,,15.0,13.0
+121,IL-67674,Luna Agency,Independent Agent,Cicero,IL,60804,2004-06-18,,13.0,11.0
+122,IL-04425,DuPage Insurance Services,Independent Agent,Chicago,IL,60630,2004-07-21,,12.0,10.0
+123,IL-87427,Tinley Park Insurance Services,Independent Agent,Tinley Park,IL,60477,2004-07-21,2024-10-07,15.0,13.0
+124,IL-42735,Crites Insurance Group,Independent Agent,Des Plaines,IL,60018,2004-07-23,,13.0,11.0
+125,IL-42221,Yuhas & Elmore Insurance,Independent Agent,Grayslake,IL,60030,2004-08-31,,15.0,13.0
+126,IL-30867,Burnham Agency,Independent Agent,Carpentersville,IL,60110,2004-10-25,,12.0,10.0
+127,IL-12643,Cardinal Insurance Brokers,Independent Agent,Chicago,IL,60619,2004-11-24,,13.0,11.0
+128,IL-72693,Evergreen Insurance Agency,Independent Agent,Bloomingdale,IL,60108,2004-12-03,,15.0,13.0
+130,IL-38792,Buenconsejo Insurance Group,Independent Agent,Chicago,IL,60625,2005-01-03,,12.0,10.0
+131,IL-51758,Taylor Insurance Group,Independent Agent,Chicago,IL,60638,2005-01-28,2023-11-15,15.0,13.0
+132,IL-16751,Marquette Insurance Services,Independent Agent,Mokena,IL,60448,2005-02-23,,13.0,11.0

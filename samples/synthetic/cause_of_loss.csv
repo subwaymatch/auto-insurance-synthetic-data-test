@@ -15,3 +15,4 @@ OTHER_COMP,Other comprehensive loss
 HAIL_CAT,Hail (catastrophe)
 WIND_CAT,Wind or tree damage (catastrophe)
 FLOOD_CAT,Flood (catastrophe)
+ROADSIDE,"Roadside assistance (breakdown tow, flat tire, lockout, jump-start or fuel delivery)"

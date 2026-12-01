@@ -46,7 +46,7 @@ Customers reach Lakefront in three ways. The channel matters: it changes who buy
 Each agency has licensed producers (`producer`), and each month’s commission is settled on an agency statement (`agency_statement`), paid on the 15th of the following month.
 
 <div class="in-the-data" markdown="1">
-`agency` has one row per agency or direct unit, with its channel and commission rates. `policy.agency_id` and `policy.producer_id` record who sold each policy, and `premium_transaction` holds the commission on every transaction.
+`agency` has one row per agency or direct unit, with its channel and commission rates. `policy.agency_id` records who sold each policy and `policy.producer_id` the producer who services it now; `policy_producer_history` has the producer who wrote it and each colleague it passed to when a producer left. `premium_transaction` holds the commission on every transaction.
 </div>
 
 ## What it sells
@@ -61,7 +61,9 @@ A Lakefront policy covers the household’s cars and drivers for six months (abo
 | Collision | Deductible of $250, $500, $1,000 or $2,000 |
 | Comprehensive | Deductible of $100, $250, $500 or $1,000, with optional full glass cover (no deductible for glass) |
 | Rental reimbursement | A daily limit and a per-claim maximum |
-| Towing and labor | Towing after a crash |
+| Towing and labor | Up to $100 for a tow after a loss, or for roadside assistance (a breakdown, a flat tire, a lockout, a jump-start, fuel delivery) |
+| Uninsured motorist property damage | Up to $15,000 or the car's value, with a $250 deductible, on a car without collision |
+| Loan/lease gap | On a financed or leased car with collision: on a total loss, what the loan or lease balance exceeds the car’s value by, up to 25% of the value, paid to the lender |
 
 [How auto insurance works](/auto-insurance/#coverages) explains what each coverage pays for.
 

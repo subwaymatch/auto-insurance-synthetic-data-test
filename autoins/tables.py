@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from . import billing, names, payments, population, rating, telematics, truth
+from . import billing, claim_files, identifiers, names, payments, population, rating, telematics, truth
 from .claims import NO_DAY
 from .refdata import stream
 from .simulate import DRIVER_REMOVAL_REASONS, END_ENDORSED, END_GONE, REMOVAL_REASONS
@@ -30,9 +30,15 @@ def _limit(pair) -> str:
 def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     """Returns (tables, answer_key): two dicts of DataFrames keyed by file name (without .csv)."""
     cal, z, mdl = ref.cal, ref.zips, ref.models
-    pol, drv, veh = pop.pol, pop.drv, pop.veh
+    pol, veh = pop.pol, pop.veh
+    # the drivers listed on each policy: its rated drivers, then any household member excluded from it
+    drv, incidents, excluded = with_excluded(pop)
     terms, rows = res.terms, res.rows
     claims, feats, pays = dev["claims"], dev["features"], dev["payments"]
+    # a crash with an excluded member at the wheel names them (truth.simulate carries them apart from the drivers)
+    denied = claims.excl.to_numpy() >= 0 if "excl" in claims else np.zeros(len(claims), dtype=bool)
+    if denied.any():
+        claims = claims.assign(drv=np.where(denied, len(pop.drv) + claims.excl.to_numpy(), claims.drv.to_numpy()))
     opt_date = lambda day: np.where(np.asarray(day) >= 0, D(np.clip(np.asarray(day), 0, None)), "")
     # a claim's dates can fall before the start (a claim open when the extract begins); NO_DAY means none
     claim_date = lambda day: _any_date(np.asarray(day, dtype=np.int64), D, NO_DAY)
@@ -81,12 +87,19 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "city": np.where(ag.zi >= 0, az.city.to_numpy(), "Chicago"), "state": "IL",
         "zip_code": np.where(ag.zi >= 0, az.zip.to_numpy(), "60606"),
         "appointment_date": D(appointed),
+        "termination_date": _any_date(ag.terminated_day.to_numpy(), D, population.NO_TERMINATION) if "terminated_day" in ag else "",
         "new_business_commission_pct": (ag.commission_new * 100).round(1),
         "renewal_commission_pct": (ag.commission_renewal * 100).round(1)})
-    producers, policy_producer = _producers(cfg, ref, ag, appointed, pol, inception)
+    # policy_producer is the producer servicing each policy now (or when it ended); serviced has who did, and from when
+    producers, policy_producer, serviced = _producers(cfg, ref, ag, appointed, pol, inception, terms)
     T["producer"] = pd.DataFrame({
         "producer_id": producers.producer + 1, "agency_id": producers.agency_id, "first_name": producers.first_name,
-        "last_name": producers.last_name, "start_date": D(producers.start.to_numpy())})
+        "last_name": producers.last_name, "start_date": D(producers.start.to_numpy()),
+        "end_date": _any_date(producers.end.to_numpy(), D, NEVER)})
+    T["policy_producer_history"] = pd.DataFrame({
+        "policy_producer_history_id": np.arange(1, len(serviced) + 1), "policy_id": polno(serviced.pol),
+        "producer_id": serviced.producer.to_numpy() + 1, "from_date": D(serviced.day.to_numpy()),
+        "to_date": _any_date(serviced.until.to_numpy(), D, NEVER), "reason": serviced.reason})
     T["underwriting_company"] = pd.DataFrame(C.COMPANIES, columns=["company_id", "company_name",
                                                                 "tier", "city"]).assign(**{"state": "IL"})
     T["claim_office"] = pd.DataFrame(C.BRANCHES, columns=["claim_office_id", "office_name", "city"])
@@ -129,12 +142,16 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     # car written off and not yet replaced, say), no bill was sent and there was nothing to miss: the household,
     # which was leaving, is recorded as cancelling at its own request on the same day.
     quiet = terms.term.isin(billing.without_a_bill_to_miss(cal, pol, terms, _transactions(cfg, cal, pol, ag, terms, rows, veh, D, polno)[1]))
-    terms.loc[quiet, "cancel_reason"] = "Insured Request"
+    terms.loc[quiet, "cancel_reason"] = np.where(terms.cancel_day[quiet] >= 0, "Insured Request", terms.cancel_reason[quiet])
     terms.loc[quiet, "missed_installment"] = -1
+    if "lapse_day" in terms:              # (and with no bill missed there was no cancellation to reinstate)
+        terms.loc[quiet, ["lapse_day", "reinstate_day"]] = -1
     cancelled = terms.cancel_day >= 0
     T["policy_term"] = pd.DataFrame({
         "policy_term_id": terms.term + 1, "policy_id": polno(terms.pol), "term_number": terms.term_no,
         "business_type": np.where(terms.new_business, "New", "Renewal"),
+        "company_id": terms.tier + 1, "payment_plan": np.array(C.PAY_PLANS)[terms.pay_plan],
+        "insurance_score": terms.score.astype("Int64"),
         "effective_date": D(terms.s), "expiration_date": D(terms.e), "offer_date": D(terms.offer_day),
         "rating_date": D(terms.rate_day),
         "cancel_date": np.where(cancelled, D(terms.cancel_day.clip(0)), ""), "cancel_reason": terms.cancel_reason,
@@ -154,31 +171,38 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     pol_end = np.where(last.cancel_day.to_numpy() >= 0, last.cancel_day.to_numpy(),
                        np.where(last.nonrenewal_reason.to_numpy() != "", last.e.to_numpy(), V)).clip(None, V)
     drv_end = np.where(removed_d >= 0, np.minimum(removed_d, pol_end[drv.pol.to_numpy()]), pol_end[drv.pol.to_numpy()])
-    score = pol.insurance_score
+    # the account at the latest status (the columns without `_now` are the policy as first written: the quote's)
+    now = lambda c: pol[c + "_now"] if c + "_now" in pol else pol[c]
+    score = now("insurance_score")
     T["policy"] = pd.DataFrame({
         "policy_id": polno(pol["pol"]), "location_id": z.location_id.to_numpy()[pol.zi],
+        "mailing_zip_code": _mailing_zip(cfg, z, pol.zi.to_numpy()),
         "agency_id": pol.agency_id, "producer_id": pd.array(np.where(policy_producer >= 0, policy_producer + 1, pd.NA), dtype="Int64"),
-        "company_id": pol.tier + 1,
+        # (the company of its last term: a move to another company decided for a renewal that was not taken never happened)
+        "company_id": (last.tier.to_numpy() if "tier" in last else now("tier")) + 1,
         "distribution_channel": np.array(C.CHANNELS)[pol.channel],
         "original_inception_date": pd.Series(cal.start + inception.astype("timedelta64[D]")).dt.strftime("%Y-%m-%d").to_numpy(),
         "term_months": pol.term_months, "policy_status": status, "named_insured_driver_id": ni_drv + 1,
-        "homeowner": YN[pol.homeowner.astype(int)], "multi_policy": YN[pol.multi_policy.astype(int)],
+        "homeowner": YN[pol.homeowner.astype(int)], "multi_policy": YN[now("multi_policy").astype(int)],
         "prior_insurance": YN[pol.prior_insurance.astype(int)],
-        "insurance_score": score.astype("Int64"), "payment_plan": np.array(C.PAY_PLANS)[pol.pay_plan]})
+        "insurance_score": score.astype("Int64"), "payment_plan": np.array(C.PAY_PLANS)[now("pay_plan")]})
 
     # ---- drivers ------------------------------------------------------------------------------
-    inc = pop.incidents
+    inc = incidents
+    inc_excluded = excluded[inc.drv.to_numpy()]
     # as the rest of the driver record: the status on the last day the driver was insured here (by the valuation date)
     good_student = truth.good_student(drv.good_grades, drv.school_end_day, drv.dob_day, np.maximum(drv_end, drv.added_day), cal)
     T["driver"] = pd.DataFrame({
         "driver_id": drv.drv + 1, "policy_id": polno(drv.pol),
         "driver_role": np.array(["Named Insured", "Spouse", "Other Adult", "Child"])[drv.role],
+        "driver_status": np.where(excluded, "Excluded", "Rated"),
         "first_name": drv.first_name, "last_name": drv.last_name, "date_of_birth": D(drv.dob_day),
         "gender": np.where(drv.male, "M", "F"), "marital_status": drv.marital, "date_first_licensed": D(drv.licensed_day),
         "added_date": D(drv.added_day), "removed_date": np.where(removed_d >= 0, D(removed_d.clip(0)), ""),
         "removal_reason": np.where(removed_d >= 0, np.array(DRIVER_REMOVAL_REASONS)[drv.removal_reason], ""),
         "good_student": YN[good_student.astype(int)], "miles_to_work": drv.commute_miles.astype(int),
-        **_sr22(cfg, cal, inc, drv, drv_end, D)})
+        # (no SR-22 is filed for an excluded driver: the policy does not insure them)
+        **_sr22(cfg, cal, inc[~inc_excluded], drv, drv_end, D)})
 
     # Each incident carries the day the insurer learned of it: a violation when the conviction posts to the
     # driving record, an earlier accident when it appears on a claims-history report, and the company's own
@@ -190,8 +214,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     # this policy and before the extract starts (later ones are simulated claims). Earlier ones, and the
     # histories adults bring when they join a policy mid-term, came from a previous insurer.
     inc_day = inc.day.to_numpy()
+    # (an excluded driver's accidents were never this company's claims: they come from other carriers' reports)
     with_us = (acc & (inc_day >= inception[inc.pol.to_numpy()]) & (inc_day < 0)
-               & (inc_day >= drv.added_day.to_numpy()[inc.drv.to_numpy()]))
+               & (inc_day >= drv.added_day.to_numpy()[inc.drv.to_numpy()]) & ~inc_excluded)
     records = pd.concat([
         pd.DataFrame({"drv": inc.drv, "day": inc.day, "known": inc.known_day, "conv": inc.conviction_day,
                       "incident_type": inc.kind.map({"minor": "Minor Violation", "major": "Major Violation", "accident": "At-Fault Accident"}),
@@ -243,11 +268,18 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     veh = veh.assign(primary_drv=as_of("drv", veh.primary_drv.to_numpy()),
                      use=as_of("use", veh.use.to_numpy()), reported_miles=as_of("reported_miles", veh.reported_miles.to_numpy()),
                      parking=as_of("parking", veh.parking.to_numpy()), true_miles=as_of("true_miles", veh.true_miles.to_numpy()))
+    # the lienholder the policy records as loss payee: the car's lender or lessor while it has a loan or lease (the
+    # latest status, as the ownership beside it: cleared once the loan is paid off). A total loss pays it (payments.details)
+    vend = payments.vendors(cfg, ref)
+    lender = payments.lenders(cfg, vend, len(veh))
+    financed = (veh.ownership.to_numpy() != "Owned")
     T["insured_vehicle"] = pd.DataFrame({
         "insured_vehicle_id": veh.veh + 1, "policy_id": polno(veh.pol), "vehicle_model_year_id": vid,
         "primary_driver_id": veh.primary_drv + 1, "ownership": veh.ownership,
+        "lienholder_vendor_id": pd.array(np.where(financed, lender + 1, pd.NA), dtype="Int64"),
         "added_date": D(veh.added_day), "removed_date": np.where(removed_v >= 0, D(removed_v.clip(0)), ""),
         "primary_use": veh.use, "annual_mileage": veh.reported_miles.astype(int),
+        "odometer_at_inception": _odometer_reading(cfg, veh.odo0.to_numpy()),
         "parking": np.array(C.PARKING)[veh.parking], "anti_theft_device": YN[veh.anti_theft.astype(int)],
         "automatic_emergency_braking": YN[veh.adas.astype(int)],
         "collision_coverage": YN[veh.has_coll.astype(int)],
@@ -256,7 +288,11 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "comprehensive_deductible": np.where(veh.has_comp, np.array(C.COMP_DEDUCTIBLES)[veh.comp_ded_opt], 0),
         "full_glass_coverage": YN[veh.full_glass.astype(int)],
         "rental_reimbursement": np.where(veh.has_rent, [f"{d}/{m}" for d, m in np.array(C.RENTAL_OPTIONS)[veh.rent_opt]], ""),
-        "towing_and_labor": YN[veh.has_tow.astype(int)], "vin_prefix": codes["vin_pattern"].to_numpy()[veh.model_idx],
+        "towing_and_labor": YN[veh.has_tow.astype(int)],
+        "umpd_coverage": YN[(veh.has_umpd.to_numpy().astype(bool) & ~veh.has_coll.to_numpy().astype(bool)).astype(int)],
+        "gap_coverage": YN[veh.has_gap.to_numpy().astype(int)],
+        "vin_prefix": codes["vin_pattern"].to_numpy()[veh.model_idx],
+        "license_plate": identifiers.license_plates(cfg, cal, veh.bought_day.to_numpy()),
         "removal_reason": np.array(REMOVAL_REASONS)[reason_v],
         "replaces_insured_vehicle_id": pd.Series(veh.replaces + 1).where(veh.replaces >= 0).astype("Int64")})
 
@@ -287,12 +323,15 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "full_glass_coverage": YN[rows.full_glass.to_numpy().astype(int)],
         "rental_reimbursement": np.where(rows.rent_opt >= 0, np.array([f"{d}/{m}" for d, m in C.RENTAL_OPTIONS])[rows.rent_opt.clip(0)], ""),
         "towing_and_labor": YN[rows.has_tow.to_numpy().astype(int)],
+        "umpd_coverage": YN[rows.has_umpd.to_numpy().astype(int)],
+        "gap_coverage": YN[rows.has_gap.to_numpy().astype(int)],
         "telematics_enrolled": YN[rows.tele_on.to_numpy().astype(int)],
         "telematics_discount_pct": np.round(rows.tele_disc.to_numpy() * 100).astype(int),
         "tenure_years": rows.tenure_years.round(1), "vehicle_value": rows.acv.round(-1).astype(int),
         "bi_premium": rows.prem_BI, "pd_premium": rows.prem_PD, "um_premium": rows.prem_UM,
         "med_pay_premium": rows.prem_MED, "collision_premium": rows.prem_COLL, "comprehensive_premium": rows.prem_COMP,
-        "rental_premium": rows.prem_RENT, "towing_premium": rows.prem_TOW,
+        "rental_premium": rows.prem_RENT, "towing_premium": rows.prem_TOW, "umpd_premium": rows.prem_UMPD,
+        "gap_premium": rows.prem_GAP,
         "total_premium": rows.total_premium.round(2), "coverage_start_date": D(rows.s), "coverage_end_date": D(cover_end)})
 
     # ---- claims ---------------------------------------------------------------------------------
@@ -327,7 +366,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     city = (z.region.to_numpy() == "City of Chicago")[zi_at_loss]
     peril = claims.peril.to_numpy()
     branch = np.select([claims.cat.to_numpy() >= 0, cg.injury.to_numpy(), (peril == "THEFT_TOTAL") | cg.total.to_numpy(),
-                        peril == "GLASS", city], [6, 3, 5, 4, 1], default=2)
+                        np.isin(peril, ["GLASS", "ROADSIDE"]), city], [6, 3, 5, 4, 1], default=2)
     # A loss with no driver (a parked car, a theft, the weather) is recorded against the named insured on the loss
     # date, and a payment to the insured is made out to the named insured on the payment date: the policy's named
     # insured can change later (a surviving spouse takes the policy over), and that does not rewrite the past.
@@ -337,7 +376,6 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     cat_id = np.where(claims.cat >= 0, np.array([e[0] for e in C.CAT_EVENTS])[claims.cat.clip(0)], "")
     # who handles each claim and who each payment goes to (payments.py)
     emp, desks = payments.employees(cfg, cal, ref, pd.Series(branch).value_counts())
-    vend = payments.vendors(cfg, ref)
     ni_pay = ni_hist.at(claims.pol.to_numpy()[pays.claim_id.to_numpy() - 1], pays.day.to_numpy())[0]
     changes = (pd.concat(res.sim.name_changes, ignore_index=True).astype({"drv": np.int64, "day": np.int64})
                if res.sim.name_changes else None)
@@ -364,9 +402,16 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     # member riding along), else the driver involved, or the named insured
     drv_pay = claims.drv.to_numpy()[pays.claim_id.to_numpy() - 1]
     inj_pay = pd.Series(injured, index=f.feature_id.to_numpy()).reindex(pays.feature_id.to_numpy()).fillna(-1).to_numpy().astype(np.int64)
-    party = name_on(np.where(inj_pay >= 0, inj_pay, np.where(drv_pay >= 0, drv_pay, ni_pay)), pays.day.to_numpy())
-    detail, adjuster = payments.details(cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
-                                        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend)
+    person = np.where(inj_pay >= 0, inj_pay, np.where(drv_pay >= 0, drv_pay, ni_pay))
+    party = name_on(person, pays.day.to_numpy())
+    # (a stale cheque reissued later names the same people as they are named on that day: an estate, after a death)
+    renamed = lambda rows, days: (name_on(ni_pay[rows], days), name_on(person[rows], days))
+    # (a cheque never cashed is in the end voided and reissued, or remitted to the State Treasurer: rows details adds,
+    # so the payments come back renumbered in date order; `unclaimed`: the notices sent to insureds before a remittance)
+    pays, detail, adjuster, unclaimed = payments.details(
+        cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
+        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend, lender,
+        same_person=claim_files.same_people(cfg, ref, feats, claims, zi_at_loss), renamed=renamed)
     T["employee"], T["vendor"] = _employee_table(emp, desks, V, D), _vendor_table(vend)
     # a crash whose driver died by the next day had the police there, whatever the death is put down to
     crash = np.isin(claims.peril.to_numpy(), ["AF_MV", "AF_SV", "NAF"])
@@ -383,7 +428,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "at_fault": YN[claims.at_fault.astype(int)], "catastrophe_id": cat_id,
         "claim_office_id": branch, "adjuster_id": adjuster + 1, "police_report": YN[police.astype(int)],
         "insured_fault_pct": pd.array(np.where(claims.fault_pct >= 0, claims.fault_pct, 0), dtype="Int64"),
-        "siu_referral_date": claim_date(claims.siu_day)})
+        "siu_referral_date": claim_date(claims.siu_day),
+        # why coverage was denied on the whole claim: an excluded driver was at the wheel (config.EXCLUDED)
+        "denial_reason": np.where(denied, C.DENIAL_REASONS[1], C.DENIAL_REASONS[0])})
     T["claim"].loc[claims.fault_pct.to_numpy() < 0, "insured_fault_pct"] = pd.NA
     T["claim_payment"] = pd.DataFrame({
         "payment_id": pays.payment_id, "claim_feature_id": pays.feature_id, "claim_id": pays.claim_id,
@@ -399,15 +446,33 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "reserve_transaction_id": rs.reserve_id, "claim_feature_id": rs.feature_id, "claim_id": rs.claim_id,
         "transaction_date": D(rs.day), "reserve_type": rs.rtype, "transaction_type": rs.txn,
         "change_amount": rs.delta.round(2), "outstanding_reserve": rs.outstanding.round(2)})
+    # the claim files (claim_files.py): who held each claim and when, each feature's status changes, the special
+    # investigations unit's files, the claimants as people, and the features' claimant, attorney and diagnosis columns
+    T.update(claim_files.build(cfg, cal, ref, T["claim_feature"], feats, claims, cg.open.to_numpy(), cg.close_day.to_numpy(),
+                               branch, zi_at_loss, emp, desks, vend, detail["files"]))
 
     T.update(_telematics_tables(res.tele, terms, V, D, polno))
     of = res.offers.sort_values(["offer_day", "pol"], kind="stable").reset_index(drop=True)
     T["renewal_offer"], K["renewal_offer_truth"] = _renewal_offers(of, D, polno, T["driver_incident"])
     known_veh = veh.assign(removal_reason=reason_v)
     T["premium_transaction"], ledger = _transactions(cfg, cal, pol, ag, terms, rows, known_veh, D, polno)
-    inv, rec, notices = billing.build(cfg, cal, pol, terms, ledger)
+    inv, rec, notices, owed, crumbs = billing.build(cfg, cal, pol, terms, ledger)
+    # a balance of a few dollars left on a cancelled account, either way, or left to bill or refund by a return
+    # premium, is waived on that cancellation or endorsement (the waiver rule), and the account billed again from the
+    # ledger as it then stands: no bill or refund cheque for cents. (Waiving one can leave another a few dollars: again)
+    settle = pd.Series(dtype=float)
+    waived = pd.Series(dtype=float, index=pd.MultiIndex.from_arrays([[], []], names=["term", "day"]))
+    for _ in range(5):
+        small = owed[(owed != 0) & (owed.abs() < round(C.PREMIUM_WAIVER_UNDER * 100))]
+        if not len(small) and not len(crumbs):
+            break
+        settle = settle.add(small / 100, fill_value=0.0)
+        waived = waived.add(crumbs.groupby(["term", "day"]).cents.sum() / 100, fill_value=0.0)
+        T["premium_transaction"], ledger = _transactions(cfg, cal, pol, ag, terms, rows, known_veh, D, polno, settle=settle, crumbs=waived)
+        inv, rec, notices, owed, crumbs = billing.build(cfg, cal, pol, terms, ledger)
     T["billing_invoice"], T["billing_receipt"] = _billing_tables(inv, rec, terms, D, polno)
-    T["customer_contact"] = _communications(cfg, cal, pol, terms, rows, claims, cg, known_veh, of, notices, D, polno, ledger)
+    T["customer_contact"] = _communications(cfg, cal, pol, terms, rows, claims, cg, known_veh, of, notices, D, polno, ledger,
+                                            unclaimed)
 
     # ---- answer key ---------------------------------------------------------------------------------
     exp_cols = [f"exp_{c}" for c in C.COVERAGES]
@@ -416,8 +481,17 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
                                     "true_annual_mileage": rows.true_miles.round(0).astype(int)})
     K["driver_truth"] = pd.DataFrame({"driver_id": drv.drv + 1, "latent_risk_factor": drv.latent.round(4),
                                       "race_ethnicity": np.array(names.GROUP_LABELS)[drv.race_group.to_numpy().astype(int)]})
-    K["insured_vehicle_truth"] = pd.DataFrame({"insured_vehicle_id": veh.veh + 1, "true_annual_mileage": veh.true_miles.round(0).astype(int),
-                                       "kia_hyundai_theft_exposure": YN[veh.kia_hyundai.astype(int)]})
+    # the loan or lease a car carries at its latest status (blank once paid off, as the lienholder is): what the
+    # lender is owed on any day follows from these (truth.amortized_balance)
+    loan = lambda col, kind: pd.array(np.where(financed, veh[col].to_numpy(), pd.NA), dtype=kind)
+    K["insured_vehicle_truth"] = pd.DataFrame({
+        "insured_vehicle_id": veh.veh + 1, "true_annual_mileage": veh.true_miles.round(0).astype(int),
+        "kia_hyundai_theft_exposure": YN[veh.kia_hyundai.astype(int)],
+        "condition_factor": veh.condition.round(4),
+        "loan_start_date": np.where(financed, D(np.where(financed, veh.loan_start.to_numpy(), 0)), ""),
+        "loan_term_months": loan("loan_months", "Int64"),
+        "loan_apr_pct": pd.array(np.where(financed, np.round(veh.loan_apr.to_numpy() * 100, 2), np.nan), dtype="Float64"),
+        "loan_original_amount": loan("loan_amount", "Int64"), "loan_balloon_amount": loan("loan_balloon", "Int64")})
     K["policy_truth"] = pd.DataFrame({"policy_id": polno(pol["pol"]), "stability": pol.stab.round(4),
                                       "household_risk_factor": pol.household_factor.round(4)})
     K["agency_truth"] = pd.DataFrame({"agency_id": ag.agency_id, "book_quality_factor": np.exp(ag.quality).round(4),
@@ -442,10 +516,52 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     return T, K
 
 
+def _mailing_zip(cfg, z: pd.DataFrame, zi: np.ndarray) -> np.ndarray:
+    """Each policy's mailing ZIP code (config.MAILING_*): the garaging ZIP for nearly everyone; for a few, another of
+    the area's ZIP codes, mostly a nearby one (a post office box, a second home, a student away). An address only:
+    nothing is rated on it, and nothing else depends on it."""
+    R = stream(cfg.seed, "mailing address")
+    n = len(zi)
+    away, near = R.random(n) < C.MAILING_ELSEWHERE_P, R.random(n) < C.MAILING_NEARBY_P
+    k = np.flatnonzero(away)
+    lat, lon = z.lat.to_numpy(), z.lon.to_numpy()
+    miles = 69 * np.hypot(lat[zi[k], None] - lat[None, :], (lon[zi[k], None] - lon[None, :]) * 0.745)
+    w = z.population.to_numpy()[None, :] * np.where(near[k][:, None], np.exp(-miles / C.MAILING_NEARBY_MILES), 1.0)
+    w[np.arange(len(k)), zi[k]] = 0.0
+    out = zi.copy()
+    out[k] = population.row_choice(w, R)
+    return z.zip.to_numpy()[out]
+
+
+def _odometer_reading(cfg, miles: np.ndarray) -> np.ndarray:
+    """The odometer reading the customer gave when the car joined the policy, in whole miles: the car's reading that
+    day, rounded as people report it (config.ODOMETER_ROUNDING); under 1,000 miles (a new car) it is given exactly."""
+    R = stream(cfg.seed, "odometer reading")
+    steps, share = np.array(list(C.ODOMETER_ROUNDING)), np.cumsum(list(C.ODOMETER_ROUNDING.values()))
+    step = steps[np.searchsorted(share, R.random(len(miles)), side="right").clip(0, len(steps) - 1)]
+    step = np.where(miles < 1_000, 1, step)
+    return (np.round(miles / step) * step).astype(np.int64)
+
+
 HOUR_GROUP = {"AF_MV": "crash", "AF_SV": "crash", "NAF": "crash", "PARKED": "parked", "GLASS": "glass",
               "THEFT_TOTAL": "theft", "THEFT_PARTIAL": "theft", "VANDALISM": "night", "FIRE": "night", "ANIMAL": "animal",
               "WEATHER": "weather", "FLOOD": "weather", "HAIL_CAT": "weather", "WIND_CAT": "weather", "FLOOD_CAT": "weather",
-              "OTHER_COMP": "day"}
+              "OTHER_COMP": "day", "ROADSIDE": "day"}
+
+
+def with_excluded(pop) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
+    """The drivers listed on the policies and their incidents, with each policy's excluded household member
+    (population.excluded_members) after the rated drivers: an excluded member's id is the number of rated drivers
+    plus their row. Returns (drivers, incidents, whether each driver is excluded)."""
+    drv, inc = pop.drv, pop.incidents
+    ex = getattr(pop, "excl", None)
+    if ex is None or len(ex) == 0:
+        return drv, inc, np.zeros(len(drv), dtype=bool)
+    n = len(drv)
+    ex = ex.assign(drv=n + ex.drv.to_numpy())
+    xi = pop.excl_incidents.assign(drv=n + pop.excl_incidents.drv.to_numpy())
+    both = pd.concat([drv, ex[drv.columns]], ignore_index=True)
+    return both, pd.concat([inc, xi[inc.columns]], ignore_index=True), np.arange(len(both)) >= n
 
 
 def _loss_times(cfg, cal, claims: pd.DataFrame) -> np.ndarray:
@@ -556,7 +672,8 @@ def _renewal_offers(of: pd.DataFrame, D, polno, incidents: pd.DataFrame = None) 
         "revised_offer_date": opt(of.revised_day.to_numpy()), "outcome": of.outcome,
         "renewal_policy_term_id": pd.array(np.where(of.term >= 0, of.term + 1, pd.NA), dtype="Int64")})
     truth_ = pd.DataFrame({"renewal_offer_id": oid,
-                           "acceptance_probability": np.where(of.company, np.nan, of.p_accept.round(4))})
+                           # (of the offer the customer decided on: the revised one, where a change revised it in time)
+                           "acceptance_probability": np.where(of.company, np.nan, (of.p_final if "p_final" in of else of.p_accept).round(4))})
     return table, truth_
 
 
@@ -586,12 +703,18 @@ def _conviction_dates(records: pd.DataFrame, D) -> np.ndarray:
     return np.where(mvr, D(np.where(mvr, conv, 0)), "")
 
 
-def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, settle=None, crumbs=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The premium ledger: one row per policy transaction, as a policy system books it. New business and
     renewals write the premium for the vehicles on the policy at the start; each mid-term change is an
     endorsement adding or returning premium pro rata to the end of the term; a cancellation returns the
     rest. Transactions are booked on a processed (accounting) date, a few days after the change for most
-    endorsements and cancellations; those not yet processed at the valuation date are not in the extract."""
+    endorsements and cancellations; those not yet processed at the valuation date are not in the extract.
+
+    The waiver rule (config.PREMIUM_WAIVER_UNDER): an additional or return premium under that amount on a change or a
+    cancellation is waived, so the transaction writes nothing and `waived` holds the amount; `settle` (dollars by
+    term: the small balance billing found left on a cancelled account, owed positive) is waived on the term's
+    cancellation the same way, and `crumbs` (dollars by term and day: the few dollars a return premium would leave
+    to bill or refund) on that endorsement, so no bill or refund is made for either."""
     R = stream(cfg.seed, "transactions")
     t = terms.set_index("term")
     e, s0 = t.e.reindex(rows.term).to_numpy(), t.s.reindex(rows.term).to_numpy()
@@ -657,12 +780,46 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> t
     cancel = pd.DataFrame({"term": c.term, "day": c.cancel_day, "amount": -c.returned, "reason": c.cancel_reason,
                            "kind": "Cancellation",
                            "processed": np.where(c.cancel_reason == "Non-Payment", c.cancel_day, keyed)})
-    tx = pd.concat([start, endorse, cancel], ignore_index=True)
+    # A term cancelled for non-payment and reinstated (simulate.run: lapse_day, reinstate_day; config.REINSTATEMENT).
+    # The cancellation, booked by the billing system the day it takes effect, returns the unearned premium of the
+    # rows then in force; the reinstatement, effective the same day (no lapse in cover) and booked the day the
+    # payment is posted, puts the same premium back. A change that would have been keyed while the policy stood
+    # cancelled is keyed once it is reinstated.
+    back = terms[terms.lapse_day >= 0] if "lapse_day" in terms else terms.iloc[:0]
+    lapsed = pd.DataFrame()
+    if len(back):
+        gap = back.set_index("term")[["lapse_day", "reinstate_day"]]
+        L = gap.lapse_day.reindex(rows.term).fillna(-10 ** 9).to_numpy()
+        on = (a <= L) & (x > L)
+        unearned = pd.Series(np.where(on, tp * (e - L) / span, 0.0)).groupby(rows.term.to_numpy()).sum().reindex(back.term).fillna(0.0).to_numpy()
+        both = dict(term=back.term.to_numpy(), day=back.lapse_day.to_numpy(), lapse=True)
+        lapsed = pd.concat([pd.DataFrame({**both, "amount": -unearned, "reason": "Non-Payment", "kind": "Cancellation",
+                                          "processed": back.lapse_day.to_numpy()}),
+                            pd.DataFrame({**both, "amount": unearned, "reason": "Past Due Paid", "kind": "Reinstatement",
+                                          "processed": back.reinstate_day.to_numpy()})])
+        lo, hi = (gap[c_].reindex(endorse.term).fillna(-1).to_numpy().astype(np.int64) for c_ in ("lapse_day", "reinstate_day"))
+        held = (endorse.processed.to_numpy() >= lo) & (endorse.processed.to_numpy() < hi)
+        endorse["processed"] = np.where(held, hi, endorse.processed.to_numpy())
+    tx = pd.concat([start, endorse, cancel, lapsed], ignore_index=True)
+    tx["lapse"] = tx.lapse.fillna(False).astype(bool) if "lapse" in tx else False
     tx = tx[tx.processed <= cal.valuation_day]
-    tx["order"] = tx.kind.map({"New Business": 0, "Renewal": 0, "Endorsement": 1, "Cancellation": 2})
+    tx["order"] = tx.kind.map({"New Business": 0, "Renewal": 0, "Endorsement": 1, "Cancellation": 2, "Reinstatement": 3})
     tx = tx.sort_values(["processed", "term", "day", "order"], kind="stable").reset_index(drop=True)
     pol = t.pol.reindex(tx.term).to_numpy()
     tx["amount"] = tx.amount.round(2) + 0.0
+    change = tx.kind.isin(["Endorsement", "Cancellation"]).to_numpy()
+    small = change & ~tx.lapse.to_numpy() & (tx.amount.abs().to_numpy() < C.PREMIUM_WAIVER_UNDER)
+    tx["waived"] = np.where(small, tx.amount.to_numpy(), 0.0)
+    tx["amount"] = np.where(small, 0.0, tx.amount.to_numpy())
+    if settle is not None and len(settle):
+        left = np.where((tx.kind.to_numpy() == "Cancellation") & ~tx.lapse.to_numpy(), tx.term.map(settle).fillna(0.0).to_numpy(), 0.0)
+        tx["amount"] = (tx.amount.to_numpy() - left).round(2) + 0.0
+        tx["waived"] = (tx.waived.to_numpy() + left).round(2) + 0.0
+    if crumbs is not None and len(crumbs):
+        key = pd.MultiIndex.from_arrays([tx.term.to_numpy(), tx.day.to_numpy()])
+        left = np.where(tx.kind.to_numpy() == "Endorsement", crumbs.reindex(key).fillna(0.0).to_numpy(), 0.0)
+        tx["amount"] = (tx.amount.to_numpy() - left).round(2) + 0.0
+        tx["waived"] = (tx.waived.to_numpy() + left).round(2) + 0.0
     # commission: the agency's rate for new business on a policy's first term and its renewal rate afterwards,
     # on every transaction of the term (so a return premium takes its commission back); direct business pays none
     ag = agencies.set_index("agency_id").reindex(policies.agency_id.to_numpy()[pol])
@@ -670,15 +827,17 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno) -> t
     table = pd.DataFrame({
         "transaction_id": np.arange(1, len(tx) + 1), "policy_id": polno(pol), "policy_term_id": tx.term + 1,
         "transaction_type": tx.kind, "effective_date": D(tx.day), "processed_date": D(tx.processed),
-        "change_reason": tx.reason, "written_premium": tx.amount,
+        "change_reason": tx.reason, "written_premium": tx.amount, "waived_premium": tx.waived + 0.0,
         "commission_rate_pct": np.round(rate * 100, 1), "commission_amount": np.round(tx.amount * rate, 2) + 0.0})
-    return table, tx[["term", "kind", "day", "processed", "amount"]]
+    return table, tx[["term", "kind", "day", "processed", "amount", "lapse"]]
 
 
-def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None) -> pd.DataFrame:
+def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None, unclaimed=None) -> pd.DataFrame:
     """Customer contacts tied to real events in the data (welcome kits, renewals, billing, claims). `notices` are
     the notices billing sent (billing._notices: term, day, purpose); `ledger` the premium transactions as booked
-    (term, kind, day, processed): a change is confirmed, and a cancellation, when it is booked."""
+    (term, kind, day, processed): a change is confirmed, and a cancellation, when it is booked. `unclaimed`: the
+    notices to insureds whose claim cheque is about to be reported as unclaimed property (payments.details: claim_id,
+    day)."""
     R = stream(cfg.seed, "communications")
     V = cal.valuation_day
     paperless = R.random(len(pol)) < 0.62
@@ -706,13 +865,17 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
         add(term_pol.reindex(g.term).to_numpy(), g.day.to_numpy(), purpose, **kw)
     npay = terms[terms.cancel_reason == "Non-Payment"]
     add(npay.pol, npay.cancel_day, "Cancellation for Non-Payment", digital_ok=False)
+    if "lapse_day" in terms:           # cancelled for non-payment, then reinstated when the past-due amount was paid
+        back = terms[terms.lapse_day >= 0]
+        add(back.pol, back.lapse_day, "Cancellation for Non-Payment", digital_ok=False)
+        add(back.pol, back.reinstate_day, "Reinstatement Notice")
     uw = terms[terms.cancel_reason == "Underwriting"]
     add(uw.pol, cal.prev_business(uw.cancel_day.to_numpy() - C.UW_NOTICE_DAYS), "Notice of Cancellation", digital_ok=False)
     other = terms[(terms.cancel_day >= 0) & (terms.cancel_reason != "Non-Payment")]
     if ledger is not None:
         # every cancellation and every endorsement (a mid-term change re-rating the policy, a car taken off after a
         # loss) is confirmed when it is booked
-        booked = ledger[ledger.kind == "Cancellation"].groupby("term").processed.min()
+        booked = ledger[(ledger.kind == "Cancellation") & ~ledger.lapse].groupby("term").processed.min()
         # (one letter a day for a policy: an expiring term and the renewal after it cancelled together, once a write-off
         # reported after the renewal date ended the policy, are confirmed once)
         cc = pd.DataFrame({"pol": other.pol.to_numpy(),
@@ -728,6 +891,8 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     add(claims.pol, claims.report_day, "Claim Acknowledgment", phone=0.45)
     closed = ~cg.open.to_numpy()
     add(claims.pol[closed], cg.close_day.to_numpy()[closed], "Claim Closure Notice", phone=0.10)
+    if unclaimed is not None and len(unclaimed):
+        add(claims.pol.to_numpy()[unclaimed.claim_id.to_numpy() - 1], unclaimed.day.to_numpy(), "Unclaimed Property Notice", digital_ok=False)
 
     c = pd.concat(parts, ignore_index=True)
     # a policy that ended with its insured's death writes to the estate: from the cancellation on, every contact
@@ -748,7 +913,7 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     gone = terms[terms.cancel_day >= 0]
     when = gone.cancel_day.to_numpy()
     if ledger is not None:
-        booked = ledger[ledger.kind == "Cancellation"].groupby("term").processed.min()
+        booked = ledger[(ledger.kind == "Cancellation") & ~ledger.lapse].groupby("term").processed.min()
         # (an insured's death ends the household's policy that day: from then on there is only the estate, above)
         when = np.where(gone.cancel_reason.to_numpy() == "Insured Deceased", when,
                         np.maximum(when, booked.reindex(gone.term).fillna(-1).to_numpy().astype(np.int64)))
@@ -762,10 +927,21 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
                          "policy_id": polno(c.pol), "contact_date": D(c.day), "purpose": c.purpose})
 
 
-def _producers(cfg, ref, agencies: pd.DataFrame, appointed_day, pol: pd.DataFrame, inception) -> tuple[pd.DataFrame, np.ndarray]:
-    """The producers (licensed agents) who work at each agency, and the one who wrote and services each policy (-1
-    for direct business, which has none). Bigger agencies have more, hired over the agency's life (its principal from
-    the appointment); a few write most of an agency's business, each only policies written once they had started."""
+# Producers leave, and their books pass to colleagues (_departures). Nothing public gives producer turnover at agencies
+# of this size, and the book has too few producers to tell these figures apart from others near them.
+PRODUCER_ANNUAL_DEPARTURE = 0.05    # ASSUMED: the chance that a producer other than the agency's principal leaves in a year
+PRODUCER_MIN_TENURE_DAYS = 90       # ASSUMED: nobody leaves in their first three months at an agency
+BOOK_TO_ONE_COLLEAGUE = 0.70        # ASSUMED: the share of departures whose whole book passes to one colleague; the rest
+                                    # are split, policy by policy, among the colleagues working at the agency that day
+NEVER = np.iinfo(np.int64).max      # no such day (days before the start are negative, so -1 is a day). Compare, never add
+
+
+def _producers(cfg, ref, agencies: pd.DataFrame, appointed_day, pol: pd.DataFrame, inception,
+               terms: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame]:
+    """The producers (licensed agents) who work at each agency, the one who services each policy now (-1 for direct
+    business, which has none) and who serviced it from when (_departures). Bigger agencies have more, hired over the
+    agency's life (its principal from the appointment); a few write most of an agency's business, each only policies
+    written while they worked there."""
     R = stream(cfg.seed, "producers")
     count = pol.groupby("agency_id").size().reindex(agencies.agency_id).fillna(0).to_numpy()
     agent = (agencies.channel != "Direct").to_numpy()
@@ -795,7 +971,77 @@ def _producers(cfg, ref, agencies: pd.DataFrame, appointed_day, pol: pd.DataFram
         cw = np.cumsum(g.weight.to_numpy())
         pick = np.minimum(np.searchsorted(cw, R.random(len(m)) * cw[on - 1], side="right"), on - 1)
         out[m] = g.producer.to_numpy()[pick]
-    return prod, out
+    return _departures(cfg, ref.cal, prod, out, pol, inception, terms)
+
+
+def _departures(cfg, cal, prod: pd.DataFrame, wrote: np.ndarray, pol: pd.DataFrame, inception,
+                terms: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame]:
+    """Producers leave, and the policies they service pass to colleagues.
+
+    `prod` and `wrote` are _producers' own draws: the producers, and the one who would have written each policy had
+    nobody ever left. Each producer but the agency's principal (its first, who never leaves, so an agency always has
+    someone working) has the same chance of leaving in any year of their career, from their start and so before the
+    extract as well as in it; a departure after the valuation date is not known. A producer works from `start` up
+    to, not including, `end` (as an employee's termination date: from that day they write and service nothing). A
+    policy that would have been written by someone who had left by its inception was written by a colleague working
+    there that day instead. On the day a producer leaves, the policies they service that are in force that day go to
+    colleagues working at the agency that day: the whole book to one of them, or split policy by policy, each chosen
+    by the weight they write business with. In force is judged from the policy's terms as they stand on the valuation
+    date. A policy whose cover had ended by then stays with the producer who last serviced it.
+
+    The draws come from their own stream, after _producers', so producers' names and start dates, and the producer
+    of every policy written while that producer worked there, are what they were before producers could leave.
+
+    Returns (the producers with `end`, NEVER for those still there; the producer servicing each policy now, or when
+    its cover ended, -1 for direct business; one row per policy and producer who serviced it, in the order the
+    assignments were made: pol, producer, day (from), until (the next assignment's day, or NEVER) and reason)."""
+    R = stream(cfg.seed, "producer departures")
+    V = cal.valuation_day
+    start, weight, agency = prod.start.to_numpy().astype(np.int64), prod.weight.to_numpy(), prod.agency_id.to_numpy()
+    principal = ~prod.duplicated("agency_id").to_numpy()
+    stay = PRODUCER_MIN_TENURE_DAYS + R.exponential(-365.25 / np.log(1 - PRODUCER_ANNUAL_DEPARTURE), len(prod))
+    leave = cal.next_business(np.minimum(start + np.ceil(stay).astype(np.int64), V + 1))      # staff leave on business days
+    end = np.where(~principal & (leave <= V), leave, NEVER)
+
+    # who wrote each policy: the producer _producers drew, unless they had left by its inception
+    inception, by_agency = np.asarray(inception).astype(np.int64), pol.agency_id.to_numpy()
+    wrote = np.asarray(wrote).copy()
+    gone = (wrote >= 0) & (inception >= end[wrote.clip(0)])
+    for aid, g in prod[prod.agency_id.isin(np.unique(by_agency[gone]))].groupby("agency_id"):
+        m, i = np.flatnonzero(gone & (by_agency == aid)), g.producer.to_numpy()
+        working = (start[i] <= inception[m, None]) & (inception[m, None] < end[i])          # the principal at least
+        cw = np.cumsum(working * weight[i], axis=1)
+        wrote[m] = i[np.argmax(cw > R.random(len(m))[:, None] * cw[:, -1:], axis=1)]
+
+    # the day each policy's cover ended, from its terms: its first cancellation (a renewal issued and then cancelled
+    # from its first day comes after it), else the expiry of a last term that was not renewed; NEVER while in force
+    over = np.full(len(pol), NEVER)
+    last = terms.sort_values(["pol", "s"], kind="stable").groupby("pol").tail(1)
+    over[last.pol.to_numpy()] = np.where(last.nonrenewal_reason.to_numpy() != "", last.e.to_numpy(), NEVER)
+    cancelled = terms[terms.cancel_day.to_numpy() >= 0]
+    np.minimum.at(over, cancelled.pol.to_numpy(), cancelled.cancel_day.to_numpy())
+
+    servicer, moves = wrote.copy(), []
+    leavers = np.flatnonzero(end != NEVER)
+    for x in leavers[np.lexsort((leavers, end[leavers]))]:                 # in the order they left
+        day = end[x]
+        book = np.flatnonzero((servicer == x) & (over > day))             # in force that day (and written before it)
+        mates = np.flatnonzero((agency == agency[x]) & (start <= day) & (end > day))
+        whole, one = R.random(2)
+        if len(book) == 0:
+            continue
+        cw = np.cumsum(weight[mates])
+        u = np.full(len(book), one) if whole < BOOK_TO_ONE_COLLEAGUE else R.random(len(book))
+        to = mates[np.minimum(np.searchsorted(cw, u * cw[-1], side="right"), len(mates) - 1)]
+        servicer[book] = to
+        moves.append(pd.DataFrame({"pol": book, "producer": to, "day": day, "reason": "Book Transfer"}))
+
+    sold = np.flatnonzero(wrote >= 0)
+    h = pd.concat([pd.DataFrame({"pol": sold, "producer": wrote[sold], "day": inception[sold], "reason": "Wrote the Policy"})]
+                  + moves, ignore_index=True).sort_values(["pol", "day"], kind="stable")
+    same = np.r_[h.pol.to_numpy()[1:] == h.pol.to_numpy()[:-1], False][:len(h)]      # the policy's next row follows
+    h["until"] = np.where(same, np.r_[h.day.to_numpy()[1:], NEVER][:len(h)], NEVER)
+    return prod.assign(end=end), servicer, h.sort_values(["day", "pol"], kind="stable").reset_index(drop=True)
 
 
 def _employee_table(emp: pd.DataFrame, desks: pd.DataFrame, V: int, D) -> pd.DataFrame:

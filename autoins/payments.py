@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from .claims import NO_DAY
+from .claims import DEDUCTIBLE_REIMBURSEMENT, NO_DAY, payment_kind_order
 from .refdata import stream
 
 # ------------------------------------------------------------------------------------------- staffing
@@ -58,6 +58,7 @@ VENDOR_TYPES = {
     "Lienholder": (30, False, 1.6, ["{w} Federal Credit Union", "{w} Bank & Trust", "{w} Auto Finance", "First {w} Savings Bank"]),
     "Other Insurer": (25, False, 1.7, ["{w} Mutual Insurance Company", "{w} Casualty Company", "{w} Fire & Casualty", "{w} Indemnity Insurance"]),
 }
+GOVERNMENT = "Government Agency"          # the State Treasurer, to whom unclaimed cheques are remitted (vendors)
 NETWORK_SHARE = {"Body Shop": 0.35, "Glass Vendor": 0.6}             # vendors in the company's repair network
 OUT_OF_AREA = [("Columbus", "OH"), ("Indianapolis", "IN"), ("Milwaukee", "WI"), ("Des Moines", "IA"), ("St. Louis", "MO"),
                ("Springfield", "IL"), ("Chicago", "IL"), ("Chicago", "IL")]
@@ -66,22 +67,47 @@ LOCAL_REACH_MILES = 5.0                                             # a claimant
 # ------------------------------------------------------------------------------------------- payees
 # share of a coverage's payments made to a vendor rather than to the person (first-party physical damage is
 # often paid straight to the shop; glass almost always to the glass company)
-VENDOR_SHARE = {"COLL": 0.55, "COMP": 0.50, "GLASS": 0.85, "MED": 0.60, "RENT": 0.70, "TOW": 0.50}
+VENDOR_SHARE = {"COLL": 0.55, "COMP": 0.50, "GLASS": 0.85, "MED": 0.60, "RENT": 0.70, "TOW": 0.50,
+                # a roadside assistance call is dispatched by the company and paid to the tow operator; the rest are
+                # insureds who called a tow themselves and are reimbursed (ASSUMED). Uninsured motorist property
+                # damage is paid like a collision repair
+                "ROADSIDE": 0.90, "UMPD": 0.55}
 PD_PAYEE = {"Claimant": 0.45, "Vendor": 0.20, "Other Insurer": 0.35}  # the other party, their body shop, their insurer
 EFT_SHARE = {"Vendor": 0.80, "Lienholder": 0.70, "Other Insurer": 0.60, "Insured": (0.35, 0.60), "Claimant": 0.12,
              "Claimant and Attorney": 0.05}                         # insureds: rising from the first to the last year
 CLEARING_DAYS = {"EFT": (1, 2), "Vendor": (3, 8), "Lienholder": (3, 9), "Other Insurer": (4, 12), "Insured": (4, 20),
                  "Claimant": (4, 25), "Claimant and Attorney": (3, 12), "Insured and Attorney": (3, 12)}   # business days, low to high (cheques)
-NEVER_CASHED_P = 0.004                                              # cheques to people that are simply never cashed
+# Cheques to people that are never cashed (ASSUMED). People lose a small cheque far more often than a settlement: the
+# chance is `base` up to `at` dollars and falls with the amount above it (about 1 in 500 at $1,000, 1 in 2,000 at
+# $5,000).
+NEVER_CASHED = dict(base=0.012, at=100.0, power=0.8)
+# What the company does about one (ASSUMED practice). A cheque uncashed after about six months is stale-dated (a bank
+# need not pay a cheque more than six months old); if it is for STALE_REISSUE_MIN or more the company traces the payee,
+# voids it and issues another, which is then cashed. A smaller one stays outstanding until it is unclaimed property.
+STALE_DAYS, STALE_SPREAD_DAYS, STALE_REISSUE_MIN = 180, 21, 250.0
+# Unclaimed property (ANCHORED: Illinois Revised Uniform Unclaimed Property Act, 765 ILCS 1026). An instrument a
+# business is liable on is presumed abandoned three years after it was issued (15-201(3)); an insurer other than a
+# life insurer reports before November 1 what became abandoned in the 12 months before July 1 (15-403(a)), mails the
+# owner a notice 60 days to a year before filing when the value is $50 or more (15-501(a)), and pays the property to
+# the State Treasurer with the report (15-603(a)). Here the report is filed, and the money remitted, on the last
+# business day of October, and the notice mailed 75 to 110 days before (ASSUMED within the statute's window).
+UNCLAIMED = dict(years=3, cutoff_month=6, report_month=10, notice_min=50.0, notice_days=(75, 110))
+TREASURER = "Illinois State Treasurer"
+REMITTANCE = "Unclaimed Property Remittance"
 FIRST_CHECK_NUMBER = 3_418_207
 
 
 def _people(ref, r: np.random.Generator, zi: np.ndarray, birth_year: np.ndarray):
     """First name, surname and sex for people living in ZIPs zi (names.py: realistic for the place)."""
+    return _people_and_sex(ref, r, zi, birth_year)[:3]
+
+
+def _people_and_sex(ref, r: np.random.Generator, zi: np.ndarray, birth_year: np.ndarray):
+    """As _people (the same draws in the same order), with whether each person is male."""
     ns = ref.names
     group = ns.draw_group(r, ns.zip_mix(ref.zips.iloc[zi]))
     male = r.random(len(zi)) < 0.5
-    return ns.first_name(r, group, male, birth_year), ns.surname(r, group), group
+    return ns.first_name(r, group, male, birth_year), ns.surname(r, group), group, male
 
 
 def employees(cfg: C.Config, cal, ref, claims_by_office: pd.Series) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -190,6 +216,7 @@ def vendors(cfg: C.Config, ref) -> pd.DataFrame:
             where = (z.city.iloc[zi[i]], "IL", z.zip.iloc[zi[i]]) if local else (*OUT_OF_AREA[int(R.integers(len(OUT_OF_AREA)))], "")
             rows.append(dict(vendor_type=vtype, name=name, zi=int(zi[i]), city=where[0], state=where[1], zip=where[2],
                              size=float(size[i]), network=bool(R.random() < NETWORK_SHARE.get(vtype, 0.0))))
+    rows.append(dict(vendor_type=GOVERNMENT, name=TREASURER, zi=-1, city="Springfield", state="IL", zip="", size=1.0, network=False))
     v = pd.DataFrame(rows)
     v["size"] = v["size"] * np.where(v.network, 3.0, 1.0)             # network shops get the steered work
     v["vendor"] = np.arange(len(v))
@@ -211,6 +238,17 @@ def _pick_vendor(v: pd.DataFrame, vtype: str, zi: np.ndarray, ref, r: np.random.
     return c.vendor.to_numpy()[k]
 
 
+def lenders(cfg: C.Config, v: pd.DataFrame, n: int) -> np.ndarray:
+    """The lender or lessor of each of n vehicles (a vendor index), as chosen when the car was insured: a lienholder
+    of the vendor file, the bigger ones more often. One draw per vehicle, in vehicle order, whether or not it is
+    financed (the policy records the lienholder as loss payee only while there is a loan or lease: tables.build),
+    so a car's lender does not depend on how the others are held. A total loss pays this lender (details)."""
+    R = stream(cfg.seed, "lienholder")
+    c = v[v.vendor_type == "Lienholder"]
+    cum = np.cumsum(c["size"].to_numpy())
+    return c.vendor.to_numpy()[np.searchsorted(cum, R.random(n) * cum[-1], side="right").clip(0, len(c) - 1)]
+
+
 def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray) -> np.ndarray:
     """Which person each feature pays (0, 1, ...): the same person for every coverage they claim under on one claim. An
     injury claimant is one person by their number within the claim (truth.number_claimants: the insured car's people
@@ -228,7 +266,8 @@ def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray)
 
 def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, claims: pd.DataFrame, office: np.ndarray,
             claim_zi: np.ndarray, insured_name: np.ndarray, party_name: np.ndarray, close_day: np.ndarray, emp: pd.DataFrame,
-            desks: pd.DataFrame, vend: pd.DataFrame) -> tuple[dict, np.ndarray]:
+            desks: pd.DataFrame, vend: pd.DataFrame, lender: np.ndarray = None, same_person: np.ndarray = None,
+            renamed=None) -> tuple[dict, np.ndarray]:
     """Payee, method, cheque number, clearing and approval for every payment row of `pays` (as cut off at the
     valuation date and sorted for the claim_payment table), and each claim's current adjuster.
 
@@ -240,7 +279,13 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     listed driver a feature is for (feats.injured: the driver, or a household member riding along), else the driver
     involved, or the named insured when no driver was. Uninsured motorist cover is the policy's own: its first
     claimant is the driver, paid as the insured (jointly with their attorney once one is retained), as is any of the
-    household riding along; the others are the car's other occupants. Returns (columns for the payment table, adjuster employee index per claim)."""
+    household riding along; the others are the car's other occupants. `lender`: each vehicle's lender or lessor (a
+    vendor index, by vehicle: lenders), the loss payee the policy records, paid on a total loss and under gap cover.
+    `same_person` (claim_files.same_people), when
+    given, names for each person of claimant_person the person they are: themselves, or an earlier claim's claimant,
+    whose name they then carry. Returns (columns for the payment table, adjuster employee index per claim); the
+    columns' "files" entry holds what the claim files are built from (claim_files.build): each claim's desk, each
+    feature's person and law firm, and the people's names, sex, birth year and ZIP."""
     R = stream(cfg.seed, "payment detail")
     V = cal.valuation_day
     nC, nF = len(claims), len(feats)
@@ -260,9 +305,10 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     cvg, peril = f.cvg.to_numpy(), claims.peril.to_numpy()[ci]
     zi = claim_zi[ci]
     u = R.random(nF)
-    share = np.select([cvg == "COLL", (cvg == "COMP") & (peril == "GLASS"), cvg == "COMP", cvg == "MED", cvg == "RENT", cvg == "TOW"],
+    share = np.select([cvg == "COLL", (cvg == "COMP") & (peril == "GLASS"), cvg == "COMP", cvg == "MED", cvg == "RENT",
+                       (cvg == "TOW") & (peril == "ROADSIDE"), cvg == "TOW", cvg == "UMPD"],
                       [VENDOR_SHARE["COLL"], VENDOR_SHARE["GLASS"], VENDOR_SHARE["COMP"], VENDOR_SHARE["MED"],
-                       VENDOR_SHARE["RENT"], VENDOR_SHARE["TOW"]], default=0.0)
+                       VENDOR_SHARE["RENT"], VENDOR_SHARE["ROADSIDE"], VENDOR_SHARE["TOW"], VENDOR_SHARE["UMPD"]], default=0.0)
     total = f.total.to_numpy().astype(bool)
     kind = np.where((u < share) & ~total, "Vendor", "Insured").astype(object)
     pd_ = cvg == "PD"
@@ -279,7 +325,7 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     kind[inj] = np.where(represented[inj], "Claimant and Attorney", "Claimant")
     own_um = own & inj
     kind[own_um] = np.where(represented[own_um], "Insured and Attorney", "Insured")
-    vtype = np.select([np.isin(cvg, ["COLL", "COMP"]) & (peril == "GLASS"), np.isin(cvg, ["COLL", "COMP", "PD"]), cvg == "MED",
+    vtype = np.select([np.isin(cvg, ["COLL", "COMP"]) & (peril == "GLASS"), np.isin(cvg, ["COLL", "COMP", "PD", "UMPD"]), cvg == "MED",
                        cvg == "RENT", cvg == "TOW"],
                       ["Glass Vendor", "Body Shop", "Medical Provider", "Rental Company", "Towing Company"], default="")
     vendor = np.full(nF, -1)
@@ -290,14 +336,21 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     vendor[m] = _pick_vendor(vend, "Other Insurer", zi[m], ref, R)
     m = np.isin(kind, ["Claimant and Attorney", "Insured and Attorney"])
     vendor[m] = _pick_vendor(vend, "Plaintiff Law Firm", zi[m], ref, R)
+    firm = np.where(m, vendor, -1)                       # the law firm of each represented injury feature
 
     # claimants are people: the same person for every coverage they claim under on one claim
     who = claimant_person(f.claim_id.to_numpy(), cvg, f.claimant.to_numpy())
     n_who = who.max() + 1 if nF else 0
     first_zi = np.zeros(n_who, dtype=np.int64)
     first_zi[who] = zi
-    fn, ln, _ = _people(ref, R, first_zi, R.integers(1945, 2006, n_who))
-    claimant_name = (pd.Series(fn).str.title() + " " + pd.Series(ln).str.title()).to_numpy()
+    born = R.integers(1945, 2006, n_who)
+    fn, ln, _, male = _people_and_sex(ref, R, first_zi, born)
+    # a few people outside the policy are the same person as a claimant of an earlier claim (claim_files.same_people):
+    # they carry that person's name, sex, birth year and ZIP
+    same = np.arange(n_who) if same_person is None else np.asarray(same_person)
+    people = pd.DataFrame(dict(first_name=pd.Series(fn).str.title(), last_name=pd.Series(ln).str.title(), male=male, born=born,
+                               zi=first_zi)).iloc[same].reset_index(drop=True).assign(same=same)
+    claimant_name = (people.first_name + " " + people.last_name).to_numpy()
     # a claimant killed in the crash (a bodily injury fatality) is paid through their estate, on every feature they claim
     # under (as a listed driver who dies is: tables.name_on); a payment to an estate is a cheque (below)
     if "injury_type" in f:
@@ -320,14 +373,14 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     early = np.isin(payee, ["Claimant and Attorney", "Insured and Attorney"]) & (p.day.to_numpy() < f.attorney_day.to_numpy()[fi])
     payee[early] = np.where(payee[early] == "Insured and Attorney", "Insured", "Claimant")
     pv[early] = -1
-    # a total loss on a financed or leased car pays its lender (claims.py decides that and the amount): one
-    # lender or lessor per car, whatever else is paid on the claim
+    # a total loss on a financed or leased car pays its lender, and so does its gap cover (claims.py decides that and
+    # the amount): the lender or lessor the policy records for the car, whatever else is paid on the claim
     lien = role == "lien"
     payee[lien] = "Lienholder"
-    car = claims.veh.to_numpy()[pc]
-    cars, first = np.unique(car[lien], return_index=True)
-    lender = _pick_vendor(vend, "Lienholder", pzi[lien][first], ref, R)
-    pv[lien] = lender[np.searchsorted(cars, car[lien])]
+    pv[lien] = np.asarray(lender)[claims.veh.to_numpy()[pc][lien]]
+    # the deductible recovered by subrogation goes back to the insured, who bore it, whoever repaired the car
+    back = txn == DEDUCTIBLE_REIMBURSEMENT
+    payee[back], pv[back] = "Insured", -1
     ex = pk == "Expense"
     lit = f.litigated.to_numpy().astype(bool)[fi]
     # one firm of each kind per claim: the appraiser, the defense counsel on a suit, the bill review service, the
@@ -369,27 +422,94 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     estate = pd.Series(name, dtype=object).astype(str).str.startswith("Estate of ").to_numpy()
     method = np.where(incoming, "Deposit", np.where((per_feature < p_eft) & ~in_void & ~estate, "EFT", "Check"))
 
-    # cheque numbers: one unbroken sequence in the order the cheques were cut; a void carries its cheque's number
-    cut = (method == "Check") & ~is_void
-    order = np.flatnonzero(cut)                                     # payments are already in date order
-    check = np.full(n, -1, dtype=np.int64)
-    check[order] = FIRST_CHECK_NUMBER + np.arange(len(order))
-    original = cut & in_void & ~is_reissue
-    orig_no = pd.Series(check[original], index=voided_pair[original])
-    check[is_void] = orig_no.reindex(voided_pair[is_void]).to_numpy()
-
     # clearing: electronic payments in a day or two, cheques when the payee banks them (a few never do)
     key = np.where(method == "EFT", "EFT", payee)
     lo_d = np.array([CLEARING_DAYS.get(k, (1, 2))[0] for k in key])
     hi_d = np.array([CLEARING_DAYS.get(k, (1, 2))[1] for k in key])
     wait = lo_d + np.floor(R.random(n) ** 2 * (hi_d - lo_d + 1)).astype(np.int64)       # most clear quickly
     cleared = cal._offset(p.day.to_numpy(), wait)
-    never = (method == "Check") & np.isin(payee, ["Insured", "Claimant"]) & (R.random(n) < NEVER_CASHED_P)
-    voided = original | is_void
-    cleared = np.where(incoming, p.day.to_numpy(), cleared)
-    is_cleared = ~voided & ~never & (cleared <= V)
+    day, amount = p.day.to_numpy().astype(np.int64), p.amount.to_numpy()
+    original = (method == "Check") & in_void & ~is_void & ~is_reissue
+    p_never = NEVER_CASHED["base"] * np.minimum(1.0, (NEVER_CASHED["at"] / np.maximum(amount, 1.0)) ** NEVER_CASHED["power"])
+    never = (method == "Check") & np.isin(payee, ["Insured", "Claimant"]) & ~original & ~is_void & (R.random(n) < p_never)
+    cleared = np.where(incoming, day, cleared)
+
+    # ---- cheques never cashed: stale-dated and reissued, or in the end remitted to the State Treasurer
+    R2 = stream(cfg.seed, "stale checks")
+    stale_day = cal.next_business(day + STALE_DAYS + R2.integers(0, STALE_SPREAD_DAYS + 1, n))
+    reissue = never & (amount >= STALE_REISSUE_MIN) & (stale_day <= V)
+    report_day = unclaimed_report_day(cal, day)
+    remit = never & ~reissue & (amount < STALE_REISSUE_MIN) & (report_day <= V)
+    notice_day = cal.prev_business(report_day - R2.integers(UNCLAIMED["notice_days"][0], UNCLAIMED["notice_days"][1] + 1, n))
+    wait2 = 4 + np.floor(R2.random(n) ** 2 * 12).astype(np.int64)
+    again = np.flatnonzero(reissue | remit)
+    pair = pd.Series(voided_pair.factorize()[0]).where(in_void, -1).to_numpy().astype(np.int64)   # a cheque, its void and its reissue
+    pair[again] = pair.max() + 1 + np.arange(len(again))
+    base = dict(kind=pk, txn=txn, amount=amount, day=day, payee=payee, name=name, pv=pv, method=method, cleared=cleared,
+                never=never, pair=pair, src=np.arange(n), late=np.zeros(n, dtype=np.int64))
+    back = {k: v[again] for k, v in base.items()}                    # the void: the cheque's own payee, number and amount
+    back.update(txn=np.full(len(again), "Void", dtype=object), amount=-amount[again],
+                day=np.where(reissue[again], stale_day[again], report_day[again]), method=np.full(len(again), "Check", dtype=object),
+                never=np.zeros(len(again), dtype=bool), late=np.full(len(again), 1))
+    forth = {k: v[again] for k, v in base.items()}                   # the new cheque, or the remittance to the Treasurer
+    to_state = remit[again]
+    # a stale cheque is reissued months later, to the same person as they are named that day: their estate, once they
+    # have died (`renamed`: rows of `pays` and days -> those payments' insured and party names on those days)
+    again_name = name[again]
+    if renamed is not None and len(again):
+        ins_then, party_then = renamed(again, back["day"])
+        again_name = np.where(payee[again] == "Insured", np.where(own_p[again], party_then, ins_then), again_name)
+    forth.update(txn=np.where(to_state, REMITTANCE, "Reissue").astype(object), day=back["day"],
+                 payee=np.where(to_state, "State Treasurer", payee[again]).astype(object),
+                 name=np.where(to_state, TREASURER, again_name).astype(object),
+                 pv=np.where(to_state, int(vend.vendor[vend.vendor_type == GOVERNMENT].iloc[0]), pv[again]),
+                 method=np.where(to_state, "EFT", "Check").astype(object),
+                 cleared=cal._offset(back["day"], np.where(to_state, 1, wait2[again])),
+                 never=np.zeros(len(again), dtype=bool), late=np.full(len(again), 2))
+    q = pd.concat([pd.DataFrame(base), pd.DataFrame(back), pd.DataFrame(forth)], ignore_index=True)
+    # in date order, as the payment table is; on a day, a stale cheque's void and what replaces it come last
+    kind_order = payment_kind_order(q.kind, q.txn)
+    fid_of = p.feature_id.to_numpy()[q.src.to_numpy()]
+    order = np.lexsort((q.late.to_numpy(), q.src.to_numpy() * (q.late.to_numpy() == 0), kind_order * (q.late.to_numpy() == 0),
+                        fid_of * (q.late.to_numpy() == 0), q.late.to_numpy() > 0, q.day.to_numpy()))
+    q = q.iloc[order].reset_index(drop=True)
+    src = q.src.to_numpy()
+    m = len(q)
+    q_void = (q.txn == "Void").to_numpy()
+    voided_cheque = (q.pair.to_numpy() >= 0) & ~q_void & ~np.isin(q.txn.to_numpy(), ["Reissue", REMITTANCE])
+
+    # cheque numbers: one unbroken sequence in the order the cheques were cut; a void carries its cheque's number
+    cut = (q.method.to_numpy() == "Check") & ~q_void
+    check = np.full(m, -1, dtype=np.int64)
+    check[np.flatnonzero(cut)] = FIRST_CHECK_NUMBER + np.arange(int(cut.sum()))
+    orig_no = pd.Series(check[voided_cheque], index=q.pair.to_numpy()[voided_cheque])
+    check[q_void] = orig_no.reindex(q.pair.to_numpy()[q_void]).to_numpy()
+
+    voided = voided_cheque | q_void
+    is_cleared = ~voided & ~q.never.to_numpy() & (q.cleared.to_numpy() <= V)
+    incoming = np.isin(q.kind.to_numpy(), ["Salvage Recovery", "Subrogation Recovery"])
     status = np.where(voided, "Voided", np.where(incoming, "Deposited", np.where(is_cleared, "Cleared", "Outstanding")))
-    approver = roster.approver(desk[pc], office[pc], p.day.to_numpy(), p.amount.to_numpy())
-    cols = dict(payee_type=payee, payee_name=name, vendor=pv, method=method, check=check,
-                cleared=np.where(is_cleared, cleared, NO_DAY), status=status, approver=approver)
-    return cols, adjuster
+    approver = roster.approver(desk[pc][src], office[pc][src], q.day.to_numpy(), q.amount.to_numpy())
+    out = p.iloc[src].reset_index(drop=True).assign(day=q.day.to_numpy(), txn=q.txn.to_numpy(), amount=q.amount.to_numpy(),
+                                                    payment_id=np.arange(1, m + 1))
+    cols = dict(payee_type=q.payee.to_numpy(), payee_name=q.name.to_numpy(), vendor=q.pv.to_numpy(), method=q.method.to_numpy(),
+                check=check, cleared=np.where(is_cleared, q.cleared.to_numpy(), NO_DAY), status=status, approver=approver)
+    # the notice to the owner before a cheque is reported as unclaimed: to an insured (a policy contact); a claimant
+    # has no contact record here
+    told = remit & (payee == "Insured") & (amount >= UNCLAIMED["notice_min"]) & (notice_day <= V)
+    notices = pd.DataFrame(dict(claim_id=p.claim_id.to_numpy()[told], day=notice_day[told]))
+    cols["files"] = dict(desk=desk, person=who, people=people, firm=firm)          # for claim_files.build
+    return out, cols, adjuster, notices
+
+
+def unclaimed_report_day(cal, issued) -> np.ndarray:
+    """The day a cheque issued on `issued` and never cashed is reported and remitted as unclaimed property: presumed
+    abandoned three years after issue, in the report filed before November 1 for what became abandoned by June 30 of
+    that year (UNCLAIMED). The last business day of October."""
+    issued = np.asarray(issued, dtype=np.int64)
+    d = cal.date(issued).astype("M8[D]")
+    year = d.astype("M8[Y]").astype(int) + 1970
+    month = d.astype("M8[M]").astype(int) % 12 + 1
+    report_year = year + UNCLAIMED["years"] + (month > UNCLAIMED["cutoff_month"])
+    last = np.array([f"{y}-{UNCLAIMED['report_month']:02d}-31" for y in report_year], dtype="M8[D]")
+    return cal.prev_business((last - cal.start.astype("M8[D]")).astype(np.int64))

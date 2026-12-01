@@ -10,9 +10,13 @@ Payment patterns (ASSUMED, by coverage). Glass and most injury claims settle in 
 Physical damage is often paid on the first estimate and topped up by supplements; property
 damage liability may pay loss of use before the repair; injury claims sometimes get an advance;
 medical payments follow the bills. A total loss on a financed or leased car pays off the lender
-first (a leasing company, which owns the car, takes the whole settlement) and the owner gets what
-is left; a car owned outright is paid to its owner. Title and fee costs may be paid later. A few
+first (the loan's balance on the loss day, never more than the settlement; a leasing company, which
+owns the car, takes the whole settlement) and the owner gets what is left; the car's gap cover, if
+it has it, then pays the lender what the balance exceeds the car's value by, up to its limit. A car
+owned outright is paid to its owner. Title and fee costs may be paid later. A few
 payments are voided and reissued, and a few closed features reopen for a supplemental payment.
+When subrogation recovers on a collision claim, the insured's deductible comes back with the company's
+own loss, in the same share, and is paid on to the insured the day the recovery is banked.
 Every feature's payments add up to its ultimate paid loss to the cent.
 """
 from __future__ import annotations
@@ -24,7 +28,8 @@ from . import config as C
 
 REPORT_LAG_MEAN = {"AF_MV": 2.0, "AF_SV": 2.0, "NAF": 2.5, "PARKED": 3.0, "GLASS": 4.0, "THEFT_TOTAL": 1.0,
                    "THEFT_PARTIAL": 2.0, "VANDALISM": 3.0, "ANIMAL": 1.5, "WEATHER": 6.0, "FLOOD": 3.0, "FIRE": 1.0,
-                   "OTHER_COMP": 4.0, "HAIL_CAT": 9.0, "WIND_CAT": 5.0, "FLOOD_CAT": 3.0}
+                   "OTHER_COMP": 4.0, "HAIL_CAT": 9.0, "WIND_CAT": 5.0, "FLOOD_CAT": 3.0,
+                   "ROADSIDE": 0.3}       # the call for help is the first notice; a few pay a tow themselves and claim later
 # Days from first notice until a coverage is claimed: (probability opened at first notice, mean days for
 # most later ones, share opened much later, median days for those). Injury claimants often present weeks or
 # months later; a few only near the statute of limitations (2 years for injury, 5 for property damage in
@@ -32,7 +37,9 @@ REPORT_LAG_MEAN = {"AF_MV": 2.0, "AF_SV": 2.0, "NAF": 2.5, "PARKED": 3.0, "GLASS
 # day, 84% within 5 days, 97.5% within 90 and 99.2% within a year (CAS Loss Simulation Model Working
 # Party, Ball State University paper); the other shapes are ASSUMED.
 OPEN_LAG = {"BI": (0.80, 8.0, 0.045, 160.0), "UM": (0.78, 12.0, 0.05, 170.0), "MED": (0.90, 20.0, 0.0, 1.0),
-            "PD": (0.92, 20.0, 0.02, 90.0)}
+            "PD": (0.92, 20.0, 0.02, 90.0),
+            # gap cover is set up once the car is found a total loss and the lender has quoted its payoff (ASSUMED)
+            "GAP": (0.0, 10.0, 0.0, 1.0)}
 OPEN_LAG_SIGMA = 1.0
 OPEN_LAG_CAP = {"BI": 700, "UM": 700, "MED": 700, "PD": 1800}      # days after the accident, inside the statute
 # The formula (average) reserve set at first notice, at 2024 cost levels (ASSUMED), moved with each coverage's own
@@ -40,28 +47,43 @@ OPEN_LAG_CAP = {"BI": 700, "UM": 700, "MED": 700, "PD": 1800}      # days after 
 # limits, do not move. Property coverages' are near the average paid per claim opened, nil payments included, as
 # carriers set average reserves to be adequate in aggregate (glass separately: GLASS_FORMULA_RESERVE); injury ones
 # start low, as injury case reserves do
-FORMULA_RESERVE = {"BI": 12_000, "UM": 10_000, "MED": 1_700, "PD": 5_000, "COLL": 5_000, "COMP": 3_000, "RENT": 600, "TOW": 100}
-RESERVE_TREND = {"BI": "BI", "UM": "BI", "MED": "BI", "PD": "PD", "COLL": "COLL", "COMP": "COMP"}
+FORMULA_RESERVE = {"BI": 12_000, "UM": 10_000, "MED": 1_700, "PD": 5_000, "COLL": 5_000, "COMP": 3_000, "RENT": 600, "TOW": 100,
+                   "UMPD": 2_500, "GAP": 2_500}
+RESERVE_TREND = {"BI": "BI", "UM": "BI", "MED": "BI", "PD": "PD", "COLL": "COLL", "COMP": "COMP", "UMPD": "COLL"}
+# Uninsured motorist property damage is handled as a collision claim is (an appraisal, the same payment pattern and
+# time to close): the coverage each feature is handled as
+HANDLED_AS = {"UMPD": "COLL"}
 GLASS_FORMULA_RESERVE = 900
 # precautionary injury claims and claims against an insured not at fault get a nominal reserve (ASSUMED)
 NOMINAL_RESERVE = {"BI": 2_500, "PD": 750}
 # log-scale (bias, noise) of an adjuster's early estimate of ultimate. Injury estimates start at about 86% of
 # ultimate on average (exp(bias + noise^2 / 2)), so injury case incurred develops upward as claims mature
 RESERVE_ERROR = {"BI": (-0.30, 0.55), "UM": (-0.30, 0.55), "MED": (-0.10, 0.35), "PD": (0.0, 0.20),
-                 "COLL": (0.0, 0.20), "COMP": (0.0, 0.20), "RENT": (0.0, 0.20), "TOW": (0.0, 0.20)}
-EXPENSE = {"PD": (0.60, 220), "COLL": (0.80, 260), "COMP": (0.40, 120), "MED": (0.30, 150)}   # (share with expense, median)
+                 "COLL": (0.0, 0.20), "COMP": (0.0, 0.20), "RENT": (0.0, 0.20), "TOW": (0.0, 0.20), "UMPD": (0.0, 0.20),
+                 "GAP": (0.0, 0.10)}
+EXPENSE = {"PD": (0.60, 220), "COLL": (0.80, 260), "COMP": (0.40, 120), "MED": (0.30, 150),
+           "UMPD": (0.80, 260)}                                                              # (share with expense, median)
 
 # Interim payments before the final one: (probability of a first, probability of a second)
-INTERIM_P = {"PD": (0.30, 0.10), "COLL": (0.28, 0.07), "COMP": (0.15, 0.04), "BI": (0.12, 0.0), "UM": (0.12, 0.0)}
+INTERIM_P = {"PD": (0.30, 0.10), "COLL": (0.28, 0.07), "COMP": (0.15, 0.04), "BI": (0.12, 0.0), "UM": (0.12, 0.0),
+             "UMPD": (0.28, 0.07)}
 MED_BILLS_MEAN = 1.6                  # extra medical-payments bills beyond the first (Poisson, at most 6)
-# A financed car's loan payoff at a total loss, as a share of the settlement (ASSUMED). Above 1 the loan is
-# worth more than the car (negative equity, about a quarter of loans here): the lender takes the whole
-# settlement and gap cover, not this policy, pays the rest. A leased car's settlement all goes to the lessor.
-LOAN_PAYOFF_SHARE = (0.35, 1.20)
-TOTAL_LOSS_FEES_P = 0.20              # title, tax and fees paid after the settlement
-REOPEN_P = {"PD": 0.03, "COLL": 0.04, "COMP": 0.02, "BI": 0.04, "UM": 0.04, "MED": 0.05}
+# A financed car's loan payoff at a total loss is what the loan still owes on the loss day: its balance amortized
+# from the day the car was bought (truth.loan_balance; the loan itself is drawn in population.equip_cars). When the
+# loan is worth more than the settlement (negative equity) the lender takes the whole settlement, and the car's gap
+# cover, if it has it, pays the lender the rest (a GAP feature: truth.simulate). A leased car's settlement all goes
+# to the lessor.
+GAP_CLOSE_DAYS = 12                   # mean days a gap feature runs once the car is settled (ASSUMED)
+REOPEN_P = {"PD": 0.03, "COLL": 0.04, "COMP": 0.02, "BI": 0.04, "UM": 0.04, "MED": 0.05, "UMPD": 0.04}
 VOID_P = 0.012                        # an interim payment is voided and reissued
-TXN = ["Partial Payment", "Final Payment", "Supplemental Payment", "Void", "Reissue", "DCC Expense", "A&O Expense", "Recovery"]
+TAX_AND_FEES = "Tax and Fees"         # the sales tax and title fees reimbursed on a total loss (config.TOTAL_LOSS_TAX)
+# The insured's collision deductible, recovered by subrogation with the company's own loss and paid on to the insured
+# in the share recovered (215 ILCS 5/143b; config.FAULT_SHARE's note). A loss payment on the collision feature the day
+# the recovery is banked; the recovery is recorded gross, so the two net to nothing. The feature is not reopened for
+# it and holds no reserve for it: the money is the other insurer's, passed on (_schedule, _reserve_history).
+DEDUCTIBLE_REIMBURSEMENT = "Deductible Reimbursement"
+TXN = ["Partial Payment", "Final Payment", TAX_AND_FEES, "Supplemental Payment", DEDUCTIBLE_REIMBURSEMENT, "Void", "Reissue",
+       "DCC Expense", "A&O Expense", "Recovery"]
 
 # Expense categories, as in statutory reporting: defence and cost containment (DCC: litigation, medical
 # examinations and records, medical bill review) and adjusting and other (A&O: appraisals and
@@ -78,7 +100,8 @@ DCC_COVERAGES = {"BI", "UM", "MED"}
 # separate expense reserve. Where several claimants of one accident share a per-accident limit, the limit
 # left after what has been paid is shared among their open reserves whenever they would add up to more,
 # using only what is known that day (claims._share_accident_limit).
-RESERVE_REVIEW_DAYS = {"BI": 90, "UM": 90, "MED": 60, "PD": 30, "COLL": 30, "COMP": 30, "RENT": 30, "TOW": 30}
+RESERVE_REVIEW_DAYS = {"BI": 90, "UM": 90, "MED": 60, "PD": 30, "COLL": 30, "COMP": 30, "RENT": 30, "TOW": 30, "UMPD": 30,
+                       "GAP": 30}
 RESERVE_PERSISTENCE = 0.75           # correlation of successive estimate errors
 MIN_RESERVE = 250                    # an open feature carries at least this, unless less is left under its limit
 RESERVE_ROUNDING = 50
@@ -94,7 +117,8 @@ SUIT_LIMIT_DAYS = 729                # suits are filed inside the two-year statu
 SUIT_TO_CLOSE = dict(min_days=30, mean_extra=90.0)   # a filed suit runs at least this long before the feature closes
 POLICE_REPORT_P = {"AF_MV": 0.60, "AF_SV": 0.55, "NAF": 0.60, "PARKED": 0.35, "THEFT_TOTAL": 0.97,
                    "THEFT_PARTIAL": 0.85, "VANDALISM": 0.60, "FIRE": 0.70, "ANIMAL": 0.15, "GLASS": 0.02,
-                   "WEATHER": 0.05, "FLOOD": 0.10, "OTHER_COMP": 0.20, "HAIL_CAT": 0.01, "WIND_CAT": 0.03, "FLOOD_CAT": 0.05}
+                   "WEATHER": 0.05, "FLOOD": 0.10, "OTHER_COMP": 0.20, "HAIL_CAT": 0.01, "WIND_CAT": 0.03, "FLOOD_CAT": 0.05,
+                   "ROADSIDE": 0.0}
 SIU_REFERRAL_P = 0.012               # base rate of referral to the special investigations unit
 INJURY_TYPES = ["Soft Tissue", "Laceration", "Fracture", "Head or Spinal Injury", "Fatality"]
 # "No such day" for a claim's optional dates (attorney, suit, reopening, fraud referral, chargeable). Not -1: claims
@@ -122,19 +146,31 @@ class Development:
         occ = occ.copy()
         notice = occ.notice.to_numpy().astype(np.int64) if "notice" in occ else first_notice(self.cal, occ, R)
 
-        # the car's ownership at the loss (Owned, Financed or Leased) decides whether a lender is paid
-        keep = ["occ", "day", "peril", "cat", "at_fault"] + (["ownership"] if "ownership" in occ else [])
+        # the car's ownership at the loss (Owned, Financed or Leased) decides whether a lender is paid, and the loan's
+        # balance that day how much
+        keep = ["occ", "day", "peril", "cat", "at_fault"] + [c for c in ("ownership", "loan_balance", "replaced_day", "tax_rate", "told", "excl")
+                                                             if c in occ]
         f = feat.merge(occ[keep].assign(notice=notice), on="occ", how="left")
         n = len(f)
         f["fid"] = self.n_feat + np.arange(n)
         self.n_feat += n
         cvg = f.cvg.to_numpy()
+        like = pd.Series(cvg).replace(HANDLED_AS).to_numpy()          # the coverage each feature is handled as
+        # a crash with an excluded driver at the wheel is denied on the coverage question, at the desk: no appraisal,
+        # no medical review, nothing spent on it (truth.simulate closes its features without payment)
+        denied = f.excl.fillna(-1).to_numpy() >= 0 if "excl" in f else np.zeros(n, dtype=bool)
         f["paid"] = np.round(f.paid.to_numpy(), 2)
         paid = f.paid.to_numpy()
         injury = np.isin(cvg, ["BI", "UM"])
         cap = f.day.to_numpy() + np.array([OPEN_LAG_CAP.get(c, 3650) for c in cvg])
         # a coverage claimed after the first notice is set up by staff, on a business day
         later = _open_lag(cvg, R)
+        if "told" in f:
+            # the insured reported this loss themselves (a wrecked car taken off the policy, a death in the crash):
+            # the adjuster sets up the first coverage that day, so the claim is on file from its first notice
+            told = f.told.fillna(False).to_numpy().astype(bool)
+            soonest = pd.Series(later).groupby(f.occ.to_numpy()).transform("min").to_numpy()
+            later = np.where(told & (later == soonest), 0, later)
         opened = np.where(later > 0, self.cal.spread_business(f.notice.to_numpy() + later, R.random(n)), f.notice.to_numpy())
         f["open_day"] = np.minimum(opened, np.maximum(cap, f.notice.to_numpy()))
 
@@ -150,7 +186,7 @@ class Development:
         # total loss (valued at the desk from market data: there is no car to inspect)
         peril, total = f.peril.to_numpy(), f.total.to_numpy().astype(bool)
         desk = np.isin(cvg, ["PD", "COLL", "COMP"]) & ((peril == "GLASS") | ((peril == "THEFT_TOTAL") & total))
-        expense = np.where(desk, 0.0, expense)
+        expense = np.where(desk | denied, 0.0, expense)
         f["litigated"], f["expense"] = lit, np.round(expense, 2)
 
         # time to close
@@ -158,10 +194,10 @@ class Development:
         ln = R.standard_normal(n)
         peril = f.peril.to_numpy()
         total = f.total.to_numpy()
-        mean = np.select([cvg == "RENT", cvg == "TOW", cvg == "PD", (cvg == "COLL") & total, cvg == "COLL", peril == "GLASS",
-                          peril == "THEFT_TOTAL", f.cat.to_numpy() >= 0, cvg == "COMP", cvg == "MED"],
-                         [35, 8, 32, 34, 24, 6, 18, 28, 16, 80], default=0.0)
-        dur = mean * g + 30 * ((peril == "THEFT_TOTAL") & (cvg != "TOW"))
+        mean = np.select([cvg == "RENT", cvg == "TOW", cvg == "GAP", cvg == "PD", (like == "COLL") & total, like == "COLL",
+                          peril == "GLASS", peril == "THEFT_TOTAL", f.cat.to_numpy() >= 0, cvg == "COMP", cvg == "MED"],
+                         [35, 8, GAP_CLOSE_DAYS, 32, 34, 24, 6, 18, 28, 16, 80], default=0.0)
+        dur = mean * g + 30 * ((peril == "THEFT_TOTAL") & ~np.isin(cvg, ["TOW", "GAP"]))
         # a rental is paid once the car is returned: the days it was kept after the loss, then the invoice (2 to about
         # 10 days)
         rent_days = np.nan_to_num(f["rent_days"].to_numpy(dtype=float)) if "rent_days" in f else np.zeros(n)
@@ -173,6 +209,16 @@ class Development:
         dur = np.where(~injury & f.cwp.to_numpy(), 14 * g, dur)
         dur = np.maximum(dur, 1).astype(int)
         f["close_day"] = self.cal.spread_business(f.open_day.to_numpy() + dur, R.random(n))      # files are closed on business days
+        # gap cover is settled once the car is: what the lender is left short is known when the settlement is paid, so
+        # nothing is paid on it before the day after the car's own feature closes
+        gap = np.flatnonzero(cvg == "GAP")
+        if len(gap):
+            car = f[np.isin(cvg, ["COLL", "COMP"]) & f.total.to_numpy().astype(bool)].groupby("occ").close_day.max()
+            after = f.occ.iloc[gap].map(car).fillna(-10 ** 9).to_numpy().astype(np.int64) + 1
+            pay_from, close = f["pay_from"].to_numpy().copy(), f["close_day"].to_numpy().copy()
+            pay_from[gap] = after
+            close[gap] = self.cal.next_business(np.maximum(close[gap], after + 2 + np.floor(3 * g[gap]).astype(np.int64)))
+            f["pay_from"], f["close_day"] = pay_from, close
 
         f = _injury_detail(f, self.cal, self.R2)          # may move a litigated feature's close later
         pays, f = _schedule(f, R, self.cal)
@@ -189,7 +235,8 @@ class Development:
                                                   day=f.day.to_numpy()[rent], days=rent_days[rent])))
         self.reserves.append(_reserve_history(f, pays, self.cal, self.R2))
         self.occs.append(occ)
-        self.feats.append(f.drop(columns=["notice", "at_fault"]))
+        self.feats.append(f.drop(columns=["notice", "at_fault"] + [c for c in ("loan_balance", "replaced_day", "tax_rate", "told", "excl")
+                                                                    if c in f]))
         self.pays.append(pays)
         return occ
 
@@ -314,15 +361,18 @@ def _claim_detail(occ: pd.DataFrame, f: pd.DataFrame, R: np.random.Generator, ca
     if "fatal_crash" in occ:                  # an insured killed with no claim of their own (no medical payments)
         fatal = fatal | occ.fatal_crash.fillna(False).to_numpy().astype(bool)
     occ["police_report"] = fatal | (R.random(n) < np.clip(occ.peril.map(POLICE_REPORT_P).fillna(0.1).to_numpy() + 0.30 * injured, 0, 0.98))
+    # The share of fault is part of the crash: truth.simulate draws it (occ.fault), and what liability pays and
+    # subrogation recovers follow from it. Claims handed in without one are given one here, as it was once drawn for
+    # all (still drawn either way, so the draws after it do not move)
     fault = np.select([peril == "AF_MV", peril == "AF_SV", peril == "NAF"],
                       [np.where(R.random(n) < 0.7, 100, R.integers(51, 100, n)), np.full(n, 100),
                        np.where(R.random(n) < 0.8, 0, R.integers(5, 50, n))], default=-1)
-    occ["fault_pct"] = fault
+    occ["fault_pct"] = occ["fault"].to_numpy().astype(np.int64) if "fault" in occ else fault
     # referral signals an adjuster sees early: a total theft, a late report, an injury claimed on a crash; a glass
     # chip or a storm loss is almost never referred
     routine = np.isin(peril, ["GLASS", "HAIL_CAT", "WIND_CAT", "FLOOD_CAT", "WEATHER"])
     p_siu = (SIU_REFERRAL_P + 0.07 * (peril == "THEFT_TOTAL") + 0.06 * (occ.report_day.to_numpy() - occ.day.to_numpy() > 30)
-             + 0.02 * injured) * np.where(routine, 0.1, 1.0)
+             + 0.02 * injured) * np.where(routine, 0.1, 1.0) * (peril != "ROADSIDE")       # (a tow bill is never referred)
     # a referral is made while the claim is open: 5 to 45 days after the report, or before it first closes, on a
     # business day (on the close day itself only if the claim closes on the first business day after its report).
     # It first closes when every feature opened by then has closed (a later feature, even one opened after the
@@ -342,7 +392,10 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     """Every change to each feature's loss reserve (and, for litigated features, expense reserve), with the
     reserve outstanding after it. Returns columns fid, day, rtype, txn, delta, outstanding."""
     n = len(f)
-    cvg, U = f.cvg.to_numpy(), f.paid.to_numpy()
+    # (the insured's deductible passed on out of a subrogation recovery is never reserved: it is paid the day the
+    # other insurer's money comes in, and is not the company's loss. The reserves are for the rest)
+    passed_on = f["ded_back"].fillna(0.0).to_numpy() if "ded_back" in f else np.zeros(n)
+    cvg, U = f.cvg.to_numpy(), f.paid.to_numpy() - passed_on
     od, cd = f.open_day.to_numpy(), f.close_day.to_numpy()
     at = np.clip(f.day.to_numpy(), 0, cal.horizon)
     trend = np.ones(n)
@@ -354,13 +407,15 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     mu = pd.Series(cvg).map(lambda k: RESERVE_ERROR[k][0]).to_numpy()
     sg = pd.Series(cvg).map(lambda k: RESERVE_ERROR[k][1]).to_numpy()
     fid = f.fid.to_numpy()
-    cap = f["cap"].fillna(np.inf).to_numpy() if "cap" in f else np.full(n, np.inf)
+    cap = (f["cap"].fillna(np.inf).to_numpy() - passed_on) if "cap" in f else np.full(n, np.inf)
     # before the first close the adjuster is estimating the settlement, not a supplement a later reopening will
     # bring; and the final payment settles the feature, taking its reserve to nothing however long the file takes
     # to close
     main = U - (f.supp.to_numpy() if "supp" in f else 0.0)
-    loss = pays[pays.kind == "Loss"]
-    final = loss[loss.txn == "Final Payment"].groupby("fid").day.min()
+    loss = pays[(pays.kind == "Loss") & (pays.txn != DEDUCTIBLE_REIMBURSEMENT)]
+    # (a total loss that goes on to reimburse tax and fees is settled by that payment, not by the one for the car)
+    last_leg = loss[np.isin(loss.txn.to_numpy(), ["Final Payment", TAX_AND_FEES])]
+    final = last_leg.groupby("fid").day.max()
     fin_day = pd.Series(fid).map(final).to_numpy(dtype=float)
     settled = np.where(np.isnan(fin_day), cd, np.minimum(cd, np.nan_to_num(fin_day))).astype(np.int64)
 
@@ -394,7 +449,9 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     closes = np.r_[cd, f.final_close_day.to_numpy()[ro]]
     parts.append(pd.DataFrame(dict(fid=np.r_[fid, fid[ro]], day=closes, order=2, est=np.nan, pay=0.0, txn="Close")))
     # (order 2: a final payment ends the reserve, and so does the supplemental payment that settles a reopening)
-    settles = np.isin(loss.txn.to_numpy(), ["Final Payment", "Supplemental Payment"])
+    taxed = loss.fid.isin(loss.fid[loss.txn.to_numpy() == TAX_AND_FEES]).to_numpy()
+    settles = np.isin(loss.txn.to_numpy(), ["Final Payment", TAX_AND_FEES, "Supplemental Payment"]) \
+        & ~(taxed & (loss.txn.to_numpy() == "Final Payment"))
     parts.append(pd.DataFrame(dict(fid=loss.fid, day=loss.day, order=np.where(settles, 2, 1), est=np.nan,
                                    pay=loss.amount, txn="Payment")))
     room = f["room"].fillna(np.inf).to_numpy() if "room" in f else np.full(n, np.inf)
@@ -531,10 +588,27 @@ def _legs(f_idx, day, cents, txn, role="", ref=-1) -> pd.DataFrame:
 
 def in_order(pays: pd.DataFrame) -> pd.DataFrame:
     """Payment legs (fid, day, kind, txn, cents) in the order they happen, feature by feature and day by day: on a
-    day, a void after the payment it cancels and the reissue after the void, whatever their amounts; the rest by
-    amount. The order numbers the payments (develop)."""
-    step = np.select([pays.txn.to_numpy() == "Void", pays.txn.to_numpy() == "Reissue"], [1, 2], 0)
-    return pays.assign(step=step).sort_values(["fid", "day", "kind", "step", "cents"], kind="stable").reset_index(drop=True)
+    day, a void after the payment it cancels and the reissue after the void, whatever their amounts; a settlement in
+    the order it is paid out (interim payments, then the lender's payoff, then the payment that completes it, then
+    tax and fees and a supplement), and payments of one kind by amount; last of all on its day, the insured's
+    deductible paid out of the subrogation recovery banked that day (after the recovery). The order numbers the
+    payments (develop), so replaying a feature by payment number never shows a partial payment after its final one."""
+    txn = pays.txn.to_numpy()
+    step = np.select([txn == "Void", txn == "Reissue"], [1, 2], 0)
+    role = pays.role.to_numpy() if "role" in pays else np.full(len(pays), "", dtype=object)
+    rank = np.select([txn == "Final Payment", txn == TAX_AND_FEES, txn == "Supplemental Payment", role == "lien"], [2, 3, 4, 1], 0)
+    after = (txn == DEDUCTIBLE_REIMBURSEMENT).astype(int)
+    return (pays.assign(step=step, rank=rank, after=after)
+            .sort_values(["fid", "day", "after", "kind", "step", "rank", "cents"], kind="stable")
+            .drop(columns=["rank", "after"]).reset_index(drop=True))
+
+
+def payment_kind_order(kind, txn) -> np.ndarray:
+    """The place of each payment among a feature's payments of one day, by kind: loss payments, expenses, salvage,
+    subrogation, and then the insured's deductible paid out of that day's subrogation recovery (a loss payment
+    that follows the money it passes on)."""
+    order = pd.Series(np.asarray(kind, dtype=object)).map({"Loss": 0, "Expense": 1, "Salvage Recovery": 2, "Subrogation Recovery": 3})
+    return np.where(np.asarray(txn, dtype=object) == DEDUCTIBLE_REIMBURSEMENT, 4, order.to_numpy())
 
 
 def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
@@ -543,6 +617,7 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     closed, and recoveries banked on business days (cal.business_between keeps each inside its feature's dates)."""
     n = len(f)
     cvg, peril = f.cvg.to_numpy(), f.peril.to_numpy()
+    like = pd.Series(cvg).replace(HANDLED_AS).to_numpy()              # the coverage each feature is handled as
     total = f.total.to_numpy().astype(bool)
     od, cd = f.open_day.to_numpy(), f.close_day.to_numpy()
     dur = cd - od
@@ -550,14 +625,16 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     has = P > 0
     injury = np.isin(cvg, ["BI", "UM"])
 
-    # ---- reopening: a closed feature reopens for a supplement carved out of the ultimate
+    # ---- reopening: a closed feature reopens for a supplement carved out of the ultimate. Its days are worked out
+    # below, once the first close is known (a total loss waiting to reimburse tax and fees closes later)
     reopen = has & (R.random(n) < pd.Series(cvg).map(REOPEN_P).to_numpy())
-    reopen_day = cal.spread_business(cd + 20 + np.floor(R.exponential(75, n)).astype(int), R.random(n))
-    supp_day = cal.spread_business(reopen_day + 3 + np.floor(R.exponential(20, n)).astype(int), R.random(n))
-    final_close = cal.spread_business(supp_day + np.where(R.random(n) < 0.5, 0, 1 + np.floor(R.exponential(7, n))).astype(int), R.random(n))
-    supp = np.where(reopen, np.maximum(np.round(P * R.uniform(0.05, 0.25, n)), 100), 0).astype(np.int64)
+    gap_reopen, u_reopen = np.floor(R.exponential(75, n)).astype(int), R.random(n)
+    gap_supp, u_supp = np.floor(R.exponential(20, n)).astype(int), R.random(n)
+    close_same_day, gap_close, u_close = R.random(n) < 0.5, np.floor(R.exponential(7, n)), R.random(n)
+    least = int(round(C.MIN_CLAIM_PAYMENT * 100))                    # no payment is smaller (config.MIN_CLAIM_PAYMENT)
+    supp = np.where(reopen, np.maximum(np.round(P * R.uniform(0.05, 0.25, n)), least), 0).astype(np.int64)
     supp = np.where(injury, np.maximum(supp // 10_000, 1) * 10_000, supp)       # injury supplements are round amounts
-    reopen &= supp < P
+    reopen &= supp <= P - least
     supp = np.where(reopen, supp, 0)
     main = P - supp                                                  # paid before the first close
 
@@ -574,60 +651,98 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     k = np.where(cvg == "MED", np.minimum(R.poisson(MED_BILLS_MEAN, n), 6), k)
     k = np.where(total | (peril == "GLASS"), 0, k)
     k = np.where(has, np.minimum(k, np.maximum(main // 5_000 - 1, 0)), 0)      # at least ~$50 a payment
-    # a total loss on a financed or leased car pays off the lender (the ownership at the loss, from the vehicle)
+    # a total loss on a financed or leased car pays off the lender (the ownership at the loss, from the vehicle), and
+    # what its gap cover pays is the lender's too
     loan = f["ownership"].to_numpy() if "ownership" in f else np.full(n, "Owned")
+    gap = cvg == "GAP"
     R.random(n)        # (once drew whether a lender was paid; still drawn so the draws after it do not move)
-    split = has & total & (loan != "Owned")
-    leased = split & (loan == "Leased")
-    fees = has & total & (R.random(n) < TOTAL_LOSS_FEES_P) & (final_day - od >= 10) & (main >= 50_000)
+    split = has & ((total & (loan != "Owned")) | gap)
+    u_cost = R.random(n)                                             # how the replacement's price compares (below)
 
     # interim payments: physical damage is paid early on the estimate, injury advances mid-way, bills throughout
     i = np.repeat(np.arange(n), k)
     pos = np.arange(len(i)) - np.repeat(np.cumsum(k) - k, k)
-    c_i = cvg[i]
+    c_i = like[i]
     t = np.select([np.isin(c_i, ["COLL", "COMP"]), c_i == "PD", np.isin(c_i, ["BI", "UM"])],
                   [R.random(len(i)) ** 2 * 0.9, R.uniform(0.05, 0.9, len(i)), R.uniform(0.15, 0.6, len(i))],
                   default=R.random(len(i)))
     order = np.lexsort((t, i))
     t = t[order]                                                     # times ascend within each feature
-    settle_day = np.where(fees, final_day - R.integers(7, 31, n).clip(max=np.maximum(final_day - od, 1)), final_day)
-    settle_day = cal.business_between(settle_day, od, final_day, R.random(n))
+    settle_day = final_day
+    proof_days = 3 + (R.integers(7, 31, n) - 7) // 2                 # from the purchase to the reimbursement: 3 to 14 days
+    R.random(n)        # (once placed an earlier settlement day; still drawn so the draws after it do not move)
+    # Sales tax and title fees on a total loss (config.TOTAL_LOSS_TAX; 215 ILCS 5/154.9): reimbursed, on top of the
+    # settlement, when the insured buys or leases a replacement within 30 days of it (simulate decides whether and
+    # when the household replaces the car: `replaced_day`), up to the tax on the value of the car lost, less when
+    # the replacement costs less. It is paid to the insured once they show the purchase, and the file stays open
+    # until then. An owner who keeps the wreck has replaced nothing.
+    tax = C.TOTAL_LOSS_TAX
+    bought = f["replaced_day"].fillna(NO_DAY).to_numpy().astype(np.int64) if "replaced_day" in f else np.full(n, NO_DAY)
+    rate = f["tax_rate"].fillna(0.0).to_numpy() if "tax_rate" in f else np.zeros(n)
+    taxed = has & total & ~f.retained.to_numpy().astype(bool) & (bought > NO_DAY) & (bought <= settle_day + tax["window_days"]) & (rate > 0)
+    lo_, hi_ = tax["costs_less"]
+    cost_share = np.where(u_cost < tax["p_costs_less"], lo_ + (hi_ - lo_) * u_cost / tax["p_costs_less"], 1.0)
+    tax_cents = np.where(taxed, np.round((f.gross.to_numpy() * rate * cost_share + tax["fees"]) * 100), 0).astype(np.int64)
+    tax_day = cal.next_business(np.maximum(settle_day, bought) + proof_days)
+    cd = np.where(taxed, np.maximum(cd, tax_day), cd)
+    reopen_day = cal.spread_business(cd + 20 + gap_reopen, u_reopen)
+    supp_day = cal.spread_business(reopen_day + 3 + gap_supp, u_supp)
+    final_close = cal.spread_business(supp_day + np.where(close_same_day, 0, 1 + gap_close).astype(int), u_close)
     span = np.maximum(settle_day - od, 0)
     inspect = np.where(np.isin(c_i, ["PD", "COLL", "COMP"]), np.minimum(3, span[i]), 0)   # paid after an appraisal
     interim_day = cal.business_between(od[i] + inspect + np.floor(t * (span[i] - inspect)).astype(int), od[i], settle_day[i], R.random(len(i)))
     w_int = np.select([np.isin(c_i, ["COLL", "COMP"]) & (pos == 0), np.isin(c_i, ["COLL", "COMP"]), c_i == "PD",
                        np.isin(c_i, ["BI", "UM"])], [4.0, 1.0, 0.5, 0.6], default=1.5)
-    w_fin = np.select([np.isin(cvg, ["COLL", "COMP"]), cvg == "PD", injury], [1.0, 3.0, 3.0], default=1.5)
+    w_fin = np.select([np.isin(like, ["COLL", "COMP"]), cvg == "PD", injury], [1.0, 3.0, 3.0], default=1.5)
     g_int = R.gamma(w_int)
     g_fin = R.gamma(w_fin)
-    g_fee = np.where(fees, R.uniform(0.02, 0.06, n), 0.0)
+    R.uniform(0.02, 0.06, n)        # (once the share of a settlement held back as fees; still drawn, as above)
     tot_g = np.bincount(i, g_int, n) + g_fin                          # shares are Dirichlet; the final payment takes the rounding
-    int_cents = np.floor(main[i] * g_int / tot_g[i] * (1 - g_fee[i])).astype(np.int64)
+    int_cents = np.floor(main[i] * g_int / tot_g[i]).astype(np.int64)
     int_cents = np.where(injury[i], int_cents // 10_000 * 10_000, int_cents)    # an injury advance is a round amount
-    fee_cents = np.where(fees, np.floor(main * g_fee), 0).astype(np.int64)
-    fin_cents = main - np.bincount(i, int_cents, n).astype(np.int64) - fee_cents
-    # the lender's payoff and the owner's balance go out on the settlement day. The payoff is the loan balance,
-    # never more than the settlement; a lessor owns the car and takes all of it. When the lender takes the whole
-    # settlement its payment is the final one (unless title and fees follow)
-    owed = np.where(loan == "Leased", 1.0, np.minimum(R.uniform(*LOAN_PAYOFF_SHARE, n), 1.0))
-    lien = np.where(split, np.minimum(np.ceil(fin_cents * owed), fin_cents), 0).astype(np.int64)    # at least a cent
-    lien_txn = np.where(split & (lien == fin_cents) & ~fees, "Final Payment", "Partial Payment")
+    # One payment a day to a payee. An interim payment that falls due on the settlement day is part of the settlement
+    # payment (which takes what the interim payments leave), and interim payments due the same day go out as one
+    int_cents = np.where(interim_day == settle_day[i], 0, int_cents)
+    _, first_leg, same_day = np.unique(i.astype(np.int64) * 10 ** 8 + interim_day + 10 ** 7, return_index=True, return_inverse=True)
+    together = np.zeros(len(i), dtype=np.int64)
+    together[first_leg] = np.bincount(same_day, int_cents, len(first_leg)).astype(np.int64)
+    # nor a payment of a few dollars: an interim payment under the minimum is left to the settlement, and when the
+    # interim payments would leave the settlement less than the minimum it is all paid at once
+    int_cents = np.where(together < least, 0, together)
+    crumb = main - np.bincount(i, int_cents, n).astype(np.int64) < least
+    int_cents = np.where(crumb[i], 0, int_cents)
+    fin_cents = main - np.bincount(i, int_cents, n).astype(np.int64)
+    # the lender's payoff and the owner's balance go out on the settlement day. The payoff is the loan balance on the
+    # loss day (`loan_balance`, from simulate; at least the smallest payment, or the car counts as owned), never more
+    # than the settlement; a lessor owns the car and takes all of it, as a lender does where no balance is given, and
+    # gap cover is all the lender's. When the lender takes the whole settlement its payment is the final one
+    R.uniform(0.35, 1.20, n)        # (once the payoff as an assumed share of the settlement; still drawn, as above)
+    owed = np.round(f["loan_balance"].fillna(np.inf).to_numpy(dtype=float) * 100) if "loan_balance" in f else np.full(n, np.inf)
+    owed = np.where((loan == "Leased") | gap, np.inf, owed)
+    lien = np.where(split, np.minimum(owed, fin_cents), 0).astype(np.int64)
+    lien = np.where(split & (fin_cents - lien < least), fin_cents, lien)        # and no balance of a few dollars to the owner
+    lien_txn = np.where(split & (lien == fin_cents), "Final Payment", "Partial Payment")
+    # a supplement after a reopening goes first to a lender the settlement left short (a lessor takes all of it), the
+    # rest to the owner; neither is paid a few dollars (they go with the other's part)
+    short = np.where(split & ~gap, np.clip(owed - lien, 0, supp), 0).astype(np.int64)
+    short = np.where(short < least, 0, np.where(supp - short < least, supp, short))
 
     legs = [
         _legs(i, interim_day, int_cents, "Partial Payment", ref=np.arange(len(i))),
         _legs(np.flatnonzero(split), settle_day[split], lien[split], lien_txn[split], role="lien"),
-        _legs(np.flatnonzero(has), settle_day[has], (fin_cents - lien)[has],
-              np.where(fees[has], "Partial Payment", "Final Payment")),
-        # a leased car's whole settlement goes to the leasing company: its title and fees and any supplement too
-        _legs(np.flatnonzero(fees), final_day[fees], fee_cents[fees], "Final Payment",
-              role=np.where(leased[fees], "lien", "")),
-        _legs(np.flatnonzero(reopen), supp_day[reopen], supp[reopen], "Supplemental Payment",
-              role=np.where(leased[reopen], "lien", "")),
+        _legs(np.flatnonzero(has), settle_day[has], (fin_cents - lien)[has], "Final Payment"),
+        # the tax and fees go to the insured, who paid them, whoever took the settlement (a lender, a lessor)
+        _legs(np.flatnonzero(taxed), tax_day[taxed], tax_cents[taxed], TAX_AND_FEES),
+        # a leased car's whole settlement goes to the leasing company: any supplement too
+        _legs(np.flatnonzero(short > 0), supp_day[short > 0], short[short > 0], "Supplemental Payment", role="lien"),
+        _legs(np.flatnonzero(supp > short), supp_day[supp > short], (supp - short)[supp > short], "Supplemental Payment"),
     ]
     # voided and reissued interim payments (net zero)
+    # (before the settlement day: the reissue is not a second payment on the day the settlement goes out)
     vd = R.random(len(i)) < VOID_P
-    void_day = np.minimum(interim_day + 2 + np.floor(R.exponential(5, len(i))).astype(int), settle_day[i])
-    void_day = cal.business_between(void_day, interim_day, settle_day[i], R.random(len(i)))
+    before = np.maximum(settle_day[i] - 1, interim_day)
+    void_day = np.minimum(interim_day + 2 + np.floor(R.exponential(5, len(i))).astype(int), before)
+    void_day = cal.business_between(void_day, interim_day, before, R.random(len(i)))
     legs += [_legs(i[vd], void_day[vd], -int_cents[vd], "Void", ref=np.flatnonzero(vd)),
              _legs(i[vd], void_day[vd], int_cents[vd], "Reissue", ref=np.flatnonzero(vd))]
     loss = pd.concat(legs, ignore_index=True)
@@ -637,7 +752,7 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     # expenses: appraisal fees early on physical damage, others at close, litigation costs as the suit runs
     exp_c = np.round(f.expense.to_numpy() * 100).astype(np.int64)
     lit = f.suit_day.to_numpy() > NO_DAY
-    early = np.isin(cvg, ["PD", "COLL", "COMP"])
+    early = np.isin(like, ["PD", "COLL", "COMP"])
     e_day = cal.business_between(np.where(early, od + np.floor(R.uniform(0.05, 0.6, n) * dur).astype(int), cd), od, cd, R.random(n))
     e_legs = [_legs(np.flatnonzero((exp_c > 0) & ~lit), e_day[(exp_c > 0) & ~lit], exp_c[(exp_c > 0) & ~lit], "")]
     li = np.flatnonzero(lit & (exp_c > 0))
@@ -671,20 +786,40 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     anchor = pd.Series(np.where(sub_main > 0, cd, NO_DAY)).groupby(occ_).transform("max").to_numpy()
     first_ = lambda x: pd.Series(x).groupby(occ_).transform("first").to_numpy()
     sub_day = cal.spread_business(anchor + first_(lag), first_(u_sub))
+    supp_sub_day = cal.spread_business(supp_day + lag, u_sub)
+    # The insured's deductible comes back with the collision recovery, in the same share (truth.simulate: ded_back;
+    # 215 ILCS 5/143b): the other insurer's payment is banked gross, with the feature's first recovery, and the
+    # company pays the deductible share on to the insured that day (DEDUCTIBLE_REIMBURSEMENT), on top of the
+    # settlement. No feature is reopened for it. (Were the recovery due the day a reopening's supplement is paid,
+    # the claim's recovery is banked the next business day: one payment a day to a payee)
+    back = np.round(f["ded_back"].fillna(0.0).to_numpy() * 100).astype(np.int64) if "ded_back" in f else np.zeros(n, dtype=np.int64)
+    back = np.where((subro > 0) & (back >= least), back, 0)
+    with_main = sub_main > 0
+    clash = pd.Series((back > 0) & with_main & reopen & (sub_day == supp_day)).groupby(occ_).transform("any").to_numpy()
+    if clash.any():
+        sub_day = np.where(clash, cal._offset(sub_day, 1), sub_day)
+    back_day = np.where(with_main, sub_day, supp_sub_day)
+    main_in, supp_in = sub_main + np.where(with_main, back, 0), sub_supp + np.where(with_main, 0, back)
     rec = pd.concat([
         _legs(np.flatnonzero(salv > 0), salvage_day[salv > 0], -salv[salv > 0], "Recovery").assign(kind="Salvage Recovery"),
         _legs(np.flatnonzero(sub_main > 0), sub_day[sub_main > 0],
-              -sub_main[sub_main > 0], "Recovery").assign(kind="Subrogation Recovery"),
-        _legs(np.flatnonzero(sub_supp > 0), cal.spread_business(supp_day + lag, u_sub)[sub_supp > 0],
-              -sub_supp[sub_supp > 0], "Recovery").assign(kind="Subrogation Recovery")], ignore_index=True)
+              -main_in[sub_main > 0], "Recovery").assign(kind="Subrogation Recovery"),
+        _legs(np.flatnonzero(sub_supp > 0), supp_sub_day[sub_supp > 0],
+              -supp_in[sub_supp > 0], "Recovery").assign(kind="Subrogation Recovery")], ignore_index=True)
+    passed_on = _legs(np.flatnonzero(back > 0), back_day[back > 0], back[back > 0], DEDUCTIBLE_REIMBURSEMENT).assign(kind="Loss")
 
-    pays = pd.concat([loss, expense, rec], ignore_index=True)
+    pays = pd.concat([loss, passed_on, expense, rec], ignore_index=True)
     pays["fid"] = f.fid.to_numpy()[pays.i.to_numpy()]
     pays["amount"] = pays.cents / 100
     pays = in_order(pays)
     pays["seq"] = np.arange(len(pays))
-    f = f.assign(paid=P / 100, reopen_day=np.where(reopen, reopen_day, NO_DAY), final_close_day=np.where(reopen, final_close, cd),
-                 supp=supp / 100)
+    # (a feature's ultimate, and the most it can pay, include the tax and fees it reimburses, and the deductible it
+    # passes on to the insured; its subrogation is what the other insurer pays, that deductible share included)
+    f = f.assign(paid=(P + tax_cents + back) / 100, reopen_day=np.where(reopen, reopen_day, NO_DAY), close_day=cd,
+                 final_close_day=np.where(reopen, final_close, cd), supp=supp / 100, tax_fees=tax_cents / 100,
+                 ded_back=back / 100, subro=(subro + back) / 100)
+    if "cap" in f:
+        f["cap"] = f["cap"].to_numpy() + (tax_cents + back) / 100
     return pays[["fid", "day", "kind", "txn", "amount", "seq", "role", "ref"]], f
 
 
@@ -742,7 +877,7 @@ def develop(cfg: C.Config, ref, res) -> dict:
     rep["feature_id"] = np.arange(1, len(rep) + 1)
 
     payments = known.merge(rep[["fid", "feature_id", "claim_id"]], on="fid")
-    payments["kind_order"] = payments.kind.map({"Loss": 0, "Expense": 1, "Salvage Recovery": 2, "Subrogation Recovery": 3})
+    payments["kind_order"] = payment_kind_order(payments.kind, payments.txn)
     payments = payments.sort_values(["day", "feature_id", "kind_order", "seq"], kind="stable").reset_index(drop=True)
     payments["payment_id"] = np.arange(1, len(payments) + 1)
     reserves = hist.merge(rep[["fid", "feature_id", "claim_id"]], on="fid")

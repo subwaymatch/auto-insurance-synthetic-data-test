@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 
 AGES = [(0, 90, "0-3 months"), (91, 365, "3-12 months"), (366, 730, "1-2 years"), (731, 10 ** 6, "over 2 years")]
-COVERAGES = ["BI", "PD", "UM", "MED", "COLL", "COMP", "RENT", "TOW"]
+COVERAGES = ["BI", "PD", "UM", "MED", "COLL", "COMP", "RENT", "TOW", "UMPD"]
 
 
 def age_band(days: np.ndarray) -> np.ndarray:

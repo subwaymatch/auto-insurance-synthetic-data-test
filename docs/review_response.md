@@ -3,12 +3,97 @@
 An outside reviewer (another AI coding assistant) has reviewed the generator three times, a dataset
 realism audit followed on 20 November 2026, two further realism audits on 22 November 2026, follow-up checks
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
-v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026 and
-one of v1.1.13 on 29 November. The newest is answered first, then the earlier ones in reverse order: the audits of
-v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
+v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026,
+one of v1.1.13 on 29 November and one of v1.1.14 on 30 November. The newest is answered first, then the earlier ones in
+reverse order: the audits of v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of v1.1.14 (30 November 2026)
+
+An audit of v1.1.14 (`main` at `80003e5`, report in [realism-audit-v1.1.14.md](realism-audit-v1.1.14.md)) rebuilt the
+default run (content hash `e93b8a9a87f74f35`, matching the release byte for byte) and seed 101; both passed all 220
+checks. It reported seven findings and a list of small items, and reviewed which of the limitations in
+[limitations.md](limitations.md) could be built. All seven findings reproduce on both books and are **confirmed and
+fixed**; of the small items four are fixed and two are **agreed, now documented**. The limitations review was taken
+up as well: every item of its first two tiers is built (the changelog lists them), and the four structural items are
+**not adopted**. "After" figures are from the default run after these changes (content hash `1fbc42682560c17c`) and
+seed 101 (`fe8947e323fbe4d8`); both pass all 322 checks.
+
+| # | Finding | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|
+| F1 | A destroyed car with no physical damage claim was taken off the policy, the other cars re-rated and a pending renewal revised before the claim's first notice | 278 of 1,890; 319 of 1,917 | 0 of 2,050; 0 of 1,954 |
+| F2 | Cars driven about half as far as real ones: reported mileage (median / mean) and true mean | 4,500 / 6,098 and 6,599; 4,500 / 6,111 and 6,611 | 7,500 / 8,963 and 9,690; 7,500 / 8,958 and 9,675 |
+| F3 | No total-loss settlement added Illinois sales tax and title fees | 0 of 3,430; 0 of 3,356 | 2,232 of 3,689 ($1.98 million); 2,115 of 3,584 ($1.87 million) |
+| F4 | Endorsements, bills and refund checks under $5 | 3,114, 1,229 and 1,077; 3,331, 1,293 and 1,144 | 0, 0 and 0; 0, 0 and 0 (3,424 and 3,706 transactions waive $8,141 and $8,911) |
+| F5 | Partial payments numbered after the final payment; one payee paid twice on a day | 527 and 456; 525 and 412 | 0 and 0; 0 and 0 |
+| F6 | Checks never cashed whatever their size, outstanding for years | 34 ($193,208, largest $31,271, 16 over three years); 26 ($146,234, largest $19,525, 11) | none over a year of $250 or more (largest $179; $114); 4 and 8 remitted to the State Treasurer |
+| F7 | Drivers first licensed before 17, before 18 and at 21 or later | 61.1%, 83.4% and 1.8%; 60.7%, 83.3% and 1.6% | 31.8%, 50.8% and 19.7%; 31.8%, 50.7% and 19.5% (drivers 25 and over) |
+
+**F1. First notice before the removal.** Confirmed. A household that takes a wrecked car off the policy is telling the
+company of the crash: for a car destroyed with no claim under its own coverages, that call (the day after the loss) is
+now the claim's first notice, so `claim.report_date` is never after the booking of the removal, and the feature that
+opens soonest opens then. The same holds for a listed driver killed in a crash. Claims with a physical damage, rental
+or towing feature already followed the report.
+
+**F2. Mileage at real levels.** Confirmed. The miles a car is driven apart from commuting were raised
+(`config.NON_COMMUTE_MILES`), so a car averages 9,690 true miles a year against FHWA's 11,026 for the nation's
+light-duty vehicles in 2023 (a metropolitan book runs below), and reported mileage follows. The mileage at which the
+base frequencies apply moved with it (`MILEAGE_REFERENCE`), so claim frequency keeps its level; the rating plan's
+mileage bands are unchanged and are now populated across their range.
+
+**F3. Tax and fees on a total loss.** Confirmed. An insured who replaces the car within 30 days of the settlement is
+reimbursed the sales tax on the car's value and $190 of title and transfer fees (215 ILCS 5/154.9), as a `Tax and Fees`
+payment once the purchase is shown; the file stays open until then. The simulation already knew when each replacement
+arrived. The expected losses in the answer key include it.
+
+**F4. A waiver rule.** Confirmed. An additional or return premium under $5 on a change or a cancellation is waived, and
+a change or cancellation that would leave less than $5 on the account is written for the amount that settles it.
+`premium_transaction.waived_premium` records the amount, so every tie still holds with it.
+
+**F5. Payments in the order made.** Confirmed. Same-day legs are numbered interim payment, lienholder payoff, final
+payment, tax and fees, supplement; an interim payment due on the settlement day is part of the settlement, and legs to
+one payee on one day are one payment.
+
+**F6. Stale checks and unclaimed property.** Confirmed, with the reviewer's follow-up on Illinois law. The chance a
+check is never cashed now falls with its amount. One of $250 or more is voided and reissued about six months on. A
+smaller one stays outstanding until it is remitted to the State Treasurer with the report filed before November 1 of
+the year it has been outstanding three years by June 30 (765 ILCS 1026), after a notice to an insured owed $50 or more.
+
+**F7. Licensing ages.** Confirmed. The age a driver was first licensed is drawn from the share of people licensed by
+each age (FHWA Table DL-20, the anchor the generator already cited for teenagers), later where more people commute by
+transit, with a tail of adults who learned late. A fifth of adult drivers are now licensed at 21 or later, so the
+inexperienced-operator surcharge is no longer a teenager flag.
+
+**Small items.** *Claim payments of cents* and *collision cover that cannot pay*: fixed (no loss payment under $25; a
+collision deductible is at most half the car's value when rated and steps down at renewal as the car loses value, so
+every feature has reserve rows). *Open features with no reserve*: the dictionary now says what the data does (a feature
+is open with nothing outstanding between its final payment and its close). *Documentation drift*: corrected.
+*Deaths known within days* and *bodily injury at the limit*: agreed, now documented in
+[limitations.md](limitations.md); a longer notice lag for deaths would need the renewal chronology to treat a death as
+it treats a late-reported write-off, and the limit shares rest on an assumed severity shape with no US benchmark.
+
+**The limitations review.** Built: claim handling and status history, special investigations files, diagnosis codes and
+claimants as people; roadside assistance; plates and a mailing ZIP; the lienholder and an amortized loan; a car off the
+road while repaired; an income statement in the ledger with a bulk reserve, and reinsurance; reinstatement; the score,
+payment plan, bundling and company over time; first jobs and retirement; comparative fault and the deductible
+recovered by subrogation; mid-term coverage changes; excluded drivers; uninsured motorist property damage and gap
+cover; agency terminations and producer departures; quote versions and declines; odometer and condition in a car's
+value; and a retune of the tenure and payment-plan links. **Not adopted** (structural, and the data would grow
+several-fold): claims from accidents before the warm-up year, billing accounts spanning several policies, a journal
+entry for each transaction, and trip-level telematics data. Reinstatement after a gap in cover is also left out.
+
+### What changed in the data
+
+Almost everything moves: later random draws change, ten features add records, and nine tables are new (43 data tables,
+were 34). Loss ratios by accident year are 87.8%, 81.6%, 67.8%, 69.2% and 70.8% for 2022 to 2026 (were 78.9%, 76.6%,
+64.8%, 61.5% and 69.0%), overall 74.3% (was 69.3%); the answer key's expected loss ratios with catastrophes are 82.3%,
+79.1%, 68.5% and 65.5% for 2022 to 2025 (were 81.2%, 78.5%, 67.7% and 64.5%), so about a point of the rise is level
+(tax and fees, and more inexperienced adult drivers) and the rest is the default seed's draw: seed 101 runs 81.0%,
+77.3% without catastrophes, and 71.0% overall. 30,310 claims (were 23,102; 6,837 of the new ones are roadside
+assistance calls). `validate.py` runs 322 checks (were 220), all passing on the default run and on seeds 101, 7, 11, 23 and 42. The test
+suite has 222 tests (221 pass, and one needs `pyarrow`). The default run's files total 461 MB (were 390 MB).
 
 ## Audit of v1.1.13 (29 November 2026)
 

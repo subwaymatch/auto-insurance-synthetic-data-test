@@ -25,6 +25,11 @@ class Population:
     incidents: pd.DataFrame  # violations and prior-carrier accidents (driver, day, kind, description)
     zip_truth: pd.DataFrame  # true ZIP hazard, including the part the insurer cannot see
     agencies: pd.DataFrame
+    # household members excluded from the policy (config.EXCLUDED): one row per person, at most one a policy, with a
+    # driver's columns, and their incidents. They are kept apart from `drv` and `incidents`: nothing that rates,
+    # underwrites or assigns cars reads them. tables.py lists them in the driver table (with_excluded)
+    excl: pd.DataFrame = None
+    excl_incidents: pd.DataFrame = None
 
 
 def row_choice(p: np.ndarray, rng: np.random.Generator) -> np.ndarray:
@@ -78,6 +83,9 @@ def _agency_names(rng: np.random.Generator, exclusive: np.ndarray, city: np.ndar
     return out
 
 
+NO_TERMINATION = 10 ** 9              # an agency still appointed: a day that never comes
+
+
 def _agencies(ref: Reference, rng: np.random.Generator) -> pd.DataFrame:
     """The agencies and the two direct units. Each agency has a size, a home ZIP, a principal (its owner, who is
     its first producer), a commission schedule and two hidden traits the insurer does not record: the quality
@@ -117,6 +125,14 @@ def _agencies(ref: Reference, rng: np.random.Generator) -> pd.DataFrame:
     since_founding = (ref.cal.start.astype("M8[D]") - np.datetime64(C.FOUNDED, "D")).astype(int)
     appointed = -np.where(agent, rng.integers(400, since_founding, len(ag)), since_founding)
     ag["appointed_days_before_start"] = -ref.cal.next_business(appointed)       # contracts take effect on business days
+    # terminations inside the extract (config.AGENCY_TERMINATION): small agencies more often than large ones. Drawn
+    # last, so everything above is as it was
+    at = C.AGENCY_TERMINATION
+    small = ag["size"].to_numpy() < np.median(ag["size"].to_numpy()[agent])
+    hazard = at["rate"] * np.where(small, at["small"], at["large"]) / ((at["small"] + at["large"]) / 2)
+    after = np.floor(rng.exponential(1.0, len(ag)) / hazard * 365.25).astype(np.int64)
+    ended = agent & (after > 30) & (after <= ref.cal.valuation_day - at["quiet_days"])
+    ag["terminated_day"] = np.where(ended, ref.cal.next_business(np.minimum(after, ref.cal.valuation_day)), NO_TERMINATION)
     return ag
 
 
@@ -232,6 +248,18 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     first_month, tenure_terms, dom = policy_calendar(cal, is_init, first_month, tenure_terms, term_months, dom_u, channel)
     first_day = cal.day_of(first_month, dom)
     inception_day = cal.day_of(first_month - tenure_terms * term_months, dom)     # when the policy was first written
+    # a household that would have gone to an agency terminated by then goes to another of its channel, still appointed
+    # that day (its own draws, so nothing else moves)
+    gone = np.flatnonzero(agencies.terminated_day.to_numpy()[agency_id - 1] <= inception_day)
+    if len(gone):
+        ra = stream(cfg.seed, "agency terminations" + tag)
+        for ch in range(2):
+            a = agencies[agencies.channel == C.CHANNELS[ch]]
+            m = gone[channel[gone] == ch]
+            az = z.iloc[a.zi]
+            dist = 69 * np.hypot(lat[m, None] - az.lat.to_numpy()[None], (lon[m, None] - az.lon.to_numpy()[None]) * 0.745)
+            wgt = (a["size"].to_numpy()[None] * np.exp(-dist / 7.0) + 1e-6) * (a.terminated_day.to_numpy()[None] > inception_day[m, None])
+            agency_id[m] = a.agency_id.to_numpy()[row_choice(wgt, ra)]
 
     pol = pd.DataFrame(dict(
         pol=np.arange(n), zi=zi, term_months=term_months, first_month=first_month, dom=dom, first_day=first_day,
@@ -277,8 +305,9 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     drv["marital"] = np.where((drv.role <= 1) & married[p_], "M", np.where(drv.role == 3, "S", single_status))
     drv["dob_day"] = np.floor(pol.first_day.to_numpy()[p_] - age * 365.25).astype(int)
     transit = zr.pct_commute_transit.to_numpy()[p_]
-    delay = r.exponential(np.where(drv.role == 3, 0.6, 0.8 + 5.0 * transit))
-    drv["licensed_day"] = drv.dob_day + ((16 + np.minimum(delay, (age - 16).clip(0))) * 365.25).astype(int)
+    scale = np.where(drv.role == 3, 0.6, 0.8 + 5.0 * transit)
+    u_lic = -np.expm1(-r.exponential(scale) / scale)       # uniform (an exponential draw, as the stream always made here)
+    drv["licensed_day"] = drv.dob_day + (licence_age(u_lic, age, transit) * 365.25).astype(int)
     # the named insured took the policy out: an adult, and licensed, by its inception. A tenure that would start
     # before they turned 18 is shortened (the policy was first written later), and one written after a late
     # licence means they were licensed by then
@@ -433,6 +462,7 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     veh["coll_ded_opt"], veh["comp_ded_opt"] = draw_deductibles(r, inc_rel[vp], zscore[vp])
     veh["full_glass"] = veh.has_comp & (r.random(nv) < C.FULL_GLASS_P)
     veh["has_rent"], veh["rent_opt"], veh["has_tow"] = draw_addons(r, veh.has_coll.to_numpy(), veh.has_comp.to_numpy())
+    veh["has_umpd"] = draw_umpd(stream(cfg.seed, "umpd" + tag), veh.has_coll.to_numpy())
     veh["added_day"] = pol.first_day.to_numpy()[vp]
     veh["removed_day"] = -1
     veh["removal_reason"] = 0          # see simulate.REMOVAL_REASONS
@@ -443,18 +473,129 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     veh["removal_known"] = -1          # the day the company learned the car had left
     veh["lost_unknown"] = False        # lost in a claim the company has not heard of by the valuation date
     veh["active"] = True
-    _opening_book_added_days(cfg, cal, pol, drv, veh, tag)
+    # the loans and leases already running on the cars, when each car was bought and joined the policy, and what makes
+    # it one car and not just a model year (its condition, odometer, loan and gap cover: equip_cars)
+    fr = stream(cfg.seed, "vehicle finance and value" + tag)
+    first = pol.first_day.to_numpy()[vp]
+    on_sale = on_sale_day(cal, veh.model_year.to_numpy())
+    months, elapsed = running_loans(fr, veh.ownership.to_numpy(), (first - on_sale) / 365.25)
+    loan_start = np.where(months > 0, np.maximum(first - np.round(elapsed * 365.25).astype(np.int64), on_sale), truth.NO_LOAN)
+    _opening_book_added_days(cfg, cal, pol, drv, veh, tag, loan_start)
+    equip_cars(fr, cal, veh, zscore[vp], loan_start, months)
+    # a deductible worth insuring over, on the car's own value (drawn above, with the coverages)
+    worth = truth.car_value({c: veh[c].to_numpy() for c in truth.VALUE_COLUMNS}, slice(None), first, cal)
+    veh["coll_ded_opt"] = affordable_deductible(veh.coll_ded_opt.to_numpy(), worth)
+    veh["comp_ded_opt"] = np.minimum(veh.comp_ded_opt.to_numpy(), veh.coll_ded_opt.to_numpy() + 1)
+    excl, excl_incidents = excluded_members(cfg, ref, pol, drv, zt, tag)
 
-    return Population(pol=pol, drv=drv, veh=veh, usage=usage, incidents=incidents, zip_truth=zt, agencies=agencies)
+    return Population(pol=pol, drv=drv, veh=veh, usage=usage, incidents=incidents, zip_truth=zt, agencies=agencies,
+                      excl=excl, excl_incidents=excl_incidents)
 
 
-def _opening_book_added_days(cfg, cal, pol: pd.DataFrame, drv: pd.DataFrame, veh: pd.DataFrame, tag: str) -> None:
+def excluded_share(tier: np.ndarray) -> np.ndarray:
+    """The chance each policy lists an excluded household member, by its company tier: config.EXCLUDED's share over
+    the book, tilted by the tier weights (their average over these policies keeps the overall share)."""
+    w = np.array(C.EXCLUDED["tier_weight"], dtype=float)[np.asarray(tier)]
+    return np.clip(C.EXCLUDED["share"] * w / w.mean(), 0.0, 1.0) if len(w) else w
+
+
+def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.DataFrame, tag: str = "") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The household members excluded from their policies (config.EXCLUDED), and their driving records as the company
+    saw them when it underwrote the policy. They are people in addition to the rated drivers: a son or daughter of 16
+    to 24 (in a household whose named insured is 36 to 62, each parent at least 18 at the birth), or another adult
+    with a bad record. Each has a driver's columns (ids are local: 0, 1, ...; tables.with_excluded numbers them after
+    the rated drivers), joined when the policy's own drivers did, and stays for the life of the policy. Their draws
+    come from streams of their own, so the rest of the population is as it would be without them.
+    Returns (members, incidents); incidents hold only what was on the record by the day the policy was underwritten
+    (its quote day): the company orders no later record of someone it does not rate."""
+    E, cal, z = C.EXCLUDED, ref.cal, ref.zips
+    r, nr, ns = stream(cfg.seed, "excluded drivers" + tag), stream(cfg.seed, "excluded names" + tag), ref.names
+    n = len(pol)
+    idx = np.flatnonzero(r.random(n) < excluded_share(pol.tier.to_numpy()))
+    m = len(idx)
+    ni = pol.ni_drv.to_numpy()[idx]
+    ni_age = pol.ni_age.to_numpy()[idx]
+    first = pol.first_day.to_numpy()[idx]
+    zr = z.iloc[pol.zi.to_numpy()[idx]]
+    # the younger parent on the policy: a child is at least 18 years younger
+    sp = drv[drv.role.to_numpy() == 1]
+    sp_age = pd.Series(sp.age.to_numpy(), index=sp.pol.to_numpy()).reindex(idx).to_numpy()
+    younger = np.where(np.isnan(sp_age), ni_age, np.minimum(ni_age, np.nan_to_num(sp_age)))
+    kid_age = np.minimum(16 + r.random(m) * 9, younger - 18)
+    young = (ni_age >= 36) & (ni_age <= 62) & (r.random(m) < E["youthful_p"]) & (kid_age >= 16)
+    age = np.where(young, kid_age, np.clip(ni_age + r.normal(0, 10, m), 18, 85))
+    role = np.where(young, 3, 2)
+    male = r.random(m) < 0.6                                   # (ASSUMED: more often men)
+    u = r.random(m)
+    p_div = np.interp(age, [18, 30, 45, 60, 80], [0.0, 0.08, 0.25, 0.28, 0.15])
+    p_wid = np.interp(age, [18, 55, 70, 85], [0.0, 0.02, 0.15, 0.45])
+    marital = np.where(young, "S", np.where(u < p_wid, "W", np.where(u < p_wid + p_div, "D", "S")))
+    dob = np.floor(first - age * 365.25).astype(int)
+    transit = zr.pct_commute_transit.to_numpy()
+    licensed = dob + (licence_age(r.random(m), age, transit) * 365.25).astype(int)
+    latent = r.gamma(C.LATENT_GAMMA_SHAPE, 1 / C.LATENT_GAMMA_SHAPE, m) * pol.household_factor.to_numpy()[idx] * E["latent"]
+    school_end = dob + (school_end_age(r, m) * 365.25).astype(int)
+    employed, commute = draw_commute(r, age, zr, (zr.region == "City of Chicago").to_numpy())
+    # names: a child carries the household's surname (the husband's, when the named insured is his wife); another
+    # adult their own. No one shares a first name with anyone on the policy
+    group = ns.related_group(nr, drv.race_group.to_numpy()[ni], ns.zip_mix(zr), np.where(young, 1.0, names.SAME_GROUP_OTHER_ADULT))
+    born = np.floor(cal.year_frac(dob)).astype(int)
+    first_name = ns.first_name(nr, group, male, born)
+    own = ns.surname(nr, group)
+    h = drv[(drv.role.to_numpy() == 1) & drv.male.to_numpy()]
+    husband = pd.Series(h.last_name.to_numpy(), index=h.pol.to_numpy())
+    husband = husband[~husband.index.duplicated()].reindex(idx).to_numpy()
+    family = np.where(~drv.male.to_numpy()[ni] & pd.notna(husband), husband, drv.last_name.to_numpy()[ni])
+    last_name = np.where(young, family, own)
+    on = drv[np.isin(drv.pol.to_numpy(), idx)]
+    taken = set(zip(on.pol.to_numpy().tolist(), on.first_name.to_numpy().tolist()))
+    for _ in range(20):
+        clash = np.array([(q, f) in taken for q, f in zip(idx.tolist(), first_name.tolist())], dtype=bool)
+        if not clash.any():
+            break
+        first_name[clash] = ns.first_name(nr, group[clash], male[clash], born[clash])
+    # joined when the policy's own drivers did: at its inception or on being licensed (a child) or of age (an adult)
+    # for a policy already renewing when the extract opens, on its first day for one written in it
+    inception = pol.inception_day.to_numpy()[idx]
+    adult = np.where(young, licensed, dob + int(18 * 365.25) + 1)
+    joined = np.minimum(np.maximum(np.maximum(inception, licensed), adult), first)
+    added = np.where(pol.tenure_terms.to_numpy()[idx] > 0, joined, first)
+    ex = pd.DataFrame(dict(
+        pol=idx, role=role, age=age, drv=np.arange(m), ord=pol.n_drv.to_numpy()[idx], male=male, marital=marital, dob_day=dob,
+        licensed_day=licensed, latent=latent, good_grades=False, school_end_day=school_end, employed=employed,
+        commute_miles=commute, race_group=group, first_name=first_name, last_name=last_name, added_day=added,
+        removed_day=-1, removal_reason=0, active=True, assigned=False))
+    # the record the company saw when it underwrote the policy: the three years before, known by the quote day. The
+    # adult was excluded for it: at least one major violation, convicted and on the record by then
+    quote = pol.quote_day.to_numpy()[idx]
+    t0 = np.maximum(first - C.LOOKBACK_DAYS, licensed)
+    hazard = zt.true_crash_hazard.to_numpy()[pol.zi.to_numpy()[idx]]
+    inc = [violations(ex, t0, quote, r, cal), prior_accidents(r, ex.assign(assigned=True), t0, quote, first, hazard, cal)]
+    bad = np.flatnonzero(~young)
+    for kind, mean, least, labels, probs in (("major", E["majors"], 1, C.MAJOR_VIOLATIONS, C.MAJOR_VIOLATION_P),
+                                              ("minor", E["minors"], 0, C.MINOR_VIOLATIONS, C.MINOR_VIOLATION_P)):
+        d = np.repeat(bad, least + r.poisson(mean, len(bad)))
+        span = np.maximum(quote[d] - 150 - t0[d], 1)           # early enough for the conviction to have posted
+        day = (t0[d] + r.random(len(d)) * span).astype(int)
+        known = cal.spread_business(day + draw_lag(r, len(d), **C.MVR_POSTING_LAG), r.random(len(d)))
+        inc.append(pd.DataFrame(dict(drv=d, day=day, kind=kind, description=r.choice(labels, len(d), p=probs), known_day=known)))
+    inc = pd.concat(inc, ignore_index=True)
+    inc = inc[(inc.known_day.to_numpy() <= quote[inc.drv.to_numpy()]) & (inc.day.to_numpy() >= t0[inc.drv.to_numpy()])].reset_index(drop=True)
+    inc["pol"] = idx[inc.drv.to_numpy()]
+    inc["conviction_day"] = conviction_days(stream(cfg.seed, "excluded convictions" + tag), cal, inc)
+    return ex, inc.sort_values(["drv", "day"], kind="stable").reset_index(drop=True)
+
+
+def _opening_book_added_days(cfg, cal, pol: pd.DataFrame, drv: pd.DataFrame, veh: pd.DataFrame, tag: str, loan_start=None) -> None:
     """When the drivers and cars of a policy already renewing on the start date joined it. They were on the policy
     before its first term in the extract was rated, so they joined before that rating date: a driver at the
     policy's inception or on being licensed, a car at inception or when it was bought (its model year on sale,
     then a few years' holding), whichever is later. One that would have joined after the rating date makes the
     insurer re-rate that renewal (simulate.run). Policies first written in the extract add everything on their
-    first day, after the quote that rated them, as new business does."""
+    first day, after the quote that rated them, as new business does.
+    A financed or leased car was bought the day its loan or lease began (`loan_start`, per car; truth.NO_LOAN
+    without one), so that is the day it joined, if the policy was already running. Also sets `bought_day`, the day
+    the household bought each car, on every policy."""
     r = stream(cfg.seed, "added days" + tag)
     first, renewing = pol.first_day.to_numpy(), pol.tenure_terms.to_numpy() > 0
     inception = cal.day_of(pol.first_month.to_numpy() - pol.tenure_terms.to_numpy() * pol.term_months.to_numpy(),
@@ -466,11 +607,117 @@ def _opening_book_added_days(cfg, cal, pol: pd.DataFrame, drv: pd.DataFrame, veh
     joined = np.minimum(np.maximum(np.maximum(inception[dp], drv.licensed_day.to_numpy()), adult), first[dp])
     drv["added_day"] = np.where(renewing[dp], joined, first[dp])
     vp = veh.pol.to_numpy()
-    on_sale = (np.array([f"{y - 1}-10-01" for y in veh.model_year.to_numpy()], dtype="datetime64[D]")
-               - cal.start).astype(int)
+    on_sale = on_sale_day(cal, veh.model_year.to_numpy())
     held = before_rating[vp] - np.floor(r.exponential(C.OPENING_CAR_HELD_YEARS * 365.25, len(vp))).astype(int)
-    joined = np.minimum(np.maximum(np.maximum(inception[vp], on_sale), held), first[vp])
+    bought = np.maximum(on_sale, held)
+    if loan_start is not None:
+        bought = np.where(np.asarray(loan_start) > truth.NO_LOAN, loan_start, bought)
+    joined = np.minimum(np.maximum(inception[vp], bought), first[vp])
     veh["added_day"] = np.where(renewing[vp], joined, first[vp])
+    veh["bought_day"] = np.minimum(bought, veh.added_day.to_numpy())
+
+
+def on_sale_day(cal, model_year) -> np.ndarray:
+    """The day each model year went on sale: October 1 of the year before."""
+    year = (np.asarray(model_year, dtype=np.int64) - 1971).astype("M8[Y]")
+    return ((year.astype("M8[M]") + np.timedelta64(9, "M")).astype("M8[D]") - cal.start.astype("M8[D]")).astype(np.int64)
+
+
+def _pick(table: dict, u) -> np.ndarray:
+    """The key of `table` (key: probability) each uniform draw u falls on."""
+    keys, cum = np.array(list(table)), np.cumsum(list(table.values()))
+    return keys[np.searchsorted(cum, u, side="right").clip(0, len(keys) - 1)]
+
+
+def running_loans(r: np.random.Generator, ownership, years_on_sale) -> tuple[np.ndarray, np.ndarray]:
+    """The loans and leases already running on cars a household has when its policy enters the data: each one's
+    term in months (0 for a car owned outright) and how many years ago it began. A contract still running was taken
+    out less than its term ago, and no earlier than the car's model year went on sale (`years_on_sale` ago); a lease
+    began on a new car (config.LEASE_NEW_WITHIN_YEARS). Longer terms are likelier to be found still running, in
+    proportion to the time they leave to be found in, and the start is even over that time (config.LOAN_TERM_P,
+    LEASE_TERM_P). Two draws per car, whatever it is."""
+    ownership, years_on_sale = np.asarray(ownership), np.asarray(years_on_sale, dtype=float)
+    n = len(ownership)
+    u_term, u_at = r.random(n), r.random(n)
+    months, elapsed = np.zeros(n, dtype=np.int64), np.zeros(n)
+    for kind, table, new_within in (("Financed", C.LOAN_TERM_P, None), ("Leased", C.LEASE_TERM_P, C.LEASE_NEW_WITHIN_YEARS)):
+        m = np.flatnonzero(ownership == kind)
+        terms, share = np.array(list(table)), np.array(list(table.values()))
+        age = years_on_sale[m][:, None]
+        hi = np.minimum(terms[None, :] / 12, age)
+        lo = np.zeros_like(hi) if new_within is None else np.broadcast_to(np.maximum(age - new_within, 0.0), hi.shape)
+        w = share[None, :] * np.clip(hi - lo, 0.0, None)
+        w[w.sum(axis=1) <= 0, -1] = 1.0        # no term fits (a lease run past its end): the longest, as late as it could start
+        cum = np.cumsum(w, axis=1)
+        k = (u_term[m][:, None] * cum[:, -1:] > cum).sum(axis=1).clip(0, len(terms) - 1)
+        at = np.arange(len(m))
+        months[m] = terms[k]
+        elapsed[m] = lo[at, k] + u_at[m] * np.clip(hi[at, k] - lo[at, k], 0.0, None)
+    return months, elapsed
+
+
+def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_start=None, loan_months=None) -> None:
+    """Gives each car what makes it one car and not just a model year, in place: the day it was first sold, its
+    condition factor and its odometer (truth.car_factor values it with them), the loan or lease it was bought with
+    (truth.loan_balance), and whether it carries gap cover. All the config parameters behind them are ASSUMED.
+
+    `veh` holds the cars as insured (model year, price, ownership, true annual mileage, collision cover), with
+    `added_day`, the day each joined the policy, and `bought_day`, the day the household bought it (the same day for
+    a car bought while insured here). `loan_start` and `loan_months`: the loans and leases already running on cars
+    the household had before (running_loans); without them every loan or lease starts on `bought_day`. `score_z`:
+    the household's insurance score in standard deviations, per car, as a stand-in for its credit. The same draws
+    are made for every car, whatever it is, so the stream does not depend on the fleet's mix."""
+    n = len(veh)
+    my, own = veh.model_year.to_numpy(), veh.ownership.to_numpy()
+    added, bought = veh.added_day.to_numpy().astype(np.int64), veh.bought_day.to_numpy().astype(np.int64)
+    u_sold, z_cond, z_prior = r.random(n), r.standard_normal(n), r.standard_normal(n)
+    delivery = r.integers(C.DELIVERY_MILES[0], C.DELIVERY_MILES[1] + 1, n)
+    u_term, z_apr, z_ltv, u_cost, u_gap = r.random(n), r.standard_normal(n), r.standard_normal(n), r.random(n), r.random(n)
+    leased, financed = own == "Leased", own != "Owned"
+    start = np.where(financed, bought, truth.NO_LOAN) if loan_start is None else np.asarray(loan_start)
+    on_sale = on_sale_day(cal, my)
+    # first sold some time in the year after its model year went on sale, or the day this household bought it if
+    # that came first (it bought the car new); a lease starts on a new car
+    new_lease = leased & (start - on_sale <= C.LEASE_NEW_WITHIN_YEARS * 365.25)
+    sold = np.where(new_lease, start, np.minimum(on_sale + np.floor(u_sold * 365).astype(np.int64), bought))
+    sigma = C.CAR_CONDITION_SIGMA
+    veh["condition"] = np.exp(sigma * z_cond - sigma ** 2 / 2)
+    veh["service_day"] = sold
+    # the odometer on the day it joined: delivery miles on a new car, else the norm for its years in service times
+    # the car's own factor (part this household's driving, part chance)
+    sigma = C.PRIOR_MILEAGE_SIGMA
+    own_driving = (veh.true_miles.to_numpy() / C.MILEAGE_NORM) ** C.PRIOR_MILEAGE_OWN
+    ratio = np.clip(own_driving * np.exp(sigma * z_prior - sigma ** 2 / 2), *C.PRIOR_MILEAGE_RANGE)
+    reading = np.maximum(truth.norm_miles((added - sold) / 365.25) * ratio, delivery)
+    veh["odo0"], veh["odo_at"], veh["odo_day"] = reading, reading.copy(), added
+    # the loan or lease: its term, and from the car's value on the day it began the amount, the rate and (a lease)
+    # the residual value left owing at the end
+    if loan_months is None:
+        months = np.where(leased, _pick(C.LEASE_TERM_P, u_term), np.where(financed, _pick(C.LOAN_TERM_P, u_term), 0))
+    else:
+        months = np.asarray(loan_months)
+    at = np.where(financed, start, added)
+    value = truth.car_value({c: veh[c].to_numpy() for c in truth.VALUE_COLUMNS}, slice(None), at, cal, history=True)
+    new_then = (sold >= at) | leased
+    z = np.clip(np.asarray(score_z, dtype=float), -2.0, 2.0)
+    A, L = C.LOAN_APR, C.LOAN_TO_VALUE
+    apr = np.clip(np.where(new_then, A["new"], A["used"]) * np.exp(A["score"] * z + A["sigma"] * z_apr), A["low"], A["high"])
+    ltv = np.clip(L["median"] * np.exp(L["score"] * z + L["sigma"] * z_ltv), L["low"], L["high"])
+    cost = C.LEASE_COST[0] + (C.LEASE_COST[1] - C.LEASE_COST[0]) * u_cost
+    residual = pd.Series(months).map(C.LEASE_RESIDUAL).fillna(0.0).to_numpy()
+    veh["loan_start"] = np.where(financed, start, truth.NO_LOAN)
+    veh["loan_months"] = np.where(financed, months, 0)
+    veh["loan_apr"] = np.where(financed, np.round(apr, 4), 0.0)                  # as published: to a hundredth of a percent
+    veh["loan_amount"] = np.where(financed, np.round(value * np.where(leased, cost, ltv)), 0.0)        # whole dollars
+    veh["loan_balloon"] = np.where(leased, np.round(value * residual), 0.0)
+    veh["loan_end"] = np.where(financed, truth.months_later(cal, np.where(financed, start, 0), np.where(financed, months, 0)),
+                               truth.NO_LOAN)
+    # gap cover: offered with collision on a financed or leased car, taken more often on a lease, on a newer car and
+    # by those who borrowed more against it
+    G = C.P_GAP
+    p_gap = np.where(leased, G["leased"], np.interp(cal.year_frac(added) - my, G["financed_age"], G["financed"])
+                     * np.interp(ltv, G["ltv"], G["ltv_factor"]))
+    veh["has_gap"] = financed & veh.has_coll.to_numpy().astype(bool) & (u_gap < p_gap)
 
 
 def anniversary_day(cal, month, u, channel) -> np.ndarray:
@@ -508,21 +755,55 @@ def policy_calendar(cal, is_init, first_month, tenure_terms, term_months, dom_u,
     return first_month, tenure_terms, dom
 
 
+def licence_age(u, age, transit) -> np.ndarray:
+    """The age each driver was first licensed, for uniform draws u: from the share of people licensed by each age
+    (config.LICENSED_BY_AGE, later where more commute by transit), given that the driver is licensed by their age
+    now. Never before 16 or after `age`."""
+    ages, share = np.array(list(C.LICENSED_BY_AGE)), np.array(list(C.LICENSED_BY_AGE.values()))
+    age = np.asarray(age, dtype=float)
+    power = 1 + C.LICENCE_TRANSIT * np.asarray(transit, dtype=float)
+    by_now = np.interp(age, ages, share) ** power
+    q = (np.asarray(u) * by_now) ** (1 / power)
+    return np.clip(np.interp(q, share, ages), 16.0, np.maximum(age, 16.0))
+
+
+def employed_share(age) -> np.ndarray:
+    """The share of people in work at `age` (config.EMPLOYED_BY_AGE)."""
+    return np.interp(age, list(C.EMPLOYED_BY_AGE), list(C.EMPLOYED_BY_AGE.values()))
+
+
 def draw_commute(r: np.random.Generator, age, zrows: pd.DataFrame, in_city):
     """Employment and one-way commute miles by car, from each driver's age and home ZIP profile."""
-    nd = len(age)
-    employed = r.random(nd) < np.interp(age, [16, 18, 22, 60, 66, 75], [0.15, 0.45, 0.78, 0.74, 0.30, 0.05])
+    employed = r.random(len(age)) < employed_share(age)
+    return employed, np.where(employed, commute_of_employed(r, zrows, in_city), 0)
+
+
+def commute_of_employed(r: np.random.Generator, zrows: pd.DataFrame, in_city) -> np.ndarray:
+    """One-way commute miles by car of people in work living in `zrows`: 0 for those who work from home or do not
+    drive to work."""
+    nd = len(zrows)
     wfh = zrows.pct_work_from_home.to_numpy()
-    drives = employed & (r.random(nd) < (zrows.pct_commute_drive.to_numpy() / (1 - wfh)).clip(0.05, 0.98)) & (r.random(nd) > wfh)
+    drives = (r.random(nd) < (zrows.pct_commute_drive.to_numpy() / (1 - wfh)).clip(0.05, 0.98)) & (r.random(nd) > wfh)
     miles = zrows.mean_commute_minutes.to_numpy() * np.where(in_city, 0.30, 0.48) * np.exp(r.normal(-0.1, 0.55, nd))
-    return employed, np.where(drives, np.clip(np.round(miles), 1, 65), 0)
+    return np.where(drives, np.clip(np.round(miles), 1, 65), 0)
+
+
+def employment_changes(u, age, years, employed):
+    """Who starts work and who stops in the `years` after `age`, for uniform draws u: at the rates that keep the share
+    in work at each age on its profile as people age (employed_share). Someone not working starts while the share
+    rises (first jobs), someone working stops while it falls (retirement). Returns (starts, stops)."""
+    age, employed = np.asarray(age, dtype=float), np.asarray(employed, dtype=bool)
+    p0, p1 = employed_share(age), employed_share(age + years)
+    starts = ~employed & (np.asarray(u) < np.clip((p1 - p0) / np.maximum(1 - p0, 1e-9), 0, 1))
+    stops = employed & (np.asarray(u) < np.clip((p0 - p1) / np.maximum(p0, 1e-9), 0, 1))
+    return starts, stops
 
 
 def draw_mileage(r: np.random.Generator, commute, driver_age, employed, extra, in_city):
     """True and reported annual mileage and use for vehicles with the given primary drivers."""
     nv = len(commute)
     commute = commute * ~extra
-    true_miles = (5200 + commute * 2 * 230) * np.exp(r.normal(-0.06, 0.35, nv)) * np.where(in_city, 0.85, 1.0) \
+    true_miles = (C.NON_COMMUTE_MILES + commute * 2 * 230) * np.exp(r.normal(-0.06, 0.35, nv)) * np.where(in_city, 0.85, 1.0) \
         * np.interp(driver_age, [16, 25, 60, 70, 85], [0.8, 1.0, 1.0, 0.8, 0.5]) * np.where(extra, 0.45, 1.0)
     true_miles = np.clip(true_miles, 800, 38_000)
     reported = np.clip(np.round(true_miles * np.exp(r.normal(-0.10, 0.22, nv)) / 500) * 500, 1000, 30_000)
@@ -545,11 +826,23 @@ def draw_addons(r: np.random.Generator, has_coll, has_comp):
             np.asarray(has_comp) & (r.random(n) < C.P_TOWING))
 
 
+def draw_umpd(r: np.random.Generator, has_coll) -> np.ndarray:
+    """Uninsured motorist property damage cover: some of the cars without collision buy it (config.UMPD)."""
+    return ~np.asarray(has_coll, dtype=bool) & (r.random(len(has_coll)) < C.UMPD["takeup"])
+
+
 def draw_deductibles(r: np.random.Generator, inc_rel, score_z):
     """Collision and comprehensive deductible options; wealthier, better-scored households choose higher ones."""
     tilt = np.clip(0.25 * np.log(inc_rel) + 0.15 * score_z, -0.6, 0.6)[:, None] * np.array([-1.5, -0.5, 0.6, 1.4])[None, :]
     coll = row_choice(np.array(C.COLL_DED_P)[None, :] * np.exp(tilt), r)
     return coll, np.minimum(row_choice(np.array(C.COMP_DED_P)[None, :] * np.exp(tilt), r), coll + 1)
+
+
+def affordable_deductible(opt, value) -> np.ndarray:
+    """Collision deductible options no more than config.MAX_DEDUCTIBLE_SHARE of each car's value: the option held,
+    or the highest that qualifies (the lowest of all for the cheapest cars)."""
+    most = np.searchsorted(C.COLL_DEDUCTIBLES, C.MAX_DEDUCTIBLE_SHARE * np.asarray(value, dtype=float), side="right") - 1
+    return np.minimum(np.asarray(opt), np.maximum(most, 0))
 
 
 def school_end_age(r: np.random.Generator, m: int) -> np.ndarray:

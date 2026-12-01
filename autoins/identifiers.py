@@ -7,7 +7,8 @@ Two things happen here, after every table is built:
   year and a sequence) and each of its features a suffix, a vehicle a 17-character VIN with a valid check
   digit and a unit number on its policy, a driver a driver number and a masked licence number, an agency a
   producer code. Serial numbers have gaps: this extract is the Chicago-area part of a regional carrier, and
-  the rest of the company draws numbers from the same counters.
+  the rest of the company draws numbers from the same counters. A vehicle also has an Illinois licence plate
+  (license_plates, called by tables.build, which knows when each car was bought).
 
 * Surrogate keys. The integer ..._id columns are renumbered in the order the records were created (a policy
   by the day it was written, a term by the day it was offered, a driver or vehicle by the day it joined, an
@@ -26,10 +27,12 @@ Two things happen here, after every table is built:
 
 Everything is fictional. VINs keep the catalogue's made-up manufacturer prefix (position 1 is "0", which no
 real manufacturer uses); licence numbers are masked and are NOT computed the way Illinois computes real ones
-(from the name, birth date and sex), so no synthetic driver carries a real person's number.
+(from the name, birth date and sex), so no synthetic driver carries a real person's number. Plate numbers follow
+Illinois' passenger formats but are drawn from a made-up sequence: any match with a real plate is chance.
 """
 from __future__ import annotations
 
+import re
 import zlib
 
 import numpy as np
@@ -47,6 +50,19 @@ VIN_VALUE = {**{str(d): d for d in range(10)},
              **dict(zip("STUVWXYZ", range(2, 10)))}
 VIN_WEIGHT = np.array([8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2])
 PLANT_CODES = "ABCDEFGHJKLMNPRSTUVWXYZ"
+# Licence plates, in Illinois' standard passenger formats: the current series, two letters and five digits
+# (`AB 12345`, issued since the 2017 plate design), and the one before it, a letter and six digits (`A12 3456`).
+# The formats are Illinois'; everything else is ASSUMED: each series is issued in order from the day it began
+# (PLATE_SERIES: older series or not -> first day, numbers in the series), PLATES_PER_DAY numbers a day statewide,
+# so a plate number rises with the day the plate was issued, with gaps for the state's other cars. A car's plate
+# was issued the day its household bought it. Illinois has been replacing its older plates since 2017: a car bought
+# before then still carries its older-series plate with probability PLATE_KEPT_OLDER_P, and otherwise was given a
+# current-series one some day from 2017 to PLATE_REPLACED_BY.
+PLATE_SERIES = {False: ("2017-01-01", 26 ** 2 * 100_000), True: ("2006-01-01", 26 * 1_000_000)}
+PLATES_PER_DAY = 4_000.0
+PLATE_KEPT_OLDER_P = 0.40
+PLATE_REPLACED_BY = "2021-12-31"
+PLATE_FORMAT = re.compile(r"[A-Z]{2} \d{5}|[A-Z]\d{2} \d{4}")
 
 
 # table: (the column dating each record's creation, the day the system that keys it went live). ASSUMED history:
@@ -65,6 +81,13 @@ KEY_SYSTEMS = {
     "claim_payment": ("payment_date", "2012-10-01"), "claim_reserve_transaction": ("transaction_date", "2012-10-01"),
     "vendor": (None, "2012-10-01"), "quote": ("quote_date", "2014-03-01"), "customer_contact": ("contact_date", "2016-01-01"),
     "telematics_enrollment": ("enrollment_date", "2018-04-01"), "telematics_score": ("period_end_date", "2018-04-01"),
+    # (last, so that the counters of the tables above draw what they drew before this table existed; a policy's first
+    # row is made the day the policy is written, not on from_date: _assigned)
+    "policy_producer_history": ("from_date", C.FOUNDED),
+    # the claim files (claim_files.py), keyed by the claims system. Listed last, so that the counters above draw the
+    # same numbers as before these tables existed. A claimant's record is set up when their first feature is opened
+    "claim_assignment": ("assigned_date", "2012-10-01"), "claim_status_history": ("status_date", "2012-10-01"),
+    "siu_referral": ("referral_date", "2012-10-01"), "claimant": (None, "2012-10-01"),
 }
 
 
@@ -111,6 +134,44 @@ def full_vins(patterns: np.ndarray, makes: np.ndarray, group: np.ndarray, rng: n
     body = np.char.add(np.char.add(np.char.replace(patterns.astype(str), "*", "0"), plant.astype(str)), serial.astype(str))
     check = vin_check_digit(body)
     return np.char.add(np.char.add(np.array([b[:8] for b in body]), check), np.array([b[9:] for b in body]))
+
+
+def plate_text(serial: int, older: bool = False) -> str:
+    """The plate with this number in its series' sequence: `AB 12345` in the current series (the letters turn over
+    every 100,000 plates), `A12 3456` in the older one (the letter every million). One number, one plate."""
+    serial = int(serial) % PLATE_SERIES[bool(older)][1]
+    letter = lambda k: chr(65 + k)
+    if older:
+        return f"{letter(serial // 1_000_000)}{serial // 10_000 % 100:02d} {serial % 10_000:04d}"
+    return f"{letter(serial // 2_600_000)}{letter(serial // 100_000 % 26)} {serial % 100_000:05d}"
+
+
+def plate_is_valid(plate: str) -> bool:
+    """Whether a plate is in one of the two Illinois passenger formats used here: `AB 12345` or `A12 3456`."""
+    return PLATE_FORMAT.fullmatch(str(plate)) is not None
+
+
+def license_plates(cfg: C.Config, cal, registered: np.ndarray) -> np.ndarray:
+    """A licence plate for each vehicle, no two alike, from the day (number) its household bought and registered it
+    (see PLATE_SERIES). Within a series the numbers rise with the day of issue: plates are numbered in that order,
+    each after a random gap for the plates the state issued to other cars in between. Draws of its own."""
+    R = stream(cfg.seed, "license plates")
+    registered = np.asarray(registered, dtype=np.int64)
+    n = len(registered)
+    day = lambda d: int((np.datetime64(d) - cal.start.astype("M8[D]")).astype(int))
+    began = {older: day(first) for older, (first, _) in PLATE_SERIES.items()}
+    u, w = R.random(n), R.random(n)
+    older = (registered < began[False]) & (u < PLATE_KEPT_OLDER_P)
+    replaced = began[False] + np.floor(w * (day(PLATE_REPLACED_BY) - began[False] + 1)).astype(np.int64)
+    issued = np.where(registered >= began[False], registered, np.where(older, np.maximum(registered, began[True]), replaced))
+    moment = issued + R.random(n)                           # plates issued on one day, in a random order
+    out = np.empty(n, dtype=object)
+    for series in (True, False):
+        m = np.flatnonzero(older == series)
+        m = m[np.argsort(moment[m], kind="stable")]
+        serial = np.cumsum(1 + R.poisson(PLATES_PER_DAY * np.diff(np.r_[float(began[series]), moment[m]])))
+        out[m] = [plate_text(k, series) for k in serial]
+    return out
 
 
 # ------------------------------------------------------------------------------------------- numbering
@@ -160,6 +221,13 @@ def _remap(tables: dict, table: str, new_id: np.ndarray) -> None:
             tables[t] = tables[t].sort_values(pk, kind="stable").reset_index(drop=True)
 
 
+def _assigned(hist: pd.DataFrame, policy_id, written: np.ndarray, day) -> np.ndarray:
+    """The day each row of policy_producer_history was made: a policy's first producer is recorded the day the policy
+    is written (`written`, for the policies `policy_id`), before it takes effect; a book transfer on its day."""
+    first = pd.Series(written, index=np.asarray(policy_id)).reindex(hist.policy_id).to_numpy()
+    return np.where(hist.reason == "Wrote the Policy", first, day(hist.from_date))
+
+
 def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
     """Add the business keys and renumber the surrogate keys (see the module docstring). T and K are the data
     tables and the answer key; both are changed in place."""
@@ -183,6 +251,9 @@ def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
     number = [f"{s:07d}-{c}-{k:02d}" for s, c, k in zip(serial, code, check)]
     pol.insert(1, "policy_number", number)
     _remap(both, "policy", 1_000_000 + _rank(serial))
+    h = both.get("policy_producer_history")             # a policy's producers, in the order they were recorded
+    if h is not None:                                   # (`pol` is still in the order of `written`, with its new keys)
+        _remap(both, "policy_producer_history", _rank(_assigned(h, pol.policy_id, written, day), h.policy_id.to_numpy()))
     pol = both["policy"]
 
     # ---- terms, drivers, vehicles, exposure rows: in the order they were created
@@ -223,8 +294,11 @@ def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
 
     # ---- quotes, agencies, companies
     q = both["quote"]
-    yy = pd.to_datetime(q.quote_date).dt.year.to_numpy() % 100
-    q.insert(1, "quote_number", [f"Q{y:02d}-{s:07d}" for y, s in zip(yy, _gapped(q.quote_id.to_numpy(), R, mean_gap=5.0, by=yy))])
+    v1 = q[q.quote_version == 1]                # a quote is numbered when first given; its later versions keep the number
+    yy = pd.to_datetime(v1.quote_date).dt.year.to_numpy() % 100
+    number = pd.Series([f"Q{y:02d}-{s:07d}" for y, s in zip(yy, _gapped(v1.quote_id.to_numpy(), R, mean_gap=5.0, by=yy))],
+                       index=v1.quote_id.to_numpy())
+    q.insert(1, "quote_number", number.reindex(q.original_quote_id).to_numpy())
     a = both["agency"]
     codes = np.sort(R.choice(np.arange(1_000, 99_000), len(a), replace=False))
     direct = (a.channel == "Direct").to_numpy()
@@ -260,6 +334,8 @@ def surrogate_keys(cfg: C.Config, cal, T: dict, K: dict) -> None:
     written = np.where(first.business_type.reindex(pol.policy_id).to_numpy() == "New",
                        day(first.offer_date.reindex(pol.policy_id)), day(pol.original_inception_date))
     share = min(((written >= 0) & (written <= V)).sum() / (V + 1) / SERIALS_PER_DAY, 1.0)
+    hist = both.get("policy_producer_history")
+    assigned = _assigned(hist, pol.policy_id, written, day) if hist is not None else None
     for table, (col, live) in KEY_SYSTEMS.items():
         if table not in both:
             continue
@@ -268,8 +344,13 @@ def surrogate_keys(cfg: C.Config, cal, T: dict, K: dict) -> None:
         n = len(t)
         if table == "policy":
             created = written
+        elif table == "policy_producer_history":
+            created = assigned
         elif table == "agency_statement":                       # a statement is drawn up when its month closes
             created = day(pd.to_datetime(t[col] + "-01") + pd.offsets.MonthEnd(0))
+        elif table == "claimant":                                # set up when the person's first feature was opened
+            f = both["claim_feature"].dropna(subset=["claimant_id"])
+            created = day(f.groupby(f.claimant_id.astype(np.int64)).open_date.min().reindex(t[pk]))
         elif col:
             created = day(t[col])
             assert (created > np.iinfo(np.int64).min).all(), f"{table}.{col} dates its records' creation, so it cannot be blank"
@@ -288,7 +369,9 @@ def surrogate_keys(cfg: C.Config, cal, T: dict, K: dict) -> None:
         so_far = rate * (moment - cum[live - founded])           # records the company created since go-live
         between = np.diff(np.r_[0.0, so_far]) * (1 - share)      # the rest of the company's, between two of this book's
         key = np.empty(n, dtype=np.int64)
-        key[order] = np.cumsum(1 + R.poisson(between))
+        # (the ledger's lines draw from a stream of their own: a journal added to the ledger renumbers no other table)
+        gaps = stream(cfg.seed, "key counters: gl_journal") if table == "gl_journal" else R
+        key[order] = np.cumsum(1 + gaps.poisson(between))
         if pd.api.types.is_integer_dtype(t[pk]):
             _remap(both, table, key)
         else:                                                    # a coded key: the counter behind the code

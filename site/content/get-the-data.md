@@ -17,7 +17,7 @@ description: Download the Lakefront data as CSV, SQLite or Parquet, the instruct
 | Size, zipped | 95 MB | 163 MB (183 MB with the answer key) | 70 MB |
 | Size, unzipped | 404 MB | 520 MB (576 MB) | 96 MB |
 
-Each student zip holds the 34 tables, `run_summary.json`, the README, the changelog and the documentation. Each answer-key zip holds the 9 answer-key tables and `rating_plan.json`, the full rating plan; in the SQLite format the instructor’s database also holds every data table, linked to the answer key.
+Each student zip holds the 43 tables, `run_summary.json`, the README, the changelog and the documentation. Each answer-key zip holds the 9 answer-key tables and `rating_plan.json`, the full rating plan; in the SQLite format the instructor’s database also holds every data table, linked to the answer key.
 
 !!! warning "Keep the answer key from students"
     It holds what the insurer couldn’t see: each driver’s hidden risk, each household’s stability, the expected loss on every exposure row, the claims not yet reported. Give students the data zip only.
