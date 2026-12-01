@@ -739,12 +739,19 @@ Three things the insurer cannot see drive much of what a case study can find. Al
   one installment a month, six or twelve, the first due on the effective date and the rest on the anniversary
   day of each month, each issued 20 days ahead. The first bill goes out when the term is rated: with the offer,
   or, for a renewal re-rated by a household change before it took effect, with the revised offer and its
-  premium. Installments after the first carry a fee ($2 by draft, $5 by bill).
+  premium. Installments after the first carry a fee ($2 by draft, $5 by bill). A customer can change plan at
+  a renewal (2% to 3% of renewals do): `policy_term.payment_plan` is the plan each term was billed on, and
+  `policy.payment_plan` the latest.
 - **Changes.** An endorsement re-spreads the balance still to bill evenly over the installments not yet
   issued; a balance too small to split (under $25 an installment) goes on the next one alone, and a return
   larger than the balance is refunded. With no installment left, or on the paid-in-full plan, an
   additional premium is billed on its own and a return premium refunded. A refund goes out once the bills
   already sent are paid and the premium received covers it, so a term's cash never goes below zero.
+- **The waiver rule.** Nobody is billed or refunded a few dollars. A change or a cancellation whose additional
+  or return premium is under $5 is written at nothing, and one that would leave less than $5 on the account
+  either way is written for the amount that settles it exactly; `premium_transaction.waived_premium` holds
+  what was waived, so `written_premium + waived_premium` is the pro rata amount. No bill and no refund check is
+  under $5.
 - **Paying.** Drafts are taken on the due date (the next business day at a weekend). Other customers pay by
   card, online bank payment, check or through their agent, most a few days early (a check, including one for a
   final balance, is banked on a business day); 3.3% of bills are paid
@@ -761,6 +768,14 @@ Three things the insurer cannot see drive much of what a case study can find. Al
   leaving household will not pay when the term begins; if a change leaves nothing on it (a car written
   off and not yet replaced, say), no bill is sent, and the household is recorded as canceling at its own
   request on the same day instead (a handful of terms in a run).
+- **Reinstatement.** About three in ten households canceled for non-payment pay everything past due within
+  about 30 days (a week on average) and are reinstated with no lapse in cover. The ledger shows the
+  `Cancellation` (booked the day it took effect) and a `Reinstatement` effective the same day, booked when the
+  payment is posted, which puts back exactly the premium and commission the cancellation returned; the term has
+  no `cancel_date` and runs on. On that day the missed bill and every bill that fell due since are paid, with a
+  late or returned-payment fee and a $25 reinstatement fee on the missed bill. No bill is issued and no billing
+  notice sent while the policy stands canceled, and a change keyed in that time is booked on the reinstatement.
+  A cancellation in the last weeks of a term is not reinstated (the renewal offer would come first).
 - **Settling a canceled account.** Unpaid bills are canceled and the account is settled against the
   premium earned: money paid ahead is refunded; a balance still owed is billed the next business day after the
   cancellation is booked (and after any bank draft still in flight has come back), and after a non-payment
@@ -796,11 +811,24 @@ Three things the insurer cannot see drive much of what a case study can find. Al
   in the two months after. So quotes rose 20% from 2022 to 2024 while policies written fell 5%, and the
   book shrank in 2023 (20,598 policies in force at the end of 2022, 19,517 a year later) before growing
   again to 22,532.
+- **Quote versions and declines.** `quote` has one row per version of a quote: about a quarter of quotes are
+  revised once and 5% twice before the customer decides, each revision changing one thing (the liability limit,
+  the start date, the term, the telematics answer, or the number of vehicles or drivers) and priced with the
+  rating plan's own factors. `quote_status` is `Bound`, `Not Taken`, `Declined` or `Superseded` (an earlier
+  version); underwriting declines 2% to 3% of quotes, with a `decline_reason`. Count conversion per quote: leave
+  out the `Superseded` rows.
+- **The account over the years.** Before each renewal offer the company orders the insurance score again about
+  every other year (it drifts around the household's own level) and reviews which of its three companies the
+  policy belongs in, by the rules it places new business with: about 3% of renewals are written in another
+  company, one step up or down, the policy keeping its number. Customers change payment plan at 2% to 3% of
+  renewals and buy or drop other policies (the multi-policy discount) at renewals and when they buy or sell a
+  home. `policy_term` holds each term's company, plan and score; `policy` holds the latest.
 - **Renewals.** A customer who had a claim since the last offer is likelier to leave, more so if it was
   at fault or the second: offers are taken up 94.3% of the time with no claim in the expiring term, 87.0%
   with one and 78.6% with an at-fault one, and a term with a claim is 1.52 times as likely to end the
   policy as one without (1.45 times in the real portfolio of `real_data/`). Being dearer than the market
-  on the offer day also costs a little retention.
+  on the offer day also costs a little retention. A customer sent a revised offer (a household change re-rated
+  the renewal before it took effect) decides on the revised one.
 - **Company non-renewals.** The underwriting review looks at each driver on the policy on the offer day: one
   with two or more at-fault accidents, two or more major violations, or one of each, dated in the three
   years before the renewal and known by then, flags the policy, and half of those flagged are not renewed.
@@ -860,10 +888,22 @@ every figure can be traced back to rows a student can see.
 - **Year-end closing.** Each December 31 the year's income-statement balances are closed to surplus, so
   a balance sheet at any year-end can be read from the ledger directly; leave the closing entries out to
   sum a year's results.
-- **What is not there.** No investments or investment income, general expenses, taxes, dividends,
-  reinsurance, or reserve for claims not yet reported (estimating one from the triangles is an exercise);
-  acquisition costs are expensed as written. Cash therefore only accumulates ($78 million by the end).
-  The ledger is a summary by month: there is no journal line per transaction, and no planted error.
+- **An income statement.** Beyond the subledgers the ledger books general expenses (13% of each month's earned
+  premium, ASSUMED, paid in the middle of the next month), Illinois' 0.5% premium tax (215 ILCS 5/409, paid for
+  the year the following March), investment income on the month's opening cash at an assumed yield (2% in 2022
+  to 4.5% in 2024), and a bulk reserve for claims not yet reported. The bulk reserve is posted each month from
+  `ibnr_estimate`: a Bornhuetter-Ferguson estimate by company, coverage group and accident year (earned premium
+  x an a priori loss ratio x the share not yet reported), built only from what was known at each month end, so
+  a student can recompute it and compare it with the answer key's hindsight. The net combined ratio and net
+  income by calendar year come straight from the ledger.
+- **Reinsurance.** Two treaties with assumed terms (`reinsurance_treaty`): a 25% quota share on Prairie Path
+  Casualty, the non-standard company, with a 25% ceding commission, and a catastrophe excess of loss for the
+  group, sized each year from the premium in force. `reinsurance_cession` holds each month's ceded premium,
+  commission and ceded reserves, and `reinsurance_recovery` each recovery, tied to the claim payment or the
+  catastrophe behind it; balances settle in the middle of the next month.
+- **What is not there.** No bonds or stocks, federal income tax or dividends, and no reserve for unpaid
+  adjustment expenses; acquisition costs are expensed as written. The ledger is a summary by month: there is no
+  journal line per transaction, and no planted error.
 
 ### Claim payments, vendors and staff
 
@@ -890,7 +930,27 @@ every figure can be traced back to rows a student can see.
 - **Method and bank.** Vendors are mostly paid electronically, people mostly by check (insureds
   increasingly electronically). Checks are numbered in one unbroken sequence; a voided check keeps its
   number and its void entry repeats it. `cleared_date` is when the bank paid it; checks not yet cleared at
-  the valuation date are "Outstanding", and a few sent to people are never cashed.
+  the valuation date are "Outstanding". A few checks to people are never cashed, small ones far more often than
+  large. One of $250 or more is voided and reissued about six months on (a stale-dated check). A smaller one
+  stays outstanding until it is voided and remitted to the Illinois State Treasurer as unclaimed property
+  (`Unclaimed Property Remittance`, payee type `State Treasurer`), with the report filed before November 1 of
+  the year it has been outstanding three years by June 30 (765 ILCS 1026); an insured owed $50 or more is sent
+  an `Unclaimed Property Notice` first.
+- **Order and size of payments.** Payments are numbered as they were made: an interim payment before the
+  settlement made the same day, the settlement before the tax and fees, a void after its check; a feature pays
+  a payee once a day. No loss payment is under $25: a physical damage loss that exceeds its deductible by less is
+  closed without payment.
+- **Tax and fees on a total loss.** An insured who replaces a car the company paid as a total loss within 30 days
+  of the settlement is reimbursed the sales tax on the car's value (7% to 7.25% by county, ASSUMED) and $190 of
+  title and transfer fees (215 ILCS 5/154.9; 50 Ill. Adm. Code 919.80), on top of the car's value: a
+  `Tax and Fees` payment to the insured once they show the purchase, the file staying open until then. About 55%
+  of paid total losses earn it.
+- **The claim files.** `claim_assignment` records who held each claim and when (a file changes hands when an
+  adjuster leaves or a desk is filled), `claim_status_history` each feature's opens, closes and reopenings,
+  `siu_referral` the special investigations file of each referred claim (investigator, reason, outcome) and
+  `claimant` the people outside the policy who claim, with `claim_feature.claimant_id`, the attorney's firm
+  (`attorney_vendor_id`) and an ICD-10-CM `diagnosis_code` and `body_part` on injury features. About 1.5% of
+  claimants are on a second, unrelated claim; no fraud is planted.
 
 ### Dates and timing
 
