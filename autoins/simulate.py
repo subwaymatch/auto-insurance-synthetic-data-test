@@ -56,10 +56,10 @@ REMOVAL_REASONS = ["", "Replaced", "Total Loss", "Sold", "Left With Driver", "De
 DRIVER_REMOVAL_REASONS = ["", "Moved Out", "Moved Out", "Divorce", "Deceased"]   # by leave code 1-4
 KIND = {"minor": 0, "major": 1, "accident": 2}
 # mid-term changes, in the order they are applied when several fall on one day
-ARRIVAL, TRADE, SELL, LEAVE, MARRY, TEEN, ADD, MOVE = range(8)
+ARRIVAL, TRADE, SELL, LEAVE, MARRY, TEEN, ADD, MOVE, COVER = range(9)
 CRASH_DEATH = 5         # a LEAVE event's code for an insured killed in a crash (recorded as a death, code 4)
 CHANGE_REASONS = ["Replacement Vehicle Added", "Vehicle Replaced", "Vehicle Removed", "Driver Removed",
-                  "Spouse Added", "Newly Licensed Driver Added", "Vehicle Added", "Address Change"]
+                  "Spouse Added", "Newly Licensed Driver Added", "Vehicle Added", "Address Change", "Coverage Change"]
 END_RAN, END_ENDORSED, END_GONE = 0, 1, 2      # why a risk row ended: term end, endorsement, vehicle gone
 EVENT_COLUMNS = ["pol", "day", "kind", "target", "extra"]
 WRECKED = 1                     # a SELL event's `extra` when the car has already left (destroyed or stolen): the
@@ -453,6 +453,10 @@ def run(cfg: C.Config, ref, pop) -> Result:
         T.cancel_known[P[voided]] = cancel_seen[P[voided]]
         if k > 0:
             _issued_before_known(sim, T, P, _salvage_at_renewal(sim, T, P))
+            # (a renewal voided before any change re-rated it was written exactly as offered: the offer rates the cars
+            # as the expiring term's rows had them, a young driver's surcharge included)
+            vo = off[np.isin(off.pol.to_numpy(), P[voided]) & (off.revised_day.to_numpy() < 0)]
+            T.issued[vo.pol.to_numpy()] = np.where(np.isnan(T.issued[vo.pol.to_numpy()]), np.nan, vo.premium.to_numpy())
         term_rows = _simulate_term(sim, T, P, events)
 
         terms.append(pd.DataFrame(dict(
@@ -1760,6 +1764,7 @@ def _schedule_events(sim: Sim, P: np.ndarray, s_all: np.ndarray, x_pol: np.ndarr
     spouse = np.bincount(d_pol[d_act & (drv.role.to_numpy() == 1)], minlength=n) > 0
     unmarried = (drv.marital.to_numpy()[ni] != "M") & ~spouse[P]
     happen(P, unmarried * np.interp(ni_age, C.MARRIAGE_AGE_KNOTS, C.MARRIAGE_RATE) * (ni_age >= 18), MARRY, -1)
+    happen(P, np.full(len(P), C.COVERAGE_CHANGE["rate"]), COVER, -1)        # a change of cover and nothing else
     return _events(*parts)
 
 
@@ -1857,6 +1862,8 @@ def _apply_events(sim: Sim, T: Term, due: pd.DataFrame) -> dict:
         elif kind == ADD:
             ok = n_cars[pol] < 4
             _add_vehicles(sim, pol[ok], day[ok], np.full(ok.sum(), -1))
+        elif kind == COVER:
+            ok = _change_cover(sim, pol, day)
         else:   # MOVE
             ok = np.ones(len(e), dtype=bool)
             _move(sim, pol, day, extra)
@@ -2216,6 +2223,59 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     follows = p["um_opt"][pols] == p["bi_opt"][pols]          # uninsured motorist limits usually match liability
     p["bi_opt"][pols] += step
     p["um_opt"][pols] = np.where(follows, p["bi_opt"][pols], np.minimum(p["um_opt"][pols], p["bi_opt"][pols]))
+
+
+def _change_cover(sim: Sim, pol, day) -> np.ndarray:
+    """Mid-term coverage changes (config.COVERAGE_CHANGE), one per policy in `pol` on `day`, on one of its cars at
+    random or on the policy's liability limits. A change that is not open to the household (no collision to drop, an
+    add-on it already has) becomes a change of limits, a step in the drawn direction or, at the end of the scale, the
+    other way: every policy changes something. Returns that (all True)."""
+    st, R, cal = sim.st, sim.R, sim.ref.cal
+    v, p, cc = st.v, st.p, C.COVERAGE_CHANGE
+    kinds = list(cc["mix"])
+    what = R.choice(len(kinds), len(pol), p=list(cc["mix"].values()))
+    u_car, u_up, u_opt = R.random(len(pol)), R.random(len(pol)), R.random(len(pol))
+    live = np.flatnonzero(v["active"] & ~v["salvage_title"])
+    by_pol = pd.Series(np.arange(len(live))).groupby(v["pol"][live]).indices
+    for i, (q, d) in enumerate(zip(pol, day)):
+        cars = live[by_pol[q]] if q in by_pol else live[:0]
+        kind, step, done = kinds[what[i]], (1 if u_up[i] < cc["raise_p"] else -1), False
+        if len(cars) and kind != "limits":
+            car = cars[int(u_car[i] * len(cars))]
+            if kind == "deductible" and v["has_coll"][car]:
+                worth = truth.actual_cash_value(v["msrp"][car], v["model_year"][car], d, cal)
+                new = int(population.affordable_deductible(np.clip(v["coll_ded_opt"][car] + step, 0, len(C.COLL_DEDUCTIBLES) - 1), worth))
+                if new != v["coll_ded_opt"][car]:
+                    v["coll_ded_opt"][car] = new
+                    v["comp_ded_opt"][car] = min(max(v["comp_ded_opt"][car] + step, 0), new + 1, len(C.COMP_DEDUCTIBLES) - 1)
+                    done = True
+            elif kind == "deductible" and v["has_comp"][car]:
+                new = v["comp_ded_opt"][car] + step
+                if 0 <= new <= min(v["coll_ded_opt"][car] + 1, len(C.COMP_DEDUCTIBLES) - 1):
+                    v["comp_ded_opt"][car] = new
+                    done = True
+            elif kind == "add_on":
+                if v["has_coll"][car] and not v["has_rent"][car]:
+                    v["has_rent"][car] = done = True
+                    v["rent_opt"][car] = int(np.searchsorted(np.cumsum(C.RENTAL_OPTION_P), u_opt[i]).clip(0, len(C.RENTAL_OPTIONS) - 1))
+                elif v["has_comp"][car] and not v["has_tow"][car]:
+                    v["has_tow"][car] = done = True
+                elif v["has_comp"][car] and not v["full_glass"][car]:
+                    v["full_glass"][car] = done = True
+            elif (kind == "drop_collision" and v["ownership"][car] == "Owned" and v["has_coll"][car]
+                  and cal.year_frac(d) - v["model_year"][car] >= cc["drop_age"]):
+                keep_comp = u_opt[i] < C.KEEP_COMP_WHEN_DROPPING_COLL_P
+                v["has_coll"][car], v["has_comp"][car], v["has_rent"][car] = False, keep_comp, False
+                v["full_glass"][car] &= keep_comp
+                v["has_tow"][car] &= keep_comp
+                done = True
+        if not done:
+            new = p["bi_opt"][q] + step
+            new = new if 0 <= new < len(C.BI_LIMITS) else p["bi_opt"][q] - step
+            follows = p["um_opt"][q] == p["bi_opt"][q]          # uninsured motorist limits usually match liability
+            p["bi_opt"][q] = new
+            p["um_opt"][q] = new if follows else min(p["um_opt"][q], new)
+    return np.ones(len(pol), dtype=bool)
 
 
 def _affordable(new: pd.DataFrame, day, cal) -> None:

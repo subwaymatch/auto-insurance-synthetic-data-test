@@ -191,6 +191,12 @@ FULL_COVERAGE = dict(base=4.55, per_year=-0.26, income=0.5, score=0.3, non_stand
 KEEP_COMP_WHEN_DROPPING_COLL_P = 0.35                # (ASSUMED)
 RAISE_DEDUCTIBLE = dict(base=0.02, per_increase=0.40, cap=0.25)   # after a renewal increase above 10%
 LIMIT_CHANGE = dict(up=0.03, down=0.01, down_per_increase=0.15)  # liability limit changes at renewal, per year (ASSUMED)
+# Mid-term coverage changes (ASSUMED: about 4 per 100 policy-years, among the commonest endorsements in a real book).
+# The household changes what it buys and nothing else: a deductible a step up (`raise_p` of them) or down, the
+# liability limits a step up (`raise_p`) or down, rental, towing or full glass added to a car without it, or collision
+# dropped on an owned car at least `drop_age` years old. A change that is not open to the household does not happen.
+COVERAGE_CHANGE = dict(rate=0.045, mix=dict(deductible=0.35, limits=0.25, add_on=0.25, drop_collision=0.15),
+                       raise_p=0.60, drop_age=6)
 
 # Good-student discount: the insurer's eligibility rule, evaluated on each term's effective date (ASSUMED).
 # A driver qualifies while under GOOD_STUDENT_MAX_AGE, still in full-time school and keeping B grades.

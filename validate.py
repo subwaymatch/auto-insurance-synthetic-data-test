@@ -2199,6 +2199,36 @@ def integrity_reinstatement(rep, t: dict, valuation) -> None:
               f"{len(due):,} bills due while canceled, {int(inside.sum()):,} issued and {int(quiet.sum()):,} notices sent in that time")
 
 
+def integrity_coverage_changes(rep, t: dict, valuation) -> None:
+    """Mid-term coverage changes: an endorsement whose only reason is `Coverage Change` changes some coverage of the
+    policy that day (a limit, a deductible, an add-on, collision or comprehensive) and nothing about its household."""
+    dt = pd.to_datetime
+    ledger, risk, term = t["premium_transaction"], t["exposure"], t["policy_term"]
+    cc = ledger[(ledger["transaction_type"] == "Endorsement") & (ledger["change_reason"] == "Coverage Change")]
+    cover = ["bi_limit", "pd_limit", "um_limit", "med_pay_limit", "collision_deductible", "comprehensive_deductible",
+             "full_glass_coverage", "rental_reimbursement", "towing_and_labor"]
+    cover = [c for c in cover if c in risk.columns]
+    rows = risk[risk["policy_term_id"].isin(cc["policy_term_id"])].copy()
+    rows[cover] = rows[cover].fillna("").astype(str)
+    after = rows.merge(cc[["policy_term_id", "effective_date"]], left_on=["policy_term_id", "coverage_start_date"],
+                       right_on=["policy_term_id", "effective_date"])
+    before = rows.merge(cc[["policy_term_id", "effective_date"]], left_on=["policy_term_id", "coverage_end_date"],
+                        right_on=["policy_term_id", "effective_date"])
+    both = after.merge(before, on=["policy_term_id", "effective_date", "insured_vehicle_id"], suffixes=("", "_before"))
+    moved = pd.concat([both[c] != both[c + "_before"] for c in cover], axis=1).any(axis=1)
+    changed = moved.groupby([both["policy_term_id"], both["effective_date"]]).any()
+    same = ((both["driver_id"] == both["driver_id_before"]) & (both["location_id"] == both["location_id_before"]))
+    first = dt(t["exposure"]["coverage_start_date"]).min()            # the first day of the extract
+    s, e = dt(term["effective_date"]).clip(lower=first), dt(term["cancel_date"].fillna(term["expiration_date"])).clip(upper=pd.Timestamp(valuation))
+    years = ((e - s).dt.days.clip(lower=0) / 365.25).sum()
+    rep.check("an endorsement for a coverage change alone changes a limit, a deductible or a coverage of the policy that "
+              "day, with the same drivers at the same address", len(changed) == len(cc.drop_duplicates(["policy_term_id", "effective_date"]))
+              and bool(changed.all()) and bool(same.all()),
+              f"{len(cc):,} such endorsements, {int((~changed).sum()):,} changing no coverage")
+    rep.band("coverage-change endorsements per 100 policy-years", 100 * len(cc) / max(years, 1), (3.0, 6.5), "{:.1f}",
+             key="coverage changes per 100 policy-years")
+
+
 def integrity_animal_drivers(rep, clm, risk, pol) -> None:
     """A collision with an animal happens while someone drives the car: its claim names one of the car's drivers, drawn
     as for other crashes, not the named insured by default."""
@@ -2488,6 +2518,7 @@ def main() -> None:
     integrity_audit_v1113(rep, t, valuation)
     integrity_audit_v1114(rep, t, valuation, truth)
     integrity_reinstatement(rep, t, valuation)
+    integrity_coverage_changes(rep, t, valuation)
     integrity_ledger(rep, gl, acct, stmt, ledger, pol, term, inv, rec, pay, clm, feat, reserves, agency, start, valuation)
     filed = plan["filed_discounts"]
     rep.check("the rating plan charges the filed discounts and surcharges, on the coverages they are filed for",
