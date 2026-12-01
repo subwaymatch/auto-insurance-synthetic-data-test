@@ -50,11 +50,11 @@ business is accidental; vehicle symbols are this dataset's own scales.
 | Bills and receipts from before 2022, except for terms in the data | Receivables cannot be aged for the whole company before the start date | Billing systems |
 | A journal entry for each transaction; bonds and stocks, federal income tax, dividends, a reserve for unpaid adjustment expenses | The general ledger is monthly totals. Its general expense ratio, investment yields, and the plan loss ratios and development pattern behind the bulk reserve are assumed. The books open without accrued expenses, taxes or a bulk reserve, so 2022 bears the reserve's build-up. The bulk reserve (`ibnr_estimate`) is a simple Bornhuetter-Ferguson estimate with no separate provision for a storm's late reports and no anticipated salvage or subrogation | General ledger and investment systems |
 | New agency appointments; books moved between agencies; replacing producers who leave; agency statements netted from month to month | Agencies are terminated at an assumed 1.5% a year (`agency.termination_date`): from then on an agency writes no new business, but its book stays with it and renews, and no agency is appointed during the extract. Producers other than an agency's principal leave at an assumed 5% a year and their policies in force pass to colleagues (`producer.end_date`, `policy_producer_history`), but the principal never leaves, nobody is hired to replace a leaver, a book always moves on the day of the departure and stays within the agency, and commission follows the agency, not the producer; a statement with more return commission than commission is repaid by the agency | Agency management systems |
-| License plates | Vehicles are identified by VIN and unit number, as policies are written; plates would appear in claim files | Claim systems |
+| Plates that move with the owner; out-of-state registrations | Every car has an Illinois passenger plate of its own (`insured_vehicle.license_plate`), issued when it was bought; a plate is not carried over to a replacement car, as Illinois owners usually do | Claim and motor vehicle records |
 | Planted errors, irregularities or fraud | Audit tests (duplicate payments, payments over authority, gaps in check numbers) all come back clean | Real data has them |
 | Named competitors, advertising and marketing spend | Quotes and new business follow an assumed season and one market rate level; nothing explains them further | Marketing systems |
-| Excluded drivers; separate mailing and garaging addresses | Every listed driver is rated; the garaging ZIP is the only address | Policy systems |
-| Uninsured motorist property damage; custom equipment and loan or lease gap cover | The coverage menu is narrower than Illinois' | Policy systems |
+| Exclusions added or lifted mid-term; street addresses | About 2% of policies list an excluded household member (`driver.driver_status`), written with the policy and kept for its life; a driver who joins later is always rated. A policy has a mailing ZIP code (`policy.mailing_zip_code`, another ZIP than the garaging one for about 3%), but no street address | Policy systems |
+| Custom equipment cover; owner-retained salvage under uninsured motorist property damage | Uninsured motorist property damage (`UMPD`) and loan/lease gap (`GAP`) are sold at assumed take-up rates; gap is a flat 6% load on the car's collision and comprehensive premiums and does not cover the deductible | Policy systems |
 | Recovery reserves; proven fraud; secondary diagnoses, procedure codes and medical bills | No fraud is planted: a claim referred to the special investigations unit is generated like any other, and an investigation's outcome (`siu_referral`) is a label consistent with how the claim's features ended, so nothing in the data predicts it. An injured person has one principal ICD-10-CM diagnosis and body part, from a short list; amounts follow `injury_type`, not the code | Claim systems; Medicare reporting |
 | Adjuster notes; reassignments for workload or between offices | `claim_assignment` and `claim_status_history` record who held each claim and each feature's status changes, but a file changes hands only when a desk falls vacant or is filled, and the history stops at the claim's close | Claim systems |
 | Quote revisions and declines in full | Quotes keep their versions and underwriting's declines, at assumed rates: three quotes in ten are revised, one change at a time, and 2% to 3% are declined. An earlier version is priced from the last one with the plan's factors, not re-rated from the household; deductibles and physical damage cover are never revised; declines are drawn among prospects who did not buy, and the driving record or the car behind a decline is not published. There is no referral queue and no quote still open at the valuation date; a renewal has one offer (`renewal_offer`) and at most one revision after a household change | Rating and policy systems |
@@ -248,9 +248,11 @@ Those synthetic figures are plausible but unverified.
   unreported claims, acquisition costs are expensed as written, and fees are income when collected. One
   receivable account nets premium not yet collected against premium paid ahead and refunds on their way.
 - Claim payment detail is stylized: who is paid (shop, person, lienholder, other insurer), by check or
-  electronically, how fast it clears, staffing, turnover and payment authority are assumed. A financed car's
-  loan balance at a total loss is an assumed share of the settlement, not an amortized loan, and the vehicle
-  table shows only each car's latest ownership (loans paid off at renewal are not dated). Vendors are
+  electronically, how fast it clears, staffing, turnover and payment authority are assumed. A financed or
+  leased car names its lienholder (`insured_vehicle.lienholder_vendor_id`) and carries a loan or lease with
+  assumed terms (term, rate, loan-to-value; the answer key has them); a total loss pays the lender the
+  amortized balance on the loss date. The vehicle table shows only each car's latest ownership, and a loan
+  is recorded as paid off at the first renewal after its last installment. Vendors are
   fictional and their shares of the work are assumed. None of this changes an amount or a date.
 - Injury settlements are rounded to negotiated-looking figures by an assumed rule.
 
@@ -289,8 +291,9 @@ Those synthetic figures are plausible but unverified.
   (about 12.6 years in 2024).
 - What a car is worth is modeled: its model year's base price, a depreciation curve of assumed shape, and
   the Manheim used-vehicle index by year, relative to the new-car prices the model year sold at and only once
-  the car is a year old. Trim, mileage and condition are not modeled, so two cars of one
-  model and year are worth the same. Values were raised by about half after the realism audit (they had
+  the car is a year old. Each car then has a condition factor of its own (assumed spread, about 10%) and an
+  adjustment for the miles on its odometer (`insured_vehicle.odometer_at_inception`), so two cars of one model
+  and year are no longer worth the same; trim and options are not modeled. Values were raised by about half after the realism audit (they had
   been about half what such cars fetched in 2022 to 2024), which is what brought physical damage premiums
   up to Illinois' level.
 - Equipment (automatic emergency braking, an immobiliser) follows assumed shares by model year, earlier for

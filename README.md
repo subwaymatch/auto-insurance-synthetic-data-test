@@ -386,23 +386,23 @@ column of the previous layout (`risk_fact`, `claims_fact`, "Policy Number" and s
 
 | File | One row per | Notes |
 |---|---|---|
-| `policy` | Policy | Policy number, location, agency and producer, company, original inception date, named insured, homeowner, multi-policy and prior-insurance flags, insurance score, payment plan and status, at its latest status |
+| `policy` | Policy | Policy number, garaging location and mailing ZIP, agency and producer, company, original inception date, named insured, homeowner, multi-policy and prior-insurance flags, insurance score, payment plan and status, at its latest status |
 | `policy_term` | Policy term (6 or 12 months) | The company, payment plan and insurance score the term was written on, dates (including the offer and rating dates), cancellation or non-renewal and its reason, and the premium written at the start of the term |
 | `premium_transaction` | Premium transaction | New business, renewal, endorsement, cancellation or reinstatement, with effective and processed dates (the later of the two is the accounting date), the written premium booked, the premium the waiver rule waived, and the commission rate and amount |
 | `billing_invoice` | Bill | Each bill sent: paid in full, down payment, installment, endorsement or final balance; issue and due dates, premium, installment and late fees, status (paid, open, canceled, written off), paid and write-off dates |
 | `billing_receipt` | Cash movement | Each payment received (with its method), bank draft returned unpaid, and refund, tied to its bill |
 | `quote` | Version of a quote | Every new-business quote, bound or not, with its earlier versions: quote number and version, status (bound, not taken, declined, superseded) and decline reason, prospect profile, quoted premium, the competing premium on independent-agent quotes, and the policy it became |
-| `driver` | Driver | Driver number and role on the policy, demographics, license state and masked license number, date first licensed; good-student status when added; added and removed dates and reason; SR-22 filing |
+| `driver` | Driver | Driver number and role on the policy, whether rated or excluded, demographics, license state and masked license number, date first licensed; good-student status when added; added and removed dates and reason; SR-22 filing |
 | `driver_incident` | Violation or at-fault accident | Motor vehicle record, prior carrier, or the company's own claim (including at-fault claims settled before the extract), with the conviction date and the date the insurer learned of it |
 | `vehicle_model_year` | Make, model and model year | 12,176 model years (1981 to 2026) of 1,209 models from 81 makes: body type, size class, segment, fuel, drive, engine, price new, VIN pattern and rating symbols |
-| `insured_vehicle` | Insured vehicle | Unit number on the policy, make, model and model year (`vehicle_model_year_id`), VIN, use, mileage, parking, current coverages (including rental and towing) and deductibles, added and removed dates, why it left, the vehicle it replaced |
-| `exposure` | Policy term, vehicle and endorsement period | Endorsement number and change reason, garaging location, rating date, rated characteristics and discounts (including telematics), the coverage terms in force (limits, deductibles, full glass, rental option, towing), full-term premium by coverage, cover dates |
+| `insured_vehicle` | Insured vehicle | Unit number on the policy, make, model and model year (`vehicle_model_year_id`), VIN and license plate, use, mileage and odometer when it joined, parking, ownership and lienholder, current coverages (including rental, towing, uninsured motorist property damage and gap) and deductibles, added and removed dates, why it left, the vehicle it replaced |
+| `exposure` | Policy term, vehicle and endorsement period | Endorsement number and change reason, garaging location, rating date, rated characteristics and discounts (including telematics), the coverage terms in force (limits, deductibles, full glass, rental option, towing, uninsured motorist property damage, gap), full-term premium by coverage, cover dates |
 | `telematics_enrollment` | Enrollment in the telematics program | Device, enrollment date, participation discount, when and why it ended |
 | `telematics_score` | Vehicle, driver and scoring period | Miles, trips, hard braking, rapid acceleration, speeding, phone use, night driving, the driving score and the discount it earned, and the term it applies to |
 | `renewal_offer` | Renewal evaluated (renewed or not) | Offer date, vehicles offered, expiring and renewal premium for a full term, telematics opt-in, underwriting decision, revised offer date, outcome, and the term it renewed into |
-| `claim` | Claim | Claim number, loss date and time, report and close dates, status, cause, catastrophe, police report, the insured's share of fault, fraud referral date, handling office and adjuster |
-| `claim_feature` | Coverage (and injured claimant) on a claim | Feature number, coverage, claimant number (and the listed driver injured, for the policy's own people), status, open, close and reopen dates, uninsured or underinsured motorist type and the other insurer's payment, injury type, attorney and suit dates, total loss and owner-retained salvage |
-| `claim_payment` | Payment or recovery | Loss and expense payments (expense split into DCC and A&O) and salvage and subrogation recoveries; payee type and name, vendor, method (check, EFT or deposit), check number, status (cleared, outstanding, voided) and cleared date, and who approved it; supports paid development triangles |
+| `claim` | Claim | Claim number, loss date and time, report and close dates, status, cause, catastrophe, police report, the insured's share of fault, fraud referral date, denial reason, handling office and adjuster |
+| `claim_feature` | Coverage (and injured claimant) on a claim | Feature number, coverage, claimant number and claimant (and the listed driver injured, for the policy's own people), status, open, close and reopen dates, uninsured or underinsured motorist type and the other insurer's payment, injury type, diagnosis code and body part, attorney and suit dates and the attorney's firm, total loss and owner-retained salvage |
+| `claim_payment` | Payment or recovery | Loss and expense payments (expense split into DCC and A&O) and salvage and subrogation recoveries, including the tax and fees on a total loss, a deductible passed back to the insured and checks remitted as unclaimed property; payee type and name, vendor, method (check, EFT or deposit), check number, status (cleared, outstanding, voided) and cleared date, and who approved it; supports paid development triangles |
 | `claim_reserve_transaction` | Reserve change | Every change to a feature's loss or expense reserve, with the balance after it; with the payments, supports incurred development triangles |
 | `claim_assignment`, `claim_status_history` | Handler of a claim over a period; status change of a feature | Who held each claim from its report to its close and why it changed hands; each feature's opens, closes and reopenings |
 | `siu_referral` | Special investigations file | Investigator, reason for the referral, close date and outcome of each referred claim |
@@ -1361,13 +1361,13 @@ Real data would still have, and this dataset does not:
 | Gap | Real-world source |
 |---|---|
 | Claims from before the warm-up year still open on the start date (the rest of the opening claim inventory) | Claim systems |
-| Third-party claimants as people who can be followed across claims | Claim systems |
-| Reinstatements after a lapse; billing accounts that span several policies | Billing systems |
-| Journal entries for each transaction; investments, expenses, taxes, reinsurance and a reserve for unreported claims in the ledger | Accounting systems |
-| Excluded drivers; separate mailing and garaging addresses | Policy systems; statistical plans report the garaging ZIP |
-| Uninsured motorist property damage; custom equipment and loan/lease gap coverages | Illinois coverage menu |
-| Medical diagnosis codes, recovery reserves, fraud outcomes | Claim systems; Medicare Section 111 reporting |
-| Trip-level telematics data and reinsurance | Telematics vendors; ceded statistical data |
+| Claimants who are also the company's insureds; rings and staged accidents | Claim systems |
+| Reinstatement after a gap in cover; billing accounts that span several policies | Billing systems |
+| Journal entries for each transaction; bonds and stocks, income tax and dividends in the ledger | Accounting systems |
+| Exclusions added or lifted mid-term; street addresses | Policy systems; statistical plans report the garaging ZIP |
+| Custom equipment coverage | Illinois coverage menu |
+| Recovery reserves, proven fraud, secondary diagnoses and medical bills | Claim systems; Medicare Section 111 reporting |
+| Trip-level telematics data; reinsurance beyond two assumed treaties | Telematics vendors; ceded statistical data |
 | Edit errors, out-of-sequence bookings, missing values | Every production system |
 
 Real data never contains the answer key (true expected losses, latent risk, true mileage,

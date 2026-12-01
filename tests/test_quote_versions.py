@@ -34,11 +34,12 @@ class PriceTest(unittest.TestCase):
         self.plan = SimpleNamespace(factors={c: {"multi_car": [1.0, 0.9] if c in MAIN else [1.0, 1.0],
                                                  "occasional_youthful": [1.0, 1.25]} for c in C.COVERAGES})
         prem = {"BI": [200.0, 150.0, 300.0], "PD": [100.0, 90.0, 180.0], "UM": [40.0, 30.0, 50.0], "MED": [20.0, 0.0, 30.0],
-                "COLL": [300.0, 0.0, 500.0], "COMP": [80.0, 0.0, 120.0], "RENT": [15.0, 0.0, 30.0], "TOW": [5.0, 0.0, 10.0]}
+                "COLL": [300.0, 0.0, 500.0], "COMP": [80.0, 0.0, 120.0], "RENT": [15.0, 0.0, 30.0], "TOW": [5.0, 0.0, 10.0],
+                "UMPD": [0.0, 12.0, 0.0]}                  # (no car here carries gap cover, a load on COLL and COMP)
         self.cars = pd.DataFrame({"quote": [0, 0, 1], "multi_car": [1, 1, 0], "occasional": [0, 1, 0], "driver_age": [40, 38, 30],
                                   "um_follows": [True, False, True], "keep": [0.95, 0.95, 1.0], **prem})
         self.final = pd.DataFrame({"bi_opt": [2, 0], "telematics": [True, False], "term_months": [6, 12], "n_veh": [2, 1]})
-        self.car_total = self.cars[C.COVERAGES].sum(axis=1).to_numpy()
+        self.car_total = self.cars[[c for c in C.COVERAGES if c in self.cars]].sum(axis=1).to_numpy()
         self.annual = np.array([(self.car_total[0] + self.car_total[1]) * 2, self.car_total[2]])
 
     def price(self, **changed) -> np.ndarray:
