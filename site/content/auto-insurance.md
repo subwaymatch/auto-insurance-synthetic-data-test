@@ -45,10 +45,12 @@ Physical damage coverage pays the cost of repair or the car’s **actual cash va
 
 ### Extras
 
-**Rental reimbursement** pays for a rental car while the insured car is being repaired, up to a daily limit and a maximum per claim. **Towing and labor** pays for a tow. **Full glass** removes the deductible for glass repairs and replacement.
+**Rental reimbursement** pays for a rental car while the insured car is being repaired, up to a daily limit and a maximum per claim. **Towing and labor** pays for a tow, after a loss or when the car simply will not go: roadside assistance for a breakdown, a flat tire, a lockout, a dead battery or an empty tank. **Full glass** removes the deductible for glass repairs and replacement. **Uninsured motorist property damage** pays for damage to a car without collision coverage when the driver at fault has no insurance.
+
+A household can also **exclude a driver** by name: the policy then does not cover that person at the wheel, and their age and record stay out of the premium.
 
 <div class="in-the-data" markdown="1">
-Each `exposure` row holds the coverage terms in force for one car for a period: `exposure.bi_limit`, `exposure.pd_limit`, `exposure.um_limit`, `exposure.med_pay_limit`, `exposure.collision_deductible` and `exposure.comprehensive_deductible` (`0` when the car has no such coverage), `exposure.full_glass_coverage`, `exposure.rental_reimbursement` and `exposure.towing_and_labor`, and the premium for each coverage. On a claim, each coverage that responds is a separate **feature** in `claim_feature`, identified by `claim_feature.coverage_code`.
+Each `exposure` row holds the coverage terms in force for one car for a period: `exposure.bi_limit`, `exposure.pd_limit`, `exposure.um_limit`, `exposure.med_pay_limit`, `exposure.collision_deductible` and `exposure.comprehensive_deductible` (`0` when the car has no such coverage), `exposure.full_glass_coverage`, `exposure.rental_reimbursement`, `exposure.towing_and_labor` and `exposure.umpd_coverage`, and the premium for each coverage. An excluded driver is `driver.driver_status` = `Excluded`; a crash with one at the wheel is denied (`claim.denial_reason`). On a claim, each coverage that responds is a separate **feature** in `claim_feature`, identified by `claim_feature.coverage_code`.
 </div>
 
 ## How a premium is set

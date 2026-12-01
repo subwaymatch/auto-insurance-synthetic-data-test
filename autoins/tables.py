@@ -30,9 +30,15 @@ def _limit(pair) -> str:
 def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     """Returns (tables, answer_key): two dicts of DataFrames keyed by file name (without .csv)."""
     cal, z, mdl = ref.cal, ref.zips, ref.models
-    pol, drv, veh = pop.pol, pop.drv, pop.veh
+    pol, veh = pop.pol, pop.veh
+    # the drivers listed on each policy: its rated drivers, then any household member excluded from it
+    drv, incidents, excluded = with_excluded(pop)
     terms, rows = res.terms, res.rows
     claims, feats, pays = dev["claims"], dev["features"], dev["payments"]
+    # a crash with an excluded member at the wheel names them (truth.simulate carries them apart from the drivers)
+    denied = claims.excl.to_numpy() >= 0 if "excl" in claims else np.zeros(len(claims), dtype=bool)
+    if denied.any():
+        claims = claims.assign(drv=np.where(denied, len(pop.drv) + claims.excl.to_numpy(), claims.drv.to_numpy()))
     opt_date = lambda day: np.where(np.asarray(day) >= 0, D(np.clip(np.asarray(day), 0, None)), "")
     # a claim's dates can fall before the start (a claim open when the extract begins); NO_DAY means none
     claim_date = lambda day: _any_date(np.asarray(day, dtype=np.int64), D, NO_DAY)
@@ -167,18 +173,21 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "insurance_score": score.astype("Int64"), "payment_plan": np.array(C.PAY_PLANS)[pol.pay_plan]})
 
     # ---- drivers ------------------------------------------------------------------------------
-    inc = pop.incidents
+    inc = incidents
+    inc_excluded = excluded[inc.drv.to_numpy()]
     # as the rest of the driver record: the status on the last day the driver was insured here (by the valuation date)
     good_student = truth.good_student(drv.good_grades, drv.school_end_day, drv.dob_day, np.maximum(drv_end, drv.added_day), cal)
     T["driver"] = pd.DataFrame({
         "driver_id": drv.drv + 1, "policy_id": polno(drv.pol),
         "driver_role": np.array(["Named Insured", "Spouse", "Other Adult", "Child"])[drv.role],
+        "driver_status": np.where(excluded, "Excluded", "Rated"),
         "first_name": drv.first_name, "last_name": drv.last_name, "date_of_birth": D(drv.dob_day),
         "gender": np.where(drv.male, "M", "F"), "marital_status": drv.marital, "date_first_licensed": D(drv.licensed_day),
         "added_date": D(drv.added_day), "removed_date": np.where(removed_d >= 0, D(removed_d.clip(0)), ""),
         "removal_reason": np.where(removed_d >= 0, np.array(DRIVER_REMOVAL_REASONS)[drv.removal_reason], ""),
         "good_student": YN[good_student.astype(int)], "miles_to_work": drv.commute_miles.astype(int),
-        **_sr22(cfg, cal, inc, drv, drv_end, D)})
+        # (no SR-22 is filed for an excluded driver: the policy does not insure them)
+        **_sr22(cfg, cal, inc[~inc_excluded], drv, drv_end, D)})
 
     # Each incident carries the day the insurer learned of it: a violation when the conviction posts to the
     # driving record, an earlier accident when it appears on a claims-history report, and the company's own
@@ -190,8 +199,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     # this policy and before the extract starts (later ones are simulated claims). Earlier ones, and the
     # histories adults bring when they join a policy mid-term, came from a previous insurer.
     inc_day = inc.day.to_numpy()
+    # (an excluded driver's accidents were never this company's claims: they come from other carriers' reports)
     with_us = (acc & (inc_day >= inception[inc.pol.to_numpy()]) & (inc_day < 0)
-               & (inc_day >= drv.added_day.to_numpy()[inc.drv.to_numpy()]))
+               & (inc_day >= drv.added_day.to_numpy()[inc.drv.to_numpy()]) & ~inc_excluded)
     records = pd.concat([
         pd.DataFrame({"drv": inc.drv, "day": inc.day, "known": inc.known_day, "conv": inc.conviction_day,
                       "incident_type": inc.kind.map({"minor": "Minor Violation", "major": "Major Violation", "accident": "At-Fault Accident"}),
@@ -256,7 +266,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "comprehensive_deductible": np.where(veh.has_comp, np.array(C.COMP_DEDUCTIBLES)[veh.comp_ded_opt], 0),
         "full_glass_coverage": YN[veh.full_glass.astype(int)],
         "rental_reimbursement": np.where(veh.has_rent, [f"{d}/{m}" for d, m in np.array(C.RENTAL_OPTIONS)[veh.rent_opt]], ""),
-        "towing_and_labor": YN[veh.has_tow.astype(int)], "vin_prefix": codes["vin_pattern"].to_numpy()[veh.model_idx],
+        "towing_and_labor": YN[veh.has_tow.astype(int)],
+        "umpd_coverage": YN[(veh.has_umpd.to_numpy().astype(bool) & ~veh.has_coll.to_numpy().astype(bool)).astype(int)],
+        "vin_prefix": codes["vin_pattern"].to_numpy()[veh.model_idx],
         "removal_reason": np.array(REMOVAL_REASONS)[reason_v],
         "replaces_insured_vehicle_id": pd.Series(veh.replaces + 1).where(veh.replaces >= 0).astype("Int64")})
 
@@ -287,12 +299,13 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "full_glass_coverage": YN[rows.full_glass.to_numpy().astype(int)],
         "rental_reimbursement": np.where(rows.rent_opt >= 0, np.array([f"{d}/{m}" for d, m in C.RENTAL_OPTIONS])[rows.rent_opt.clip(0)], ""),
         "towing_and_labor": YN[rows.has_tow.to_numpy().astype(int)],
+        "umpd_coverage": YN[rows.has_umpd.to_numpy().astype(int)],
         "telematics_enrolled": YN[rows.tele_on.to_numpy().astype(int)],
         "telematics_discount_pct": np.round(rows.tele_disc.to_numpy() * 100).astype(int),
         "tenure_years": rows.tenure_years.round(1), "vehicle_value": rows.acv.round(-1).astype(int),
         "bi_premium": rows.prem_BI, "pd_premium": rows.prem_PD, "um_premium": rows.prem_UM,
         "med_pay_premium": rows.prem_MED, "collision_premium": rows.prem_COLL, "comprehensive_premium": rows.prem_COMP,
-        "rental_premium": rows.prem_RENT, "towing_premium": rows.prem_TOW,
+        "rental_premium": rows.prem_RENT, "towing_premium": rows.prem_TOW, "umpd_premium": rows.prem_UMPD,
         "total_premium": rows.total_premium.round(2), "coverage_start_date": D(rows.s), "coverage_end_date": D(cover_end)})
 
     # ---- claims ---------------------------------------------------------------------------------
@@ -327,7 +340,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     city = (z.region.to_numpy() == "City of Chicago")[zi_at_loss]
     peril = claims.peril.to_numpy()
     branch = np.select([claims.cat.to_numpy() >= 0, cg.injury.to_numpy(), (peril == "THEFT_TOTAL") | cg.total.to_numpy(),
-                        peril == "GLASS", city], [6, 3, 5, 4, 1], default=2)
+                        np.isin(peril, ["GLASS", "ROADSIDE"]), city], [6, 3, 5, 4, 1], default=2)
     # A loss with no driver (a parked car, a theft, the weather) is recorded against the named insured on the loss
     # date, and a payment to the insured is made out to the named insured on the payment date: the policy's named
     # insured can change later (a surviving spouse takes the policy over), and that does not rewrite the past.
@@ -364,12 +377,15 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     # member riding along), else the driver involved, or the named insured
     drv_pay = claims.drv.to_numpy()[pays.claim_id.to_numpy() - 1]
     inj_pay = pd.Series(injured, index=f.feature_id.to_numpy()).reindex(pays.feature_id.to_numpy()).fillna(-1).to_numpy().astype(np.int64)
-    party = name_on(np.where(inj_pay >= 0, inj_pay, np.where(drv_pay >= 0, drv_pay, ni_pay)), pays.day.to_numpy())
+    person = np.where(inj_pay >= 0, inj_pay, np.where(drv_pay >= 0, drv_pay, ni_pay))
+    party = name_on(person, pays.day.to_numpy())
+    # (a stale cheque reissued later names the same people as they are named on that day: an estate, after a death)
+    renamed = lambda rows, days: (name_on(ni_pay[rows], days), name_on(person[rows], days))
     # (a cheque never cashed is in the end voided and reissued, or remitted to the State Treasurer: rows details adds,
     # so the payments come back renumbered in date order; `unclaimed`: the notices sent to insureds before a remittance)
     pays, detail, adjuster, unclaimed = payments.details(
         cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
-        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend)
+        np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend, renamed=renamed)
     T["employee"], T["vendor"] = _employee_table(emp, desks, V, D), _vendor_table(vend)
     # a crash whose driver died by the next day had the police there, whatever the death is put down to
     crash = np.isin(claims.peril.to_numpy(), ["AF_MV", "AF_SV", "NAF"])
@@ -386,7 +402,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "at_fault": YN[claims.at_fault.astype(int)], "catastrophe_id": cat_id,
         "claim_office_id": branch, "adjuster_id": adjuster + 1, "police_report": YN[police.astype(int)],
         "insured_fault_pct": pd.array(np.where(claims.fault_pct >= 0, claims.fault_pct, 0), dtype="Int64"),
-        "siu_referral_date": claim_date(claims.siu_day)})
+        "siu_referral_date": claim_date(claims.siu_day),
+        # why coverage was denied on the whole claim: an excluded driver was at the wheel (config.EXCLUDED)
+        "denial_reason": np.where(denied, C.DENIAL_REASONS[1], C.DENIAL_REASONS[0])})
     T["claim"].loc[claims.fault_pct.to_numpy() < 0, "insured_fault_pct"] = pd.NA
     T["claim_payment"] = pd.DataFrame({
         "payment_id": pays.payment_id, "claim_feature_id": pays.feature_id, "claim_id": pays.claim_id,
@@ -462,7 +480,22 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
 HOUR_GROUP = {"AF_MV": "crash", "AF_SV": "crash", "NAF": "crash", "PARKED": "parked", "GLASS": "glass",
               "THEFT_TOTAL": "theft", "THEFT_PARTIAL": "theft", "VANDALISM": "night", "FIRE": "night", "ANIMAL": "animal",
               "WEATHER": "weather", "FLOOD": "weather", "HAIL_CAT": "weather", "WIND_CAT": "weather", "FLOOD_CAT": "weather",
-              "OTHER_COMP": "day"}
+              "OTHER_COMP": "day", "ROADSIDE": "day"}
+
+
+def with_excluded(pop) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
+    """The drivers listed on the policies and their incidents, with each policy's excluded household member
+    (population.excluded_members) after the rated drivers: an excluded member's id is the number of rated drivers
+    plus their row. Returns (drivers, incidents, whether each driver is excluded)."""
+    drv, inc = pop.drv, pop.incidents
+    ex = getattr(pop, "excl", None)
+    if ex is None or len(ex) == 0:
+        return drv, inc, np.zeros(len(drv), dtype=bool)
+    n = len(drv)
+    ex = ex.assign(drv=n + ex.drv.to_numpy())
+    xi = pop.excl_incidents.assign(drv=n + pop.excl_incidents.drv.to_numpy())
+    both = pd.concat([drv, ex[drv.columns]], ignore_index=True)
+    return both, pd.concat([inc, xi[inc.columns]], ignore_index=True), np.arange(len(both)) >= n
 
 
 def _loss_times(cfg, cal, claims: pd.DataFrame) -> np.ndarray:

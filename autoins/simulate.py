@@ -192,6 +192,9 @@ class Sim:
     recs: Records
     R_renew: np.random.Generator = None     # the renewal decisions' own draws (see _renewals)
     R_conv: np.random.Generator = None      # court dates of the violations of drivers added during the simulation
+    # streams of their own for what was added to the model later, so that it leaves the other draws where they were:
+    R_side: np.random.Generator = None      # roadside assistance calls and excluded drivers' crashes (truth.simulate)
+    R_umpd: np.random.Generator = None      # who buys uninsured motorist property damage cover on a car (_umpd)
     # Effective-dated histories, so a decision dated in the past sees the household as it stood then:
     assign: History = field(default_factory=History)    # car -> (rated driver, garaging ZIP), from the exposure rows
     marital: History = field(default_factory=History)   # driver -> married (1) or not
@@ -221,6 +224,7 @@ class Warm:
     off: int
     R: np.random.Generator
     dev: claims.Development
+    R_side: np.random.Generator = None      # (as Sim.R_side)
 
 
 @dataclass
@@ -305,12 +309,14 @@ def run(cfg: C.Config, ref, pop) -> Result:
 
     sim = Sim(ref=ref, pop=pop, st=st, plan=plan, R=stream(cfg.seed, "simulate"),
               dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail")), recs=recs,
-              R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"))
+              R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"),
+              R_side=stream(cfg.seed, "roadside and excluded drivers"), R_umpd=stream(cfg.seed, "umpd changes"))
     off = C.warm_up_days(cfg)
     if off > 0:
         wcal = refdata.load(replace(cfg, start=str(cal.start - np.timedelta64(off, "D")))).cal
         sim.warm = Warm(cal=wcal, off=off, R=stream(cfg.seed, "warm-up losses"),
-                        dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail")))
+                        dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail")),
+                        R_side=stream(cfg.seed, "warm-up roadside and excluded drivers"))
         sim.warm.dev.n_feat = 10 ** 9           # feature numbers apart from the extract's own
     sim.tele = Tele(R=stream(cfg.seed, "telematics"), eid=np.full(n, -1), last_scored=np.full(n, -10 ** 6),
                     block=np.full(n, -10 ** 6), device=np.zeros(n, dtype=int))
@@ -509,7 +515,7 @@ def offer_due(active, cancelled, cancel_seen, offer_day) -> np.ndarray:
     return active | ((cancelled >= 0) & (np.maximum(cancelled, cancel_seen) > offer_day))
 
 
-PHYSICAL_DAMAGE = ("has_coll", "has_comp", "full_glass", "has_rent", "has_tow")
+PHYSICAL_DAMAGE = ("has_coll", "has_comp", "full_glass", "has_rent", "has_tow", "has_umpd")
 SALVAGE_ADJUSTMENT = "Physical Damage Removed (Salvage Title)"
 
 
@@ -593,6 +599,7 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray =
             coll_ded=np.where(v["has_coll"][V], np.array(C.COLL_DEDUCTIBLES)[v["coll_ded_opt"][V]], 0),
             comp_ded=np.where(v["has_comp"][V], np.array(C.COMP_DEDUCTIBLES)[v["comp_ded_opt"][V]], 0),
             full_glass=v["full_glass"][V], rent_opt=np.where(v["has_rent"][V], v["rent_opt"][V], -1), has_tow=v["has_tow"][V],
+            has_umpd=v["has_umpd"][V] & ~v["has_coll"][V],
             **{f"prem_{c}": prem[c] for c in C.COVERAGES}))
     finally:
         v["active"][lost], v["removed_day"][lost] = saved
@@ -774,14 +781,14 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
     for k_ in ctx["rate"]:
         ctx["rate"][k_] = ctx["rate"][k_] * ~salvaged
     ctx["idle"] = salvaged                              # (nor is it out in a storm's path)
-    occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, cal, R, sim.n_occ)
-    occ["notice"] = claims.first_notice(cal, occ, R)
+    occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, cal, R, sim.n_occ, sim.R_side)
+    occ["notice"] = _first_notices(sim, cal, occ)
     occ, feat, stop_day, how, stop_occ = _stop_at_total_loss(occ, feat, wrecks, len(V))
     # when the company knows a car has gone: from the claim's first notice when the loss is claimed here (a total
     # loss, or a wreck with any claim on the policy), otherwise from the day after it (the customer takes it off)
     # (claimed here: a total loss, or a wreck with a physical damage, rental or towing claim, all opened at first
     # notice; a wreck with only liability claims is the customer taking the car off)
-    pd_feat = feat.occ.to_numpy()[np.isin(feat.cvg.to_numpy(), ["COLL", "COMP", "RENT", "TOW"])]
+    pd_feat = feat.occ.to_numpy()[np.isin(feat.cvg.to_numpy(), ["COLL", "COMP", "RENT", "TOW", "UMPD"])]
     claimed = (how == 1) | ((how == 2) & np.isin(stop_occ, pd_feat))
     # A customer who takes a wrecked car off the policy says what happened to it, and a family reports a death in a
     # crash: when the crash has a claim on the policy, that call is the company's first notice of it, however much
@@ -828,7 +835,7 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         coll_ded=np.where(v["has_coll"][V], np.array(C.COLL_DEDUCTIBLES)[v["coll_ded_opt"][V]], 0),
         comp_ded=np.where(v["has_comp"][V], np.array(C.COMP_DEDUCTIBLES)[v["comp_ded_opt"][V]], 0),
         full_glass=v["full_glass"][V], rent_opt=np.where(v["has_rent"][V], v["rent_opt"][V], -1), has_tow=v["has_tow"][V],
-        tele_on=v["tele_on"][V], tele_disc=v["tele_disc"][V],
+        has_umpd=v["has_umpd"][V] & ~v["has_coll"][V], tele_on=v["tele_on"][V], tele_disc=v["tele_disc"][V],
         **{f"prem_{c}": prem[c] for c in C.COVERAGES}, **{f"exp_{c}": exp_loss[c] for c in C.COVERAGES}, fair=fair)))
 
     # cars destroyed or stolen leave the policy; most households replace them. Decided before the claims are developed:
@@ -875,13 +882,7 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
         occ["term"] = T.term_of_pol[occ.pol.to_numpy()]
         occ["row"] = row_ids[occ.pop("vrow").to_numpy()]
         occ = sim.dev.add(occ, feat)
-        sim.clm_pol.append(occ.pol.to_numpy())
-        sim.clm_report.append(occ.report_day.to_numpy())
-        af = occ.at_fault.to_numpy().astype(bool)
-        sim.af_pol.append(occ.pol.to_numpy()[af])
-        sim.af_report.append(occ.report_day.to_numpy()[af])
-        ch = occ[occ.chargeable_day > claims.NO_DAY]
-        sim.recs.add(ch.drv, ch.day, np.full(len(ch), KIND["accident"]), ch.chargeable_day)
+        _note_claims(sim, occ)
 
     if sim.warm is not None:
         _warm_up(sim, T, V, a, x, row_ids, watched)
@@ -1088,7 +1089,7 @@ def _warm_up(sim: Sim, T: Term, V, a, x, row_ids, watched) -> None:
     ctx = truth.context(st, W.cal, V[pre], s + W.off, e + W.off)
     for k_ in ("AF_MV", "AF_SV"):
         ctx["rate"][k_] = ctx["rate"][k_] * watched[pre]
-    occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, W.cal, W.R, sim.n_occ)
+    occ, feat, wrecks, deaths, sim.n_occ = truth.simulate(ctx, st, W.cal, W.R, sim.n_occ, W.R_side)
     # (the opening book is as it stood on the start date: a car destroyed, or an insured killed, before it is not in it)
     gone = occ.occ.isin(wrecks.occ) | occ.occ.isin(feat.occ[feat.total.to_numpy().astype(bool)]) | occ.occ.isin(deaths.occ)
     occ = occ[~gone.to_numpy()].copy()
@@ -1098,9 +1099,32 @@ def _warm_up(sim: Sim, T: Term, V, a, x, row_ids, watched) -> None:
     occ["term"] = T.term_of_pol[occ.pol.to_numpy()]
     occ["row"] = row_ids[pre][occ.pop("vrow").to_numpy()]
     occ["ownership"] = st.v["ownership"][occ.veh.to_numpy()]
-    occ = _shifted(W.dev.add(occ, feat), -W.off)
-    sim.clm_pol.append(occ.pol.to_numpy())
-    sim.clm_report.append(occ.report_day.to_numpy())
+    _note_claims(sim, _shifted(W.dev.add(occ, feat), -W.off))
+
+
+def _first_notices(sim: Sim, cal, occ: pd.DataFrame) -> np.ndarray:
+    """The day the company first hears of each loss (claims.first_notice). The roadside assistance calls and the
+    crashes of excluded drivers draw theirs from their own stream, as their losses do (truth.simulate), so that the
+    other losses' notices are drawn as they were."""
+    if len(occ) == 0 or getattr(sim, "R_side", None) is None:
+        return claims.first_notice(cal, occ, sim.R)
+    own = (occ.peril.to_numpy() == "ROADSIDE") | (occ.excl.to_numpy() >= 0)
+    notice = np.empty(len(occ), dtype=np.int64)
+    notice[~own] = claims.first_notice(cal, occ[~own], sim.R)
+    notice[own] = claims.first_notice(cal, occ[own], sim.R_side)
+    return notice
+
+
+def _note_claims(sim: Sim, occ: pd.DataFrame) -> None:
+    """What the company's later decisions take from a batch of developed claims: every claim, and the at-fault ones
+    again, with the day each was reported, for the customer's renewal decision (evaluate_offers); and the at-fault
+    ones on the driver's record from the day they become chargeable. A roadside assistance call is not a claim for
+    the renewal decision (config.NOT_A_CLAIM_AT_RENEWAL), and, having no fault, reaches no record. A crash with an
+    excluded driver at the wheel counts for the customer (it was denied), and reaches no record: nothing is paid on
+    it, and the driver is rated nowhere."""
+    counts = ~np.isin(occ.peril.to_numpy(), C.NOT_A_CLAIM_AT_RENEWAL)
+    sim.clm_pol.append(occ.pol.to_numpy()[counts])
+    sim.clm_report.append(occ.report_day.to_numpy()[counts])
     af = occ.at_fault.to_numpy().astype(bool)
     sim.af_pol.append(occ.pol.to_numpy()[af])
     sim.af_report.append(occ.report_day.to_numpy()[af])
@@ -1490,7 +1514,8 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     cover.update(has_coll=coll > 0, coll_ded_opt=np.searchsorted(C.COLL_DEDUCTIBLES, coll).clip(0, len(C.COLL_DEDUCTIBLES) - 1),
                  has_comp=comp > 0, comp_ded_opt=np.searchsorted(C.COMP_DEDUCTIBLES, comp).clip(0, len(C.COMP_DEDUCTIBLES) - 1),
                  full_glass=r.full_glass.to_numpy().astype(bool), has_rent=rent >= 0, rent_opt=rent.clip(0),
-                 has_tow=r.has_tow.to_numpy().astype(bool))
+                 has_tow=r.has_tow.to_numpy().astype(bool),
+                 has_umpd=r.has_umpd.to_numpy().astype(bool) if "has_umpd" in r else np.zeros(len(r), dtype=bool))
     cd = rating.codes(st, cal, V, e_, points, acc, tenure_years[i], household=house)
     prem = rating.premium(sim.plan, cd, rating.limit_factors(st, V, cover), cal.rate_level_at(e_), term_years[i])
     keep = 1 - tele_disc[V]
@@ -1982,8 +2007,12 @@ def _new_drivers(sim: Sim, pol, day, role, age, male, licensed, marital) -> np.n
     taken = set(zip(on.pol.to_numpy().tolist(), on.first_name.to_numpy().tolist(), on.last_name.to_numpy().tolist()))
     # a new spouse may come to share the named insured's surname, so does not share their first name either
     ni_first = drv.first_name.to_numpy()[ni]
+    # (nor the first name of the policy's excluded household member, who is listed with its drivers: config.EXCLUDED)
+    ex = getattr(sim.pop, "excl", None)
+    barred = dict(zip(ex.pol.to_numpy().tolist(), ex.first_name.to_numpy().tolist())) if ex is not None and len(ex) else {}
     for _ in range(20):
-        clash = np.array([(q, f, l) in taken for q, f, l in zip(pol.tolist(), first.tolist(), np.asarray(last).tolist())], dtype=bool) \
+        clash = np.array([(q, f, l) in taken or barred.get(q) == f
+                          for q, f, l in zip(pol.tolist(), first.tolist(), np.asarray(last).tolist())], dtype=bool) \
             | ((role == 1) & (first == ni_first))
         if not clash.any():
             break
@@ -2081,6 +2110,7 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
     new["has_comp"] = new.has_coll | (R.random(len(pol)) < C.P_COMP_ONLY)
     new["full_glass"] = new.has_comp & (R.random(len(pol)) < C.FULL_GLASS_P)
     new["has_rent"], new["rent_opt"], new["has_tow"] = population.draw_addons(R, new.has_coll.to_numpy(), new.has_comp.to_numpy())
+    new["has_umpd"] = _umpd(sim, new.has_coll.to_numpy())
     new["coll_ded_opt"], new["comp_ded_opt"] = population.draw_deductibles(R, p["inc_rel"][pol], p["score_z"][pol])
     _affordable(new, day, cal)
     # ranks are never reused: a car written off keeps its rank for the replacement on its way
@@ -2180,6 +2210,7 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     v["has_coll"][drop], v["has_comp"][drop], v["has_rent"][drop] = False, keep_comp, False
     v["full_glass"][drop] &= keep_comp
     v["has_tow"][drop] &= keep_comp
+    v["has_umpd"][drop] = _umpd(sim, np.zeros(len(drop), dtype=bool))     # offered once the car has no collision
     rd = C.RAISE_DEDUCTIBLE
     p_up = np.clip(rd["base"] + rd["per_increase"] * np.maximum(change[pol] - 0.10, 0), 0, rd["cap"])
     up = idx[v["has_coll"][idx] & (v["coll_ded_opt"][idx] < len(C.COLL_DEDUCTIBLES) - 1) & (R.random(len(idx)) < p_up)]
@@ -2201,6 +2232,12 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     follows = p["um_opt"][pols] == p["bi_opt"][pols]          # uninsured motorist limits usually match liability
     p["bi_opt"][pols] += step
     p["um_opt"][pols] = np.where(follows, p["bi_opt"][pols], np.minimum(p["um_opt"][pols], p["bi_opt"][pols]))
+
+
+def _umpd(sim: Sim, has_coll: np.ndarray) -> np.ndarray:
+    """Which of these cars take uninsured motorist property damage cover (population.draw_umpd: some of those without
+    collision), drawn from its own stream."""
+    return population.draw_umpd(sim.R if getattr(sim, "R_umpd", None) is None else sim.R_umpd, has_coll)
 
 
 def _affordable(new: pd.DataFrame, day, cal) -> None:
@@ -2247,6 +2284,7 @@ def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFra
     new["has_comp"] = new.has_coll | (R.random(len(old)) < C.P_COMP_ONLY)
     new["full_glass"] = new.has_comp & (R.random(len(old)) < C.FULL_GLASS_P)
     new["has_rent"], new["rent_opt"], new["has_tow"] = population.draw_addons(R, new.has_coll.to_numpy(), new.has_comp.to_numpy())
+    new["has_umpd"] = _umpd(sim, new.has_coll.to_numpy())
     _affordable(new, day, cal)
     new["veh"] = len(v["pol"]) + np.arange(len(old))
     new["added_day"], new["removed_day"], new["active"] = day, -1, True

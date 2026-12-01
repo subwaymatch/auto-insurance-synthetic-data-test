@@ -67,7 +67,11 @@ LOCAL_REACH_MILES = 5.0                                             # a claimant
 # ------------------------------------------------------------------------------------------- payees
 # share of a coverage's payments made to a vendor rather than to the person (first-party physical damage is
 # often paid straight to the shop; glass almost always to the glass company)
-VENDOR_SHARE = {"COLL": 0.55, "COMP": 0.50, "GLASS": 0.85, "MED": 0.60, "RENT": 0.70, "TOW": 0.50}
+VENDOR_SHARE = {"COLL": 0.55, "COMP": 0.50, "GLASS": 0.85, "MED": 0.60, "RENT": 0.70, "TOW": 0.50,
+                # a roadside assistance call is dispatched by the company and paid to the tow operator; the rest are
+                # insureds who called a tow themselves and are reimbursed (ASSUMED). Uninsured motorist property
+                # damage is paid like a collision repair
+                "ROADSIDE": 0.90, "UMPD": 0.55}
 PD_PAYEE = {"Claimant": 0.45, "Vendor": 0.20, "Other Insurer": 0.35}  # the other party, their body shop, their insurer
 EFT_SHARE = {"Vendor": 0.80, "Lienholder": 0.70, "Other Insurer": 0.60, "Insured": (0.35, 0.60), "Claimant": 0.12,
              "Claimant and Attorney": 0.05}                         # insureds: rising from the first to the last year
@@ -246,7 +250,7 @@ def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray)
 
 def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, claims: pd.DataFrame, office: np.ndarray,
             claim_zi: np.ndarray, insured_name: np.ndarray, party_name: np.ndarray, close_day: np.ndarray, emp: pd.DataFrame,
-            desks: pd.DataFrame, vend: pd.DataFrame) -> tuple[dict, np.ndarray]:
+            desks: pd.DataFrame, vend: pd.DataFrame, renamed=None) -> tuple[dict, np.ndarray]:
     """Payee, method, cheque number, clearing and approval for every payment row of `pays` (as cut off at the
     valuation date and sorted for the claim_payment table), and each claim's current adjuster.
 
@@ -278,9 +282,10 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     cvg, peril = f.cvg.to_numpy(), claims.peril.to_numpy()[ci]
     zi = claim_zi[ci]
     u = R.random(nF)
-    share = np.select([cvg == "COLL", (cvg == "COMP") & (peril == "GLASS"), cvg == "COMP", cvg == "MED", cvg == "RENT", cvg == "TOW"],
+    share = np.select([cvg == "COLL", (cvg == "COMP") & (peril == "GLASS"), cvg == "COMP", cvg == "MED", cvg == "RENT",
+                       (cvg == "TOW") & (peril == "ROADSIDE"), cvg == "TOW", cvg == "UMPD"],
                       [VENDOR_SHARE["COLL"], VENDOR_SHARE["GLASS"], VENDOR_SHARE["COMP"], VENDOR_SHARE["MED"],
-                       VENDOR_SHARE["RENT"], VENDOR_SHARE["TOW"]], default=0.0)
+                       VENDOR_SHARE["RENT"], VENDOR_SHARE["ROADSIDE"], VENDOR_SHARE["TOW"], VENDOR_SHARE["UMPD"]], default=0.0)
     total = f.total.to_numpy().astype(bool)
     kind = np.where((u < share) & ~total, "Vendor", "Insured").astype(object)
     pd_ = cvg == "PD"
@@ -297,7 +302,7 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     kind[inj] = np.where(represented[inj], "Claimant and Attorney", "Claimant")
     own_um = own & inj
     kind[own_um] = np.where(represented[own_um], "Insured and Attorney", "Insured")
-    vtype = np.select([np.isin(cvg, ["COLL", "COMP"]) & (peril == "GLASS"), np.isin(cvg, ["COLL", "COMP", "PD"]), cvg == "MED",
+    vtype = np.select([np.isin(cvg, ["COLL", "COMP"]) & (peril == "GLASS"), np.isin(cvg, ["COLL", "COMP", "PD", "UMPD"]), cvg == "MED",
                        cvg == "RENT", cvg == "TOW"],
                       ["Glass Vendor", "Body Shop", "Medical Provider", "Rental Company", "Towing Company"], default="")
     vendor = np.full(nF, -1)
@@ -418,9 +423,15 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
                 never=np.zeros(len(again), dtype=bool), late=np.full(len(again), 1))
     forth = {k: v[again] for k, v in base.items()}                   # the new cheque, or the remittance to the Treasurer
     to_state = remit[again]
+    # a stale cheque is reissued months later, to the same person as they are named that day: their estate, once they
+    # have died (`renamed`: rows of `pays` and days -> those payments' insured and party names on those days)
+    again_name = name[again]
+    if renamed is not None and len(again):
+        ins_then, party_then = renamed(again, back["day"])
+        again_name = np.where(payee[again] == "Insured", np.where(own_p[again], party_then, ins_then), again_name)
     forth.update(txn=np.where(to_state, REMITTANCE, "Reissue").astype(object), day=back["day"],
                  payee=np.where(to_state, "State Treasurer", payee[again]).astype(object),
-                 name=np.where(to_state, TREASURER, name[again]).astype(object),
+                 name=np.where(to_state, TREASURER, again_name).astype(object),
                  pv=np.where(to_state, int(vend.vendor[vend.vendor_type == GOVERNMENT].iloc[0]), pv[again]),
                  method=np.where(to_state, "EFT", "Check").astype(object),
                  cleared=cal._offset(back["day"], np.where(to_state, 1, wait2[again])),

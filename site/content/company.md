@@ -61,7 +61,8 @@ A Lakefront policy covers the household’s cars and drivers for six months (abo
 | Collision | Deductible of $250, $500, $1,000 or $2,000 |
 | Comprehensive | Deductible of $100, $250, $500 or $1,000, with optional full glass cover (no deductible for glass) |
 | Rental reimbursement | A daily limit and a per-claim maximum |
-| Towing and labor | Towing after a crash |
+| Towing and labor | Up to $100 for a tow after a loss, or for roadside assistance (a breakdown, a flat tire, a lockout, a jump-start, fuel delivery) |
+| Uninsured motorist property damage | Up to $15,000 or the car's value, with a $250 deductible, on a car without collision |
 
 [How auto insurance works](/auto-insurance/#coverages) explains what each coverage pays for.
 
