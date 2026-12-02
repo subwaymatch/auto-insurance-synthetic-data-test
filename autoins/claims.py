@@ -434,6 +434,10 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     # bring, nor the tax and fees on a replacement nobody has yet shown to have been bought; and the final payment
     # settles the feature, taking its reserve to nothing however long the file takes to close
     tax_fees = f.tax_fees.to_numpy() if "tax_fees" in f else np.zeros(n)
+    # what the coverage could pay as known before the insured shows a replacement: the car's value less the
+    # deductible, without the tax and fees (which only proof of the purchase adds: from tax_shown_day)
+    shown = f.tax_shown_day.to_numpy() if "tax_shown_day" in f else np.full(n, NO_DAY)
+    cap_early = cap - np.where(shown > NO_DAY, tax_fees, 0.0)
     main = U - (f.supp.to_numpy() if "supp" in f else 0.0) - tax_fees
     loss = pays[(pays.kind == "Loss") & (pays.txn != DEDUCTIBLE_REIMBURSEMENT)]
     last_leg = loss[loss.txn.to_numpy() == "Final Payment"]
@@ -464,20 +468,20 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     # not an estimate of damages it will not pay
     denied = f["denied"].to_numpy().astype(bool) if "denied" in f else np.zeros(n, dtype=bool)
     est = np.where(denied[i], nominal_amt[i] * np.exp(0.3 * z), est)
-    est = np.minimum(est, cap[i])
+    est = np.minimum(est, cap_early[i])
     parts = [pd.DataFrame(dict(fid=fid[i], day=day, order=0, est=est, pay=0.0,
                                txn=np.where(k == 0, "Initial Reserve", "Reserve Review")))]
     ro = np.flatnonzero(f.reopen_day.to_numpy() > NO_DAY)
     supp = f.supp.to_numpy()[ro]
     parts.append(pd.DataFrame(dict(fid=fid[ro], day=f.reopen_day.to_numpy()[ro], order=0,
-                                   est=np.minimum(U[ro] - supp + supp * np.exp(0.3 * R.standard_normal(len(ro))), cap[ro]),
+                                   est=np.minimum(U[ro] - supp + supp * np.exp(0.3 * R.standard_normal(len(ro))),
+                                                  np.where(f.reopen_day.to_numpy()[ro] >= shown[ro], cap[ro], cap_early[ro])),
                                    pay=0.0, txn="Reopen")))
     closes = np.r_[cd, f.final_close_day.to_numpy()[ro]]
     parts.append(pd.DataFrame(dict(fid=np.r_[fid, fid[ro]], day=closes, order=2, est=np.nan, pay=0.0, txn="Close")))
     # tax and fees on a total loss: reserved the day the insured shows the purchase of a replacement (claims._schedule:
     # tax_shown_day), for the whole settlement and the tax and fees. A file closed by then is reopened for it (the
     # reopening above, its supplement nil); one still open has its reserve set again by a review
-    shown = f.tax_shown_day.to_numpy() if "tax_shown_day" in f else np.full(n, NO_DAY)
     review = np.flatnonzero((shown > NO_DAY) & (f.reopen_day.to_numpy() <= NO_DAY))
     parts.append(pd.DataFrame(dict(fid=fid[review], day=shown[review], order=0, est=np.minimum(U[review], cap[review]),
                                    pay=0.0, txn="Reserve Review")))
@@ -489,7 +493,8 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     room = f["room"].fillna(np.inf).to_numpy() if "room" in f else np.full(n, np.inf)
     shared = pd.DataFrame(dict(occ=f.occ.to_numpy(), cvg=cvg, room=room), index=fid)
     out = [_outstanding(pd.concat(parts, ignore_index=True), "Loss", MIN_RESERVE, pd.Series(cap, index=fid),
-                        lambda ev, bal, paid: _share_accident_limit(ev, bal, paid, shared, cal))]
+                        lambda ev, bal, paid: _share_accident_limit(ev, bal, paid, shared, cal),
+                        early=(pd.Series(cap_early, index=fid), pd.Series(shown, index=fid)))]
 
     # expense reserve on litigated features: set when the suit is filed, eroded by legal bills, closed with the
     # feature's first close (the legal bills are all paid by then; a reopening pays no further expense)
@@ -505,11 +510,14 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     return pd.concat(out, ignore_index=True)
 
 
-def _outstanding(ev: pd.DataFrame, rtype: str, floor: float, cap: pd.Series = None, share=None) -> pd.DataFrame:
+def _outstanding(ev: pd.DataFrame, rtype: str, floor: float, cap: pd.Series = None, share=None,
+                 early: tuple = None) -> pd.DataFrame:
     """Turn dated reserve events (estimates, payments, closes) into reserve changes and balances. With `cap` (by
-    feature), a balance never exceeds the cap less what has been paid, even after rounding or the floor. `share`,
-    given the events and each one's balance and paid to date, returns the events again with any limit shared
-    between features applied (and changes it makes to other features added)."""
+    feature), a balance never exceeds the cap less what has been paid, even after rounding or the floor; `early`,
+    (cap, from day) by feature, is the cap that holds instead on events before that day (a total loss's, before the
+    insured shows a replacement: no tax and fees yet). `share`, given the events and each one's balance and paid to
+    date, returns the events again with any limit shared between features applied (and changes it makes to other
+    features added)."""
     ev = ev.sort_values(["fid", "day", "order"], kind="stable").reset_index(drop=True)
     g = ev.groupby("fid")
     paid = g.pay.cumsum().to_numpy()
@@ -519,7 +527,11 @@ def _outstanding(ev: pd.DataFrame, rtype: str, floor: float, cap: pd.Series = No
     bal = np.where((is_open.to_numpy() > 0) & started,
                    np.maximum(np.round((np.nan_to_num(est) - paid) / RESERVE_ROUNDING) * RESERVE_ROUNDING, floor), 0.0)
     if cap is not None:
-        left = np.floor(np.maximum(cap.reindex(ev.fid).to_numpy() - paid, 0.0) * 100) / 100
+        limit = cap.reindex(ev.fid).to_numpy()
+        if early is not None:
+            before = ev.day.to_numpy() < early[1].reindex(ev.fid).to_numpy()
+            limit = np.where(before, early[0].reindex(ev.fid).to_numpy(), limit)
+        left = np.floor(np.maximum(limit - paid, 0.0) * 100) / 100
         bal = np.minimum(bal, left)
     if share is not None:
         ev, bal = share(ev, bal, paid)

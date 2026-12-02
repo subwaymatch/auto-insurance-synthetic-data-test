@@ -4,11 +4,117 @@ An outside reviewer (another AI coding assistant) has reviewed the generator thr
 realism audit followed on 20 November 2026, two further realism audits on 22 November 2026, follow-up checks
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
 v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026,
-one of v1.1.13 on 29 November, one of v1.1.14 on 30 November, one of v1.1.15 on 1 December and one of v1.1.16 on
-2 December. The newest is answered first, then the earlier ones in reverse order: the audits of v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
+one of v1.1.13 on 29 November, one of v1.1.14 on 30 November, one of v1.1.15 on 1 December and those of v1.1.16
+and v1.1.17 on 2 December. The newest is answered first, then the earlier ones in reverse order: the audits of
+v1.1.16, v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of v1.1.17 (2 December 2026)
+
+An audit of `main` after PR #25 (`86cfc11`, called v1.1.17; report in
+[realism-audit-v1.1.17.md](realism-audit-v1.1.17.md)) rebuilt the default run and seed 101, both matching their
+content hashes and passing all 339 checks. It reported two high findings, three medium and two lower ones, most of
+them a decision or a figure that used something not yet known on its date. Every finding reproduces on both books,
+and all seven are **confirmed and fixed** (one part of finding 5, which the extract cannot support, is **agreed, now documented**). A second report delivered with it, from another reviewer, was byte for
+byte the report on v1.1.16 answered below, so it adds nothing new. Findings 1 to 4 and 6 change records; 5 changes
+the bulk reserve's coverage split (and with it the ledger's bulk reserve by group, not its premium); 7 is in the
+analysis scripts only. "After" figures are from the default run after these changes (content hash `f102a20055cd4a02`) and
+seed 101 (`9f68417ace3e05f5`); both pass all 343 checks, as do seeds 7, 11, 23 and 42.
+
+| # | Finding | What it changes | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|---|
+| 1 | Total-loss case reserves before settlement above the car's value less the deductible (by more than $5; open at a year end by more than $55, the 2026 excess) | Case reserves and the ledger's case reserve | 883 (15, $9,751); 921 (9, $8,468) | 0 (0, $0); 0 (0, $0) |
+| 2 | Renewal offers after a move made after an earlier offer: unrevised renewals of an unchanged policy written at another premium than offered (largest gap) | Renewal offers, their outcomes and the renewals written | 37 of 38 ($863.80); 52 of 62 ($619.44) | 0 of 54; 0 of 50 |
+| 3 | Investigations: longest file; files closed exactly one business day before the first payment; files open on a closed claim | Investigation dates and outcomes | 1,323 days, 10, 2; 439 days, 14, 7 | 189 days, 0, 4 (claims closed in the last week, files closing days later); 180 days, 0, 0 |
+| 4 | Lease buyouts: cars removed after the buyout still `Leased`; a cash buyout's gap shortfall in the fixture (a loan buyout's) | Vehicles, gap claims and the answer key | 11, $3,000 ($3,000, should be $1,086.86); 6, the same | 0, $0 ($1,086.86); 0, the same |
+| 5 | The bulk reserve's earned premium recomputed from the extract cut at a year end, against the full extract (largest difference) | The coverage groups' earned premium and bulk reserve | $39.94 (2022); $0.72 (2024) | $0.00 at every year end; $0.00 |
+| 6 | Notices of cancellation after a non-renewed policy expired; revised renewal offers mailed after the renewal date (all policies) | Billing notices and contacts | 4, 17; 7, 26 | 0, 0 (10 phoned, 7 made on a Sunday renewal date not sent); 0, 0 |
+| 7 | README figures: rows joined to the latest mileage and multi-policy flag; the claim-retention ratio with roadside calls; in-force policies by `policy_status` | Benchmarks only | 51,954 and 15,872 rows; 1.46x; 22,638 (seed 101: 52,039 and 16,435; 1.45x; 22,722) | Each row's own rating; 1.66x; 22,688 (seed 101: 1.65x, 22,681) |
+
+**1. Total-loss reserves.** Confirmed. The cap on a total loss's case reserve (the car's value less the deductible,
+plus the replacement's sales tax and fees) included the tax and fees from the day the claim opened, so a reserve set
+weeks before the settlement could hold, to the cent, an amount only a purchase made after it would justify. Until
+the insured shows a replacement was bought, the cap is now the value less the deductible; the tax and fees join it
+from that day (on a file reopened for them, the reopening). Before the settlement, as after it, a reserve therefore
+never anticipates a purchase. `validate.py` checks every collision and comprehensive total loss's reserve before both
+the settlement and the replacement against that cap, and a test reserves a total loss before and after a replacement
+is shown.
+
+**2. The account's history.** Confirmed. The simulation kept one dated record of a policy's account (score and tier,
+pay plan and other policies) and every change rewrote all four: a move after a renewal's offer day recorded the
+household's current score, so a later look-up on the offer day found the older or newer score and company, and the
+review recorded the plan and multi-policy flag of the day it ran. The two halves are now recorded apart: the
+company's review records only the score and tier, a household's change only the plan and its other policies. The
+audit's downstream check (renewals offered and written on an unchanged policy that differ) is now 0 of 54 on the default run and 0 of 50 on seed 101 (37 of 38 and 52 of 62 before). A test
+records a review, a move and a later review and reads each half back on each day.
+
+**3. Investigations without lookahead.** Confirmed. A file with no loss paid by the end of its investigation closed
+the business day before the claim's first payment, a day only a later extract could know: a file open at one
+valuation date could appear closed on an earlier day at a later one (the audit's Fixture A), files ran for years on
+claims paid late, and a few stayed open on claims long closed. A file now closes at the first of: a few days after
+the claim stands closed (paid or not), if it still does; the end of the investigation, if a loss has been paid by
+then; the day of the claim's first payment (the payment is held until the file is cleared and made that day); or 180
+days after the referral, the longest an investigation runs (one that has found nothing by then is cleared and the
+claim goes on). Each is decided on what had happened by that day. The outcome is still drawn from the claim as it
+stood on the close day. Fixture A now closes on the same day at both valuation dates; tests cover it and a file
+closing with its claim, and `validate.py` checks the longest file and that no file is left open on a claim closed
+weeks before the valuation date.
+
+**4. Lease buyouts.** Confirmed. A buyout was recorded on the car only at the next renewal, but the balance a total
+loss's gap cover and payees read (`truth.loan_balance`) kept amortizing the lease, so a car bought with cash could
+still draw a gap payment on a lease nobody owed (Fixture B: $3,000, should be nothing), and one bought with a loan
+was owed the lease's balance rather than the new loan's (Fixture C: $3,000, should be $1,086.86). The balance now
+follows the buyout from its day: nothing for a cash buyout, the new loan's amortized balance for a loan. A car that
+leaves the policy after its buyout (traded in, sold, written off, or taken by a leaving driver) leaves as bought
+instead of still `Leased`, and the answer key shows a lease's end only for a car still insured on the day it matured
+(a policy that ended first leaves it blank, as one that left does). A car bought with cash can still show gap cover
+on its exposure rows until the renewal records the buyout; it pays nothing, as the dictionary now says. Tests cover
+the fixtures and a car leaving before and after its buyout, and `validate.py` checks the lease ends and that no car
+leaves `Leased` after its buyout.
+
+**5. The bulk reserve's coverage split, as booked.** Confirmed. `reserving.coverage_legs` matched each transaction
+against the whole extract's exposure rows: a cancellation for non-payment was split by the rows in force only once its
+later reinstatement was in the extract, and a renewal whose rows were rated again after a write-off reported later
+fell back to the book's default split. Each transaction is now split using only the rows rated by the day it was
+booked: a cancellation returns the rows ending on its day and those still in force (the same rows whether or not a
+reinstatement follows); a renewal whose rows were re-rated after it was booked is split as the term it renewed, and
+the endorsement taking the term back to its first day writes the re-rated rows less what the renewal wrote on each
+group, so the term adds up to its rows. Rebuilding `ibnr_estimate` from the extract cut at each year end from 2022 to
+2025 now gives the full extract's figures to the cent on both books (earned premium and IBNR). One part stands, and
+is **agreed, now documented**: the extract keeps only the re-rated rows of such a renewal, so a later extract cannot
+recover the split it was issued on. In the audit's Fixture D the January extract still splits the renewal exactly and
+the February one cannot; the split now comes from the term the policy renewed (the fixture has none, so it falls to
+the default) and stays the same in every later extract, and the endorsement then brings the term to its rows. Keeping
+superseded rows in `exposure` would change what a row means for every user of the table; it affects 34
+renewals on the default run. The fixture (with an earlier term) and a cross-month reinstatement are tests in
+`CoverageLegsTest`.
+
+**6. Notices after a policy ended.** Confirmed. Billing sent a notice of cancellation on a late endorsement bill after
+a non-renewed policy had expired, and a revised renewal offer made on a weekend just before the renewal date was
+mailed the next business day, after it. Billing now sends no notice of cancellation from a non-renewed policy's
+expiration (a bill still unpaid then gets past-due notices only), and the contacts drop any that slip through. A
+revised offer the post would deliver only after the renewal date is phoned through on a day staff call (Saturdays
+included); one made on the renewal date itself, a Sunday, is not sent to a household on paper (the renewal is
+issued as revised), and a paperless household gets it by email that day. Tests cover both, and `validate.py` checks
+that no notice of cancellation follows a non-renewed expiration and every revised offer reaches the customer by the
+renewal date.
+
+**7. The analysis scripts.** Confirmed. `scripts/readme_figures.py` reads each exposure row's own
+`rated_annual_mileage` and `multi_policy_discount` (scored telematics windows are compared with the mileage of the
+row in force when they began, or the car's first row for a window before the extract), leaves roadside calls out of
+the claim-retention figures, and declined prospects out of the independent agents' bind rates. The in-force counts
+of the README and the release notes now count policies with a term covering the valuation date, so a policy sent a
+company non-renewal in December for a January expiration counts (`policy_status` still turns `Non-Renewed` on the
+notice, as documented). On the default run the README's figures move accordingly: mileage expected loss ratios stay 63% under 5,000 miles and 78% at 16,000 and more; the claim-retention ratio is 1.66 (1.46 with roadside calls); renewal offers after a claim are taken up 85.6% of the time (87.4%); independent-agent quotes below the best competitor bind 36% (34%) and those above 13% (12%); 22,688 policies are in force on the valuation date (22,638), and the README's two counts now agree.
+
+**Found while rebuilding.** The changes moved enough draws for two rare cases in the claim payments to appear on
+seeds 101 and 11, and the validator caught both: a reissued check that itself went stale was voided without its
+check number (and left `Outstanding`), and an advance cheque reissued after the claimant had retained an attorney
+went to the claimant alone. The void now carries the number of the cheque it cancels, whichever it is, and a reissue
+after the attorney's retention is made out jointly, as every payment from then on is. Seed 6 no longer holds the
+write-off fixtures `WriteOffChronologyTest` needs; it now uses seed 19, the next one that does.
 
 ## Audit of v1.1.16 (2 December 2026)
 

@@ -464,10 +464,20 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     if renamed is not None and len(again):
         ins_then, party_then = renamed(again, back["day"])
         again_name = np.where(payee[again] == "Insured", np.where(own_p[again], party_then, ins_then), again_name)
+    # (an advance to an injured person, reissued after they retained an attorney, is made out to both, as every payment
+    # from then on is)
+    joint_kind = kind[fi][again]
+    joint_now = (~to_state & np.isin(joint_kind, ["Claimant and Attorney", "Insured and Attorney"])
+                 & np.isin(payee[again], ["Claimant", "Insured"]) & (back["day"] >= f.attorney_day.to_numpy()[fi][again]))
+    firm_of = firm[fi][again]
+    firm_name = vend.set_index("vendor").name.reindex(np.where(firm_of >= 0, firm_of, 0)).to_numpy()
+    again_payee = np.where(joint_now, joint_kind, payee[again])
+    again_pv = np.where(joint_now, firm_of, pv[again])
+    again_name = np.where(joint_now, again_name.astype(object) + " and " + firm_name.astype(object), again_name)
     forth.update(txn=np.where(to_state, REMITTANCE, "Reissue").astype(object), day=back["day"],
-                 payee=np.where(to_state, "State Treasurer", payee[again]).astype(object),
+                 payee=np.where(to_state, "State Treasurer", again_payee).astype(object),
                  name=np.where(to_state, TREASURER, again_name).astype(object),
-                 pv=np.where(to_state, int(vend.vendor[vend.vendor_type == GOVERNMENT].iloc[0]), pv[again]),
+                 pv=np.where(to_state, int(vend.vendor[vend.vendor_type == GOVERNMENT].iloc[0]), again_pv),
                  method=np.where(to_state, "EFT", "Check").astype(object),
                  cleared=cal._offset(back["day"], np.where(to_state, 1, wait2[again])),
                  never=np.zeros(len(again), dtype=bool), late=np.full(len(again), 2))
@@ -481,7 +491,11 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     src = q.src.to_numpy()
     m = len(q)
     q_void = (q.txn == "Void").to_numpy()
-    voided_cheque = (q.pair.to_numpy() >= 0) & ~q_void & ~np.isin(q.txn.to_numpy(), ["Reissue", REMITTANCE])
+    # the cheque a void cancels: the first of its pair's other rows (the original, or a reissue that went stale itself;
+    # what replaces it comes after)
+    qp = q.pair.to_numpy()
+    in_pair = (qp >= 0) & ~q_void
+    voided_cheque = in_pair & ~pd.Series(np.where(in_pair, qp, -1 - np.arange(m))).duplicated().to_numpy()
 
     # cheque numbers: one unbroken sequence in the order the cheques were cut; a void carries its cheque's number
     cut = (q.method.to_numpy() == "Check") & ~q_void

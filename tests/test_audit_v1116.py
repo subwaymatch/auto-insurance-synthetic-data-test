@@ -45,7 +45,11 @@ class ReleaseNotesTest(unittest.TestCase):
         import package_release
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            pd.DataFrame({"policy_id": [1, 2, 3], "policy_status": ["In Force", "Canceled", "In Force"]}).to_csv(d / "policy.csv", index=False)
+            # in force on the valuation date: a term covering it (policy 2 was canceled; policy 4, sent a company
+            # non-renewal in December, is covered until its term expires in January, with no drivers listed here)
+            pd.DataFrame({"policy_id": [1, 2, 3, 3, 4], "effective_date": ["2026-03-01", "2026-01-01", "2026-06-01", "2026-12-01", "2026-07-15"],
+                          "expiration_date": ["2027-03-01", "2027-01-01", "2026-12-01", "2027-06-01", "2027-01-15"],
+                          "cancel_date": [None, "2026-05-01", None, None, None]}).to_csv(d / "policy_term.csv", index=False)
             pd.DataFrame({"policy_id": [1, 1, 1, 2, 3, 3],
                           "driver_status": ["Rated", "Rated", "Excluded", "Rated", "Rated", "Rated"],
                           "added_date": ["2020-05-01", "2023-02-01", "2022-03-01", "2021-01-01", "2026-06-01", "2027-01-05"],
@@ -53,11 +57,11 @@ class ReleaseNotesTest(unittest.TestCase):
             summary = {"seed": 1, "policies": 3, "start": "2022-01-01", "valuation": "2026-12-31", "rows": {}}
             people = package_release.population(d, summary)
             # the period: everyone but the driver added after it; the end: the drivers still on policies 1 and 3
-            self.assertEqual(people, {"drivers": 5, "drivers_excluded": 1, "policies_in_force": 2, "drivers_in_force": 3,
+            self.assertEqual(people, {"drivers": 5, "drivers_excluded": 1, "policies_in_force": 3, "drivers_in_force": 3,
                                       "drivers_in_force_excluded": 1})
             text = package_release.notes("v9", summary, "", {}, "", people)
             self.assertIn("| Drivers in the period | 5 (4 rated, 1 excluded\u00b9) |", text)
-            self.assertIn("| Policies in force on 2026-12-31 | 2 |", text)
+            self.assertIn("| Policies in force on 2026-12-31 | 3 |", text)
             self.assertIn("| Drivers on them on 2026-12-31 | 3 (2 rated, 1 excluded\u00b9) |", text)
             self.assertIn("\u00b9 An excluded driver is a household member the policyholder has excluded from the policy by name", text)
 
@@ -188,6 +192,54 @@ class CoverageLegsTest(unittest.TestCase):
         legs = self.legs(T)
         self.assertEqual(legs[1].tolist(), [-60.0, -40.0, -100.0])
         self.assertEqual(legs[2].tolist(), [60.0, 40.0, 100.0])
+
+    def test_a_lapse_is_split_the_same_before_and_after_its_reinstatement(self) -> None:
+        # (audit of v1.1.17, finding 5) the October book: the cancellation booked, the rows ending on its day; the
+        # November book: the reinstatement booked, the rows running on; and the November book cut at October's end
+        tx = [("New Business", "2022-01-01", "2021-12-01", 1_000.0, 0.0), ("Cancellation", "2022-10-20", "2022-10-20", -200.0, 0.0)]
+        october = self.T(tx, [("2022-01-01", "2022-10-20", 300.0, 200.0, 500.0)])
+        november = self.T(tx + [("Reinstatement", "2022-10-20", "2022-11-02", 200.0, 0.0)], [("2022-01-01", "2023-01-01", 300.0, 200.0, 500.0)])
+        cut = {**november, "premium_transaction": november["premium_transaction"].iloc[:2]}
+        for T in (october, november, cut):
+            self.assertEqual(self.legs(T)[1].tolist(), [-60.0, -40.0, -100.0])
+
+    @staticmethod
+    def rerated(rows: list, tx: list, earlier: bool = True) -> dict:
+        """A policy renewed on 2022-01-01 (and, if `earlier`, its 2021 term), with a term's rows and transactions."""
+        cols = ["bi_premium", "pd_premium", "collision_premium"]
+        terms = pd.DataFrame({"policy_term_id": [1, 2], "effective_date": ["2021-01-01", "2022-01-01"],
+                              "expiration_date": ["2022-01-01", "2022-07-01"]})
+        ex = pd.DataFrame(([(1, "2021-01-01", "2022-01-01", "2020-12-01", 300.0, 200.0, 500.0)] if earlier else []) + rows,
+                          columns=["policy_term_id", "coverage_start_date", "coverage_end_date", "rating_date", *cols])
+        txs = pd.DataFrame(([(1, "New Business", "2021-01-01", "2020-12-01", 1_000.0, 0.0)] if earlier else []) + tx,
+                           columns=["policy_term_id", "transaction_type", "effective_date", "processed_date",
+                                    "written_premium", "waived_premium"])
+        return {"policy_term": terms if earlier else terms.iloc[1:], "exposure": ex.assign(policy_id=7),
+                "premium_transaction": txs.assign(policy_id=7)}
+
+    def test_a_renewal_rerated_after_a_late_reported_write_off(self) -> None:
+        # (audit of v1.1.17, finding 5, Fixture D) a $2,000 renewal of two cars, one of them written off before it took
+        # effect and reported on February 10: the term is rated again from its first day without the car
+        renewal = (2, "Renewal", "2022-01-01", "2021-12-01", 2_000.0, 0.0)
+        january = self.rerated([(2, "2022-01-01", "2022-07-01", "2021-12-01", 300.0, 200.0, 500.0),
+                                (2, "2022-01-01", "2022-07-01", "2021-12-01", 100.0, 100.0, 800.0)], [renewal])
+        self.assertEqual(self.legs(january)[-1].tolist(), [400.0, 300.0, 1_300.0])       # as issued
+        february = self.rerated([(2, "2022-01-01", "2022-07-01", "2022-02-10", 330.0, 220.0, 550.0)],
+                                [renewal, (2, "Endorsement", "2022-01-01", "2022-02-10", -900.0, 0.0)])
+        cut = {**february, "premium_transaction": february["premium_transaction"].iloc[:2],
+               "exposure": february["exposure"].iloc[:1]}
+        # the extract no longer holds the rows it was issued on: split as the term it renewed, in every extract after
+        # it, and the endorsement brings the term to its rows
+        for T in (february, cut):
+            self.assertEqual(self.legs(T)[1].tolist(), [600.0, 400.0, 1_000.0])
+        legs = self.legs(february)
+        self.assertEqual(legs[2].tolist(), [-270.0, -180.0, -450.0])
+        self.assertEqual((legs[1] + legs[2]).tolist(), [330.0, 220.0, 550.0])
+        # (a new business has no earlier term: the book's usual split)
+        new = self.rerated([(2, "2022-01-01", "2022-07-01", "2022-02-10", 330.0, 220.0, 550.0)],
+                           [(2, "New Business", "2022-01-01", "2021-12-01", 2_000.0, 0.0)], earlier=False)
+        self.assertAlmostEqual(self.legs(new)[0].sum(), 2_000.0)
+        self.assertEqual(self.legs(new)[0].tolist(), [2_000 * reserving.DEFAULT_SHARE[g] for g in reserving.GROUPS])
 
 
 class LeaseEndTest(unittest.TestCase):

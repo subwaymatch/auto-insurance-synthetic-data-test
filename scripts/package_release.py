@@ -44,15 +44,18 @@ EXCLUDED = ("An excluded driver is a household member the policyholder has exclu
 
 def population(data: Path, summary: dict) -> dict:
     """Who the data covers: the drivers listed on a policy at any time from the start date to the valuation date, and
-    the policies in force on the valuation date (policy.policy_status) with the drivers then on them. Excluded drivers
-    (listed by name and not covered) are counted apart."""
+    the policies in force on the valuation date (a term covering it: policy.policy_status turns to Non-Renewed on the
+    notice, before the term it ends has run out) with the drivers then on them. Excluded drivers (listed by name and not
+    covered) are counted apart."""
     import pandas as pd
     start, end = summary["start"], summary["valuation"]
-    pol = pd.read_csv(data / "policy.csv", usecols=["policy_id", "policy_status"])
+    term = pd.read_csv(data / "policy_term.csv", usecols=["policy_id", "effective_date", "expiration_date", "cancel_date"],
+                       dtype=str, keep_default_na=False, na_values=[""])
     drv = pd.read_csv(data / "driver.csv", usecols=["policy_id", "driver_status", "added_date", "removed_date"])
     removed = drv["removed_date"].fillna("9999-12-31")
     listed = drv[(drv["added_date"] <= end) & (removed >= start)]
-    live = set(pol.loc[pol["policy_status"] == "In Force", "policy_id"])
+    until = term["cancel_date"].fillna(term["expiration_date"])
+    live = set(term.loc[(term["effective_date"] <= end) & (until > end), "policy_id"].astype(int))
     on = drv[drv["policy_id"].isin(live) & (drv["added_date"] <= end) & (removed > end)]
     excluded = lambda d: int((d["driver_status"] == "Excluded").sum())
     return {"drivers": len(listed), "drivers_excluded": excluded(listed), "policies_in_force": len(live),

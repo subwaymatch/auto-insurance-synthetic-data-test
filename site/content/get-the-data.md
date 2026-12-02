@@ -22,7 +22,7 @@ Each zip holds the data and its data dictionary, nothing else. Each student zip 
 !!! warning "Keep the answer key from students"
     It holds what the insurer couldn’t see: each driver’s hidden risk, each household’s stability, the expected loss on every exposure row, the claims not yet reported. Give students the data zip only.
 
-The `latest` release always holds the current data. Fixed versions (`v1.0.0` and so on) are listed on the [releases page](%REPO%/releases), each with a validation report and checksums. To look at the data before downloading anything, browse the [first 100 rows of every table](%REPO%/tree/main/samples/synthetic) on GitHub.
+The `latest` release always holds the current data. Fixed versions (`v1.0.0` and so on) are listed on the [releases page](%REPO%/releases), each with a validation report and checksums. To look at the data before downloading anything, browse the [first 100 rows of every table](%REPO%/tree/main/samples/data) on GitHub.
 
 ## Which format?
 

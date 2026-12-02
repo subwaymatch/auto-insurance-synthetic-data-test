@@ -1,0 +1,101 @@
+journal_line_id,journal_number,accounting_period,posting_date,company_id,journal_type,source_table,account_number,debit,credit
+76205,JE-2021-12-LFP-OB,2021-12,2021-12-31,1,Opening balances,"premium_transaction, billing_receipt",1000,6469307.85,0.0
+76207,JE-2021-12-LFP-OB,2021-12,2021-12-31,1,Opening balances,"premium_transaction, billing_receipt",1200,994336.91,0.0
+76210,JE-2021-12-LFP-OB,2021-12,2021-12-31,1,Opening balances,"premium_transaction, billing_receipt",2100,0.0,2918365.56
+76212,JE-2021-12-LFP-OB,2021-12,2021-12-31,1,Opening balances,"premium_transaction, billing_receipt",2200,0.0,54448.79
+76213,JE-2021-12-LFP-OB,2021-12,2021-12-31,1,Opening balances,"premium_transaction, billing_receipt",2500,0.0,190830.41
+76216,JE-2021-12-LFP-OB,2021-12,2021-12-31,1,Opening balances,"premium_transaction, billing_receipt",3000,0.0,4300000.0
+76217,JE-2021-12-LFM-OB,2021-12,2021-12-31,2,Opening balances,"premium_transaction, billing_receipt",1000,14321364.63,0.0
+76219,JE-2021-12-LFM-OB,2021-12,2021-12-31,2,Opening balances,"premium_transaction, billing_receipt",1200,4057737.87,0.0
+76220,JE-2021-12-LFM-OB,2021-12,2021-12-31,2,Opening balances,"premium_transaction, billing_receipt",2100,0.0,7078877.07
+76221,JE-2021-12-LFM-OB,2021-12,2021-12-31,2,Opening balances,"premium_transaction, billing_receipt",2200,0.0,127710.95
+76222,JE-2021-12-LFM-OB,2021-12,2021-12-31,2,Opening balances,"premium_transaction, billing_receipt",2500,0.0,672514.48
+76223,JE-2021-12-LFM-OB,2021-12,2021-12-31,2,Opening balances,"premium_transaction, billing_receipt",3000,0.0,10500000.0
+76224,JE-2021-12-PPC-OB,2021-12,2021-12-31,3,Opening balances,"premium_transaction, billing_receipt",1000,1460752.77,0.0
+76225,JE-2021-12-PPC-OB,2021-12,2021-12-31,3,Opening balances,"premium_transaction, billing_receipt",1200,523360.04,0.0
+76227,JE-2021-12-PPC-OB,2021-12,2021-12-31,3,Opening balances,"premium_transaction, billing_receipt",2100,0.0,736798.98
+76229,JE-2021-12-PPC-OB,2021-12,2021-12-31,3,Opening balances,"premium_transaction, billing_receipt",2200,0.0,10763.83
+76230,JE-2021-12-PPC-OB,2021-12,2021-12-31,3,Opening balances,"premium_transaction, billing_receipt",2500,0.0,136550.0
+76231,JE-2021-12-PPC-OB,2021-12,2021-12-31,3,Opening balances,"premium_transaction, billing_receipt",3000,0.0,1100000.0
+76666,JE-2022-01-LFP-PW,2022-01,2022-01-31,1,Premiums written,premium_transaction,1200,710065.1,0.0
+76667,JE-2022-01-LFP-PW,2022-01,2022-01-31,1,Premiums written,premium_transaction,4000,0.0,710065.1
+76668,JE-2022-01-LFP-UP,2022-01,2022-01-31,1,Change in unearned premium,premium_transaction,4010,0.0,36513.28
+76669,JE-2022-01-LFP-UP,2022-01,2022-01-31,1,Change in unearned premium,premium_transaction,2100,36513.28,0.0
+76670,JE-2022-01-LFP-CR,2022-01,2022-01-31,1,Premium cash receipts,billing_receipt,1000,737030.84,0.0
+76671,JE-2022-01-LFP-CR,2022-01,2022-01-31,1,Premium cash receipts,billing_receipt,1200,0.0,728293.84
+76672,JE-2022-01-LFP-CR,2022-01,2022-01-31,1,Premium cash receipts,billing_receipt,4200,0.0,8737.0
+76673,JE-2022-01-LFP-CE,2022-01,2022-01-31,1,Commission expense,premium_transaction,6100,50799.63,0.0
+76674,JE-2022-01-LFP-CE,2022-01,2022-01-31,1,Commission expense,premium_transaction,2200,0.0,50799.63
+76676,JE-2022-01-LFP-CP,2022-01,2022-01-31,1,Commissions paid,agency_statement,2200,54448.79,0.0
+76677,JE-2022-01-LFP-CP,2022-01,2022-01-31,1,Commissions paid,agency_statement,1000,0.0,54448.79
+76678,JE-2022-01-LFP-LP,2022-01,2022-01-31,1,Claim payments,claim_payment,5000,277363.21,0.0
+76679,JE-2022-01-LFP-LP,2022-01,2022-01-31,1,Claim payments,claim_payment,5100,2556.06,0.0
+76681,JE-2022-01-LFP-LP,2022-01,2022-01-31,1,Claim payments,claim_payment,5110,16272.32,0.0
+76682,JE-2022-01-LFP-LP,2022-01,2022-01-31,1,Claim payments,claim_payment,1000,0.0,296191.59
+76683,JE-2022-01-LFP-RS,2022-01,2022-01-31,1,Case reserve changes,claim_reserve_transaction,5200,287321.11,0.0
+76684,JE-2022-01-LFP-RS,2022-01,2022-01-31,1,Case reserve changes,claim_reserve_transaction,2500,0.0,287321.11
+76685,JE-2022-01-LFP-IB,2022-01,2022-01-31,1,Bulk reserve changes,ibnr_estimate,5220,144527.95,0.0
+76686,JE-2022-01-LFP-IB,2022-01,2022-01-31,1,Bulk reserve changes,ibnr_estimate,2520,0.0,144527.95
+76687,JE-2022-01-LFP-RP,2022-01,2022-01-31,1,Reinsurance premiums ceded,reinsurance_cession,4020,7406.49,0.0
+76688,JE-2022-01-LFP-RP,2022-01,2022-01-31,1,Reinsurance premiums ceded,reinsurance_cession,2600,0.0,7406.49
+76689,JE-2022-01-LFP-GE,2022-01,2022-01-31,1,General expenses,gl_journal,6200,97055.19,0.0
+76690,JE-2022-01-LFP-GE,2022-01,2022-01-31,1,General expenses,gl_journal,2300,0.0,97055.19
+76691,JE-2022-01-LFP-PT,2022-01,2022-01-31,1,Premium taxes,gl_journal,6210,3550.33,0.0
+76692,JE-2022-01-LFP-PT,2022-01,2022-01-31,1,Premium taxes,gl_journal,2400,0.0,3550.33
+76694,JE-2022-01-LFP-II,2022-01,2022-01-31,1,Investment income,gl_journal,1000,10988.96,0.0
+76696,JE-2022-01-LFP-II,2022-01,2022-01-31,1,Investment income,gl_journal,4300,0.0,10988.96
+76697,JE-2022-01-LFM-PW,2022-01,2022-01-31,2,Premiums written,premium_transaction,1200,1713950.78,0.0
+76698,JE-2022-01-LFM-PW,2022-01,2022-01-31,2,Premiums written,premium_transaction,4000,0.0,1713950.78
+76699,JE-2022-01-LFM-UP,2022-01,2022-01-31,2,Change in unearned premium,premium_transaction,4010,0.0,88437.9
+76700,JE-2022-01-LFM-UP,2022-01,2022-01-31,2,Change in unearned premium,premium_transaction,2100,88437.9,0.0
+76701,JE-2022-01-LFM-CR,2022-01,2022-01-31,2,Premium cash receipts,billing_receipt,1000,1791076.3,0.0
+76702,JE-2022-01-LFM-CR,2022-01,2022-01-31,2,Premium cash receipts,billing_receipt,1200,0.0,1765599.3
+76703,JE-2022-01-LFM-CR,2022-01,2022-01-31,2,Premium cash receipts,billing_receipt,4200,0.0,25477.0
+76704,JE-2022-01-LFM-CE,2022-01,2022-01-31,2,Commission expense,premium_transaction,6100,115720.55,0.0
+76705,JE-2022-01-LFM-CE,2022-01,2022-01-31,2,Commission expense,premium_transaction,2200,0.0,115720.55
+76708,JE-2022-01-LFM-CP,2022-01,2022-01-31,2,Commissions paid,agency_statement,2200,127710.95,0.0
+76709,JE-2022-01-LFM-CP,2022-01,2022-01-31,2,Commissions paid,agency_statement,1000,0.0,127710.95
+76710,JE-2022-01-LFM-LP,2022-01,2022-01-31,2,Claim payments,claim_payment,5000,559687.74,0.0
+76711,JE-2022-01-LFM-LP,2022-01,2022-01-31,2,Claim payments,claim_payment,5100,6908.93,0.0
+76712,JE-2022-01-LFM-LP,2022-01,2022-01-31,2,Claim payments,claim_payment,5110,29186.98,0.0
+76713,JE-2022-01-LFM-LP,2022-01,2022-01-31,2,Claim payments,claim_payment,1000,0.0,595783.65
+76714,JE-2022-01-LFM-LR,2022-01,2022-01-31,2,Claim recoveries,claim_payment,1000,9843.28,0.0
+76716,JE-2022-01-LFM-LR,2022-01,2022-01-31,2,Claim recoveries,claim_payment,5020,0.0,9843.28
+76717,JE-2022-01-LFM-RS,2022-01,2022-01-31,2,Case reserve changes,claim_reserve_transaction,5200,460057.95,0.0
+76718,JE-2022-01-LFM-RS,2022-01,2022-01-31,2,Case reserve changes,claim_reserve_transaction,2500,0.0,460057.95
+76719,JE-2022-01-LFM-IB,2022-01,2022-01-31,2,Bulk reserve changes,ibnr_estimate,5220,347046.62,0.0
+76720,JE-2022-01-LFM-IB,2022-01,2022-01-31,2,Bulk reserve changes,ibnr_estimate,2520,0.0,347046.62
+76721,JE-2022-01-LFM-RP,2022-01,2022-01-31,2,Reinsurance premiums ceded,reinsurance_cession,4020,17935.47,0.0
+76722,JE-2022-01-LFM-RP,2022-01,2022-01-31,2,Reinsurance premiums ceded,reinsurance_cession,2600,0.0,17935.47
+76723,JE-2022-01-LFM-GE,2022-01,2022-01-31,2,General expenses,gl_journal,6200,234310.53,0.0
+76724,JE-2022-01-LFM-GE,2022-01,2022-01-31,2,General expenses,gl_journal,2300,0.0,234310.53
+76726,JE-2022-01-LFM-PT,2022-01,2022-01-31,2,Premium taxes,gl_journal,6210,8569.75,0.0
+76727,JE-2022-01-LFM-PT,2022-01,2022-01-31,2,Premium taxes,gl_journal,2400,0.0,8569.75
+76728,JE-2022-01-LFM-II,2022-01,2022-01-31,2,Investment income,gl_journal,1000,24326.7,0.0
+76730,JE-2022-01-LFM-II,2022-01,2022-01-31,2,Investment income,gl_journal,4300,0.0,24326.7
+76732,JE-2022-01-PPC-PW,2022-01,2022-01-31,3,Premiums written,premium_transaction,1200,223145.18,0.0
+76733,JE-2022-01-PPC-PW,2022-01,2022-01-31,3,Premiums written,premium_transaction,4000,0.0,223145.18
+76734,JE-2022-01-PPC-UP,2022-01,2022-01-31,3,Change in unearned premium,premium_transaction,4010,38979.24,0.0
+76735,JE-2022-01-PPC-UP,2022-01,2022-01-31,3,Change in unearned premium,premium_transaction,2100,0.0,38979.24
+76736,JE-2022-01-PPC-CR,2022-01,2022-01-31,3,Premium cash receipts,billing_receipt,1000,185813.96,0.0
+76737,JE-2022-01-PPC-CR,2022-01,2022-01-31,3,Premium cash receipts,billing_receipt,1200,0.0,183750.96
+76738,JE-2022-01-PPC-CR,2022-01,2022-01-31,3,Premium cash receipts,billing_receipt,4200,0.0,2063.0
+76739,JE-2022-01-PPC-CE,2022-01,2022-01-31,3,Commission expense,premium_transaction,6100,15540.73,0.0
+76740,JE-2022-01-PPC-CE,2022-01,2022-01-31,3,Commission expense,premium_transaction,2200,0.0,15540.73
+76741,JE-2022-01-PPC-CP,2022-01,2022-01-31,3,Commissions paid,agency_statement,2200,10763.83,0.0
+76742,JE-2022-01-PPC-CP,2022-01,2022-01-31,3,Commissions paid,agency_statement,1000,0.0,10763.83
+76743,JE-2022-01-PPC-LP,2022-01,2022-01-31,3,Claim payments,claim_payment,5000,60571.33,0.0
+76744,JE-2022-01-PPC-LP,2022-01,2022-01-31,3,Claim payments,claim_payment,5100,1959.46,0.0
+76745,JE-2022-01-PPC-LP,2022-01,2022-01-31,3,Claim payments,claim_payment,5110,5400.48,0.0
+76746,JE-2022-01-PPC-LP,2022-01,2022-01-31,3,Claim payments,claim_payment,1000,0.0,67931.27
+76747,JE-2022-01-PPC-RS,2022-01,2022-01-31,3,Case reserve changes,claim_reserve_transaction,5200,37100.0,0.0
+76748,JE-2022-01-PPC-RS,2022-01,2022-01-31,3,Case reserve changes,claim_reserve_transaction,2500,0.0,37100.0
+76749,JE-2022-01-PPC-IB,2022-01,2022-01-31,3,Bulk reserve changes,ibnr_estimate,5220,35063.81,0.0
+76750,JE-2022-01-PPC-IB,2022-01,2022-01-31,3,Bulk reserve changes,ibnr_estimate,2520,0.0,35063.81
+76751,JE-2022-01-PPC-RP,2022-01,2022-01-31,3,Reinsurance premiums ceded,reinsurance_cession,4020,47877.6,0.0
+76752,JE-2022-01-PPC-RP,2022-01,2022-01-31,3,Reinsurance premiums ceded,reinsurance_cession,6110,0.0,11510.37
+76753,JE-2022-01-PPC-RP,2022-01,2022-01-31,3,Reinsurance premiums ceded,reinsurance_cession,2600,0.0,36367.23
+76754,JE-2022-01-PPC-RR,2022-01,2022-01-31,3,Reinsurance recoveries,reinsurance_recovery,1300,3932.93,0.0
+76755,JE-2022-01-PPC-RR,2022-01,2022-01-31,3,Reinsurance recoveries,reinsurance_recovery,5300,0.0,3932.93
+76756,JE-2022-01-PPC-RC,2022-01,2022-01-31,3,Ceded reserve changes,reinsurance_cession,1310,26015.95,0.0
+76758,JE-2022-01-PPC-RC,2022-01,2022-01-31,3,Ceded reserve changes,reinsurance_cession,5310,0.0,26015.95

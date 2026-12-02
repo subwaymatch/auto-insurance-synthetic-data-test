@@ -498,7 +498,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     extended = lease_end == truth.LEASE_EXTENDED
     matured = np.where(extended, np.minimum(veh.loan_end.to_numpy(), lease_until), lease_until)
     gone = veh.removed_day.to_numpy()
-    lease_shown = (lease_end != truth.LEASE_RUNNING) & (matured <= V) & ((gone < 0) | (gone >= matured))
+    # (the car's last day here: its removal, or the end of its policy's cover, a cancellation or a non-renewal)
+    left_us = np.where(gone >= 0, np.minimum(gone, pol_end[veh.pol.to_numpy()]), pol_end[veh.pol.to_numpy()])
+    lease_shown = (lease_end != truth.LEASE_RUNNING) & (matured <= V) & (left_us >= matured)
     # (an extension the car did not come back from: still running at the valuation date, or cut short by a total loss
     # or the car leaving with a driver; lease_end_date is then the day it was due back)
     lease_label = np.where(extended & (gone != lease_until), "Extended",
@@ -867,11 +869,13 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     paperless = R.random(len(pol)) < 0.62
     parts = []
 
-    def add(p, day, purpose, digital_ok=True, phone=0.0):
+    def add(p, day, purpose, digital_ok=True, phone=0.0, by=None):
+        """`by`: the day by which the contact must reach the customer (a revised renewal offer: the renewal date)."""
         p, day = np.asarray(p), np.asarray(day)
         u = R.random(len(p))
         kind = np.where(u < phone, "Phone Call", np.where(paperless[p] & digital_ok, "Email", "Written Letter"))
-        parts.append(pd.DataFrame(dict(pol=p, day=day, kind=kind, purpose=purpose)))
+        parts.append(pd.DataFrame(dict(pol=p, day=day, kind=kind, purpose=purpose,
+                                       by=np.full(len(p), np.inf) if by is None else np.asarray(by, dtype=float))))
 
     nb = terms[terms.new_business]
     add(nb.pol, nb.s, "New Business Welcome")
@@ -881,7 +885,7 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     nr = offers[offers.company]
     add(nr.pol, nr.offer_day, "Notice of Non-Renewal", digital_ok=False)
     rr = offers[offers.revised_day >= 0]
-    add(rr.pol, rr.revised_day, "Revised Renewal Offer")
+    add(rr.pol, rr.revised_day, "Revised Renewal Offer", by=rr.eff)
     term_pol = terms.set_index("term").pol
     for purpose, kw in (("Past Due Notice", dict(phone=0.15)), ("Notice of Cancellation", dict(digital_ok=False)),
                         ("Returned Payment Notice", {})):
@@ -926,8 +930,16 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     # letters go out, and staff call, on business days (calls on Saturdays too, but not on a Saturday holiday);
     # email is sent any day
     day, wd = c.day.to_numpy(), cal.weekday(c.day.to_numpy())
-    c["day"] = np.where(c.kind == "Written Letter", cal.next_business(day),
-                        np.where((c.kind == "Phone Call") & ((wd != 5) | cal.is_holiday(day)), cal.next_business(day), day))
+    call = np.where((wd != 5) | cal.is_holiday(day), cal.next_business(day), day)
+    c["day"] = np.where(c.kind == "Written Letter", cal.next_business(day), np.where(c.kind == "Phone Call", call, day))
+    # a revised renewal offer reaches the customer by the renewal date: one the post would get there only after it (a
+    # change on a weekend just before it) is phoned through on a day staff call; one not even a call can get there in
+    # time (a change on the renewal date itself, a Sunday) is not sent: the renewal is issued as revised
+    by = c.by.to_numpy()
+    over = c.day.to_numpy() > by
+    c["kind"] = np.where(over & (call <= by), "Phone Call", c.kind)
+    c["day"] = np.where(over & (call <= by), call, c.day.to_numpy())
+    c = c[~(over & (call > by))].reset_index(drop=True)
     late = c.day.to_numpy() >= since_of(c.pol.to_numpy())
     c["kind"] = np.where(late, "Written Letter", c.kind)
     c["day"] = np.where(late, cal.next_business(c.day.to_numpy()), c.day.to_numpy())
@@ -945,6 +957,12 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     end_of = np.nan_to_num(ended.reindex(c.pol.to_numpy()).to_numpy().astype(float), nan=np.inf)
     moot = (c.day.to_numpy() >= end_of) & c.purpose.isin(["Notice of Cancellation", "Policy Change Confirmation",
                                                           "Past Due Notice"]).to_numpy()
+    # a policy that was not renewed has no cover to cancel from the day it expired (billing._notices: a bill still
+    # unpaid then gets its past-due notice, but no notice of cancellation)
+    last = terms.sort_values(["pol", "s"], kind="stable").groupby("pol").tail(1)
+    lapsed = last[last.cancel_day.to_numpy() < 0].set_index("pol").e
+    lapsed_of = np.nan_to_num(lapsed.reindex(c.pol.to_numpy()).to_numpy().astype(float), nan=np.inf)
+    moot |= (c.day.to_numpy() >= lapsed_of) & (c.purpose == "Notice of Cancellation").to_numpy()
     c = c[~moot]
     c = c[(c.day >= 0) & (c.day <= V)].sort_values(["day", "pol", "purpose"], kind="stable").reset_index(drop=True)
     return pd.DataFrame({"contact_id": [f"CM{i:07d}" for i in range(1, len(c) + 1)], "contact_method": c.kind,

@@ -32,7 +32,7 @@ from autoins.refdata import Calendar  # noqa: E402
 # PairedRenewalTest). They need rare cases (an owner who kept a wreck on a one-car, paid-in-full policy that renewed; a
 # last-car cancellation reported between the offer and the renewal date, and one in the telematics program), so a
 # change to the model that moves the draws can leave a seed without one: pick the next seed that has them all.
-FIXTURE_SEED = 6
+FIXTURE_SEED = 19
 
 
 class GeneratorTest(unittest.TestCase):

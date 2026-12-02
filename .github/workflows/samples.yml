@@ -64,7 +64,7 @@ jobs:
         run: python generate.py --out build/output
 
       - name: Write samples
-        run: python scripts/make_samples.py --rows "$ROWS" --out samples synthetic=build/output real_data=real_data
+        run: python scripts/make_samples.py --rows "$ROWS" --out samples data=build/output real_data=real_data
 
       - name: Commit samples if they changed
         run: |

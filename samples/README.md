@@ -3,8 +3,8 @@
 The first 100 rows of every CSV file, so the data can be browsed on GitHub without downloading anything.
 They are written by `.github/workflows/samples.yml` (`scripts/make_samples.py`); do not edit them by hand.
 
-- `synthetic/` is the default build of this repository's generator (`python generate.py`), the same data as the
-  `latest` release. `synthetic/answer_key/` is the instructor answer key.
+- `data/` is the default build of this repository's generator (`python generate.py`), the same data as the
+  `latest` release. `data/answer_key/` is the instructor answer key.
 - `real_data/` is the real motor insurance portfolio kept in `real_data/` for comparison (see its README).
 
 Rows are simply the first ones in each file, so samples of different tables do not join up: the first 100
@@ -12,62 +12,62 @@ claims belong to policies that are mostly not among the first 100 policies. Down
 data.
 
 
-## synthetic
+## data
 
 | File | Sample rows | Total rows | Columns |
 |---|---|---|---|
-| [`agency.csv`](synthetic/agency.csv) | 100 | 136 | 11 |
-| [`agency_statement.csv`](synthetic/agency_statement.csv) | 100 | 7,833 | 7 |
-| [`billing_invoice.csv`](synthetic/billing_invoice.csv) | 100 | 848,300 | 15 |
-| [`billing_receipt.csv`](synthetic/billing_receipt.csv) | 100 | 863,597 | 8 |
-| [`catastrophe.csv`](synthetic/catastrophe.csv) | 10 | 10 | 7 |
-| [`cause_of_loss.csv`](synthetic/cause_of_loss.csv) | 17 | 17 | 2 |
-| [`claim.csv`](synthetic/claim.csv) | 100 | 30,199 | 22 |
-| [`claim_assignment.csv`](synthetic/claim_assignment.csv) | 100 | 30,794 | 6 |
-| [`claim_feature.csv`](synthetic/claim_feature.csv) | 100 | 48,054 | 21 |
-| [`claim_office.csv`](synthetic/claim_office.csv) | 6 | 6 | 3 |
-| [`claim_payment.csv`](synthetic/claim_payment.csv) | 100 | 71,306 | 15 |
-| [`claim_reserve_transaction.csv`](synthetic/claim_reserve_transaction.csv) | 100 | 124,011 | 8 |
-| [`claim_status_history.csv`](synthetic/claim_status_history.csv) | 100 | 99,847 | 5 |
-| [`claimant.csv`](synthetic/claimant.csv) | 100 | 8,595 | 6 |
-| [`coverage.csv`](synthetic/coverage.csv) | 10 | 10 | 2 |
-| [`customer_contact.csv`](synthetic/customer_contact.csv) | 100 | 383,696 | 5 |
-| [`driver.csv`](synthetic/driver.csv) | 100 | 77,490 | 20 |
-| [`driver_incident.csv`](synthetic/driver_incident.csv) | 100 | 40,595 | 9 |
-| [`employee.csv`](synthetic/employee.csv) | 49 | 49 | 10 |
-| [`exposure.csv`](synthetic/exposure.csv) | 100 | 455,212 | 51 |
-| [`gl_account.csv`](synthetic/gl_account.csv) | 33 | 33 | 5 |
-| [`gl_journal.csv`](synthetic/gl_journal.csv) | 100 | 7,509 | 10 |
-| [`ibnr_estimate.csv`](synthetic/ibnr_estimate.csv) | 100 | 1,620 | 11 |
-| [`insured_vehicle.csv`](synthetic/insured_vehicle.csv) | 100 | 109,864 | 28 |
-| [`location.csv`](synthetic/location.csv) | 100 | 290 | 13 |
-| [`policy.csv`](synthetic/policy.csv) | 100 | 43,368 | 17 |
-| [`policy_producer_history.csv`](synthetic/policy_producer_history.csv) | 100 | 29,559 | 6 |
-| [`policy_term.csv`](synthetic/policy_term.csv) | 100 | 196,494 | 15 |
-| [`premium_transaction.csv`](synthetic/premium_transaction.csv) | 100 | 273,596 | 11 |
-| [`producer.csv`](synthetic/producer.csv) | 100 | 222 | 7 |
-| [`quote.csv`](synthetic/quote.csv) | 100 | 166,055 | 24 |
-| [`rate_change.csv`](synthetic/rate_change.csv) | 7 | 7 | 2 |
-| [`reinsurance_cession.csv`](synthetic/reinsurance_cession.csv) | 100 | 367 | 9 |
-| [`reinsurance_recovery.csv`](synthetic/reinsurance_recovery.csv) | 100 | 5,936 | 7 |
-| [`reinsurance_treaty.csv`](synthetic/reinsurance_treaty.csv) | 10 | 10 | 12 |
-| [`renewal_offer.csv`](synthetic/renewal_offer.csv) | 100 | 170,513 | 16 |
-| [`siu_referral.csv`](synthetic/siu_referral.csv) | 100 | 255 | 7 |
-| [`telematics_enrollment.csv`](synthetic/telematics_enrollment.csv) | 100 | 12,345 | 8 |
-| [`telematics_score.csv`](synthetic/telematics_score.csv) | 100 | 60,348 | 18 |
-| [`underwriting_company.csv`](synthetic/underwriting_company.csv) | 3 | 3 | 7 |
-| [`vehicle_model_year.csv`](synthetic/vehicle_model_year.csv) | 100 | 12,176 | 15 |
-| [`vendor.csv`](synthetic/vendor.csv) | 100 | 685 | 8 |
-| [`zip_demographics.csv`](synthetic/zip_demographics.csv) | 100 | 290 | 17 |
-| [`answer_key/agency_truth.csv`](synthetic/answer_key/agency_truth.csv) | 100 | 136 | 3 |
-| [`answer_key/claim_feature_truth.csv`](synthetic/answer_key/claim_feature_truth.csv) | 100 | 48,054 | 6 |
-| [`answer_key/driver_truth.csv`](synthetic/answer_key/driver_truth.csv) | 100 | 77,490 | 3 |
-| [`answer_key/exposure_truth.csv`](synthetic/answer_key/exposure_truth.csv) | 100 | 455,212 | 13 |
-| [`answer_key/insured_vehicle_truth.csv`](synthetic/answer_key/insured_vehicle_truth.csv) | 100 | 109,864 | 11 |
-| [`answer_key/location_truth.csv`](synthetic/answer_key/location_truth.csv) | 100 | 290 | 8 |
-| [`answer_key/policy_truth.csv`](synthetic/answer_key/policy_truth.csv) | 100 | 43,368 | 3 |
-| [`answer_key/renewal_offer_truth.csv`](synthetic/answer_key/renewal_offer_truth.csv) | 100 | 170,513 | 2 |
-| [`answer_key/unreported_claim.csv`](synthetic/answer_key/unreported_claim.csv) | 100 | 123 | 10 |
+| [`agency.csv`](data/agency.csv) | 100 | 136 | 11 |
+| [`agency_statement.csv`](data/agency_statement.csv) | 100 | 7,849 | 7 |
+| [`billing_invoice.csv`](data/billing_invoice.csv) | 100 | 850,823 | 15 |
+| [`billing_receipt.csv`](data/billing_receipt.csv) | 100 | 866,286 | 8 |
+| [`catastrophe.csv`](data/catastrophe.csv) | 10 | 10 | 7 |
+| [`cause_of_loss.csv`](data/cause_of_loss.csv) | 17 | 17 | 2 |
+| [`claim.csv`](data/claim.csv) | 100 | 30,089 | 22 |
+| [`claim_assignment.csv`](data/claim_assignment.csv) | 100 | 30,675 | 6 |
+| [`claim_feature.csv`](data/claim_feature.csv) | 100 | 47,980 | 21 |
+| [`claim_office.csv`](data/claim_office.csv) | 6 | 6 | 3 |
+| [`claim_payment.csv`](data/claim_payment.csv) | 100 | 71,427 | 15 |
+| [`claim_reserve_transaction.csv`](data/claim_reserve_transaction.csv) | 100 | 124,182 | 8 |
+| [`claim_status_history.csv`](data/claim_status_history.csv) | 100 | 99,864 | 5 |
+| [`claimant.csv`](data/claimant.csv) | 100 | 8,789 | 6 |
+| [`coverage.csv`](data/coverage.csv) | 10 | 10 | 2 |
+| [`customer_contact.csv`](data/customer_contact.csv) | 100 | 384,546 | 5 |
+| [`driver.csv`](data/driver.csv) | 100 | 77,504 | 20 |
+| [`driver_incident.csv`](data/driver_incident.csv) | 100 | 40,755 | 9 |
+| [`employee.csv`](data/employee.csv) | 49 | 49 | 10 |
+| [`exposure.csv`](data/exposure.csv) | 100 | 456,878 | 51 |
+| [`gl_account.csv`](data/gl_account.csv) | 33 | 33 | 5 |
+| [`gl_journal.csv`](data/gl_journal.csv) | 100 | 7,527 | 10 |
+| [`ibnr_estimate.csv`](data/ibnr_estimate.csv) | 100 | 1,620 | 11 |
+| [`insured_vehicle.csv`](data/insured_vehicle.csv) | 100 | 110,044 | 28 |
+| [`location.csv`](data/location.csv) | 100 | 290 | 13 |
+| [`policy.csv`](data/policy.csv) | 100 | 43,368 | 17 |
+| [`policy_producer_history.csv`](data/policy_producer_history.csv) | 100 | 29,563 | 6 |
+| [`policy_term.csv`](data/policy_term.csv) | 100 | 196,956 | 15 |
+| [`premium_transaction.csv`](data/premium_transaction.csv) | 100 | 274,244 | 11 |
+| [`producer.csv`](data/producer.csv) | 100 | 222 | 7 |
+| [`quote.csv`](data/quote.csv) | 100 | 166,055 | 24 |
+| [`rate_change.csv`](data/rate_change.csv) | 7 | 7 | 2 |
+| [`reinsurance_cession.csv`](data/reinsurance_cession.csv) | 100 | 367 | 9 |
+| [`reinsurance_recovery.csv`](data/reinsurance_recovery.csv) | 100 | 6,150 | 7 |
+| [`reinsurance_treaty.csv`](data/reinsurance_treaty.csv) | 10 | 10 | 12 |
+| [`renewal_offer.csv`](data/renewal_offer.csv) | 100 | 171,013 | 16 |
+| [`siu_referral.csv`](data/siu_referral.csv) | 100 | 245 | 7 |
+| [`telematics_enrollment.csv`](data/telematics_enrollment.csv) | 100 | 12,368 | 8 |
+| [`telematics_score.csv`](data/telematics_score.csv) | 100 | 60,184 | 18 |
+| [`underwriting_company.csv`](data/underwriting_company.csv) | 3 | 3 | 7 |
+| [`vehicle_model_year.csv`](data/vehicle_model_year.csv) | 100 | 12,176 | 15 |
+| [`vendor.csv`](data/vendor.csv) | 100 | 685 | 8 |
+| [`zip_demographics.csv`](data/zip_demographics.csv) | 100 | 290 | 17 |
+| [`answer_key/agency_truth.csv`](data/answer_key/agency_truth.csv) | 100 | 136 | 3 |
+| [`answer_key/claim_feature_truth.csv`](data/answer_key/claim_feature_truth.csv) | 100 | 47,980 | 6 |
+| [`answer_key/driver_truth.csv`](data/answer_key/driver_truth.csv) | 100 | 77,504 | 3 |
+| [`answer_key/exposure_truth.csv`](data/answer_key/exposure_truth.csv) | 100 | 456,878 | 13 |
+| [`answer_key/insured_vehicle_truth.csv`](data/answer_key/insured_vehicle_truth.csv) | 100 | 110,044 | 11 |
+| [`answer_key/location_truth.csv`](data/answer_key/location_truth.csv) | 100 | 290 | 8 |
+| [`answer_key/policy_truth.csv`](data/answer_key/policy_truth.csv) | 100 | 43,368 | 3 |
+| [`answer_key/renewal_offer_truth.csv`](data/answer_key/renewal_offer_truth.csv) | 100 | 171,013 | 2 |
+| [`answer_key/unreported_claim.csv`](data/answer_key/unreported_claim.csv) | 100 | 115 | 10 |
 
 ## real_data
 

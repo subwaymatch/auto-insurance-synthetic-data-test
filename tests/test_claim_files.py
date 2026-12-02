@@ -297,7 +297,10 @@ class InvestigationTest(unittest.TestCase):
         kinds = lambda **kw: set(self.files(emp, days, valuation=3000, **kw).outcome)
         self.assertEqual(kinds(paid=(500.0, 900.0), closed=(True, True)), {"No Fraud Found"})              # paid in full
         self.assertEqual(kinds(paid=(500.0, 0.0), closed=(True, True)), {"No Fraud Found", "Partial Denial"})
-        self.assertEqual(kinds(paid=(0.0, 0.0), closed=(True, False)), {""})       # nothing paid, still open: the file waits
+        # nothing paid and the claim still open: the file is cleared when the investigation has run its longest
+        waits = self.files(emp, days, valuation=3000, paid=(0.0, 0.0), closed=(True, False))
+        self.assertEqual(set(waits.outcome), {"No Fraud Found"})
+        self.assertTrue(((waits.closed - waits.day) <= claim_files.SIU_MAX_DAYS + 10).all())     # (a business day)
         self.assertEqual(kinds(paid=(0.0, 0.0), closed=(True, True)), set(claim_files.SIU_UNPAID_OUTCOME))
         self.assertAlmostEqual(sum(claim_files.SIU_UNPAID_OUTCOME.values()), 1.0)
         self.assertEqual(set(self.files(emp, days, paid=(500.0, 100.0), closed=(True, True)).reason), {"Other Indicators"})
@@ -330,6 +333,30 @@ class InvestigationTest(unittest.TestCase):
         self.assertTrue((before.outcome[done] == "No Fraud Found").all())       # nothing stood closed unpaid by then
         # (the first investigator leaves on day 160: a file of theirs due later is closed on their last working day)
         self.assertTrue((before.closed[before.emp == 0] < 160).all())
+
+    def test_a_file_open_at_a_cutoff_never_closes_before_it(self) -> None:
+        # the audit's fixture A: a claim referred well before V1, unpaid and open at V1, whose first loss payment comes
+        # on the next business day after V1. Seen at V1 the file is open; seen later it closes on or after the payment
+        emp, _ = staff([(0, 3, "SIU Investigator", -900, -1), (2, 0, "Claims Manager", -900, -1)])
+        v1 = 1460
+        pay = int(calendar(v1 + 400).next_business(v1 + 1))
+        claims = pd.DataFrame(dict(claim_id=[1], siu_day=[v1 - 60], peril="AF_MV", day=[v1 - 71], report_day=[v1 - 70]))
+        f = pd.DataFrame(dict(claim_id=[1], cvg="BI", open_day=[v1 - 70], close_day=[pay + 5], reopen_day=NO_DAY,
+                              final_close_day=[pay + 5], paid_day=[pay]))
+        at = lambda v: claim_files.siu_files(replace(C.Config(), seed=1), calendar(v), emp, claims, f, np.array([True]),
+                                             np.array([pay + 5]))
+        first, later = at(v1), at(v1 + 400)
+        self.assertEqual((first.closed.iloc[0], first.outcome.iloc[0]), (NO_DAY, ""))
+        self.assertGreaterEqual(later.closed.iloc[0], pay)
+        self.assertEqual(later.outcome.iloc[0], "No Fraud Found")
+
+    def test_a_file_closes_with_its_claim(self) -> None:
+        # a claim paid and closed before the investigation's end: the file follows within days, not at the end
+        emp, _ = staff([(0, 3, "SIU Investigator", -900, -1), (2, 0, "Claims Manager", -900, -1)])
+        days = calendar().next_business(np.arange(10, 800, 3))
+        s = self.files(emp, days, valuation=3000, paid=(900.0,), closed=(True,), claim_close=days + 3)
+        self.assertTrue(((s.closed >= s.day + 3) & (s.closed <= s.day + 3 + claim_files.SIU_CLOSE_AFTER_CLAIM_DAYS[1] + 10)).all())
+        self.assertEqual(set(s.outcome), {"No Fraud Found"})
 
     def test_a_partial_denial_rests_on_a_feature_closed_unpaid_by_then(self) -> None:
         emp, _ = staff([(0, 3, "SIU Investigator", -900, -1), (2, 0, "Claims Manager", -900, -1)])

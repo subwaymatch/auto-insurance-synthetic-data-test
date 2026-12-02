@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import data_dictionary  # noqa: E402
 from autoins import schema  # noqa: E402
 
-SAMPLES = ROOT / "samples" / "synthetic"
+SAMPLES = ROOT / "samples" / "data"
 
 
 def read_dictionary(data: bytes) -> list[dict]:

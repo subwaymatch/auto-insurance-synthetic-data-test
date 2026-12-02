@@ -204,7 +204,11 @@ class Sim:
     marital: History = field(default_factory=History)   # driver -> married (1) or not
     ni: History = field(default_factory=History)        # policy -> named insured
     home: History = field(default_factory=History)      # policy -> homeowner (1) or renter
-    account: History = field(default_factory=History)   # policy -> (insurance score or -1, company tier, pay plan, multi-policy)
+    # the account, in two histories so that a change to one part never rewrites the other: the company's review on the
+    # offer day (insurance score or -1, company tier) and the household's own changes (pay plan, multi-policy), which
+    # a move after the offer can bring before the renewal takes effect
+    account_score: History = field(default_factory=History)   # policy -> (insurance score or -1, company tier)
+    account_plan: History = field(default_factory=History)    # policy -> (pay plan, multi-policy)
     R_review: np.random.Generator = None    # the account's changes at renewals and moves (_renewal_review, _account_changes)
     n_rows: int = 0
     n_occ: int = 0
@@ -910,6 +914,7 @@ def _simulate_rows(sim: Sim, T: Term, V, a, why, nb, out: list, fresh=None):
     seen = known[gone]                          # the day the company knew (its removal is backdated to `left`)
     replace, buy = np.zeros(0, dtype=bool), np.zeros(0, dtype=np.int64)
     if len(old):
+        _settle_buyouts(sim, old, left)
         st.retire(old, left, np.where(how[gone] == 1, REMOVAL_REASONS.index("Total Loss"), REMOVAL_REASONS.index("Destroyed or Stolen")),
                   known=seen)
         np.maximum.at(T.last_gone, op, left)
@@ -1000,12 +1005,10 @@ def _lender_interest(sim: Sim, occ: pd.DataFrame, feat: pd.DataFrame) -> tuple[n
     # a lease bought out by the loss day (_lease_ends; recorded at the next renewal): the lessor's interest has ended.
     # Bought with cash, the car is the insured's own; with a loan, the new lender is owed what is left of it. A total
     # loss records the buyout then
+    # (truth.loan_balance already owes what a buyout leaves: nothing, or the new loan's balance)
     bought = (held == "Leased") & np.isin(v["lease_end"][car], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN]) \
         & (day >= v["lease_until"][car])
     on_loan = bought & (v["lease_end"][car] == truth.LEASE_BOUGHT_LOAN)
-    paid = sim.ref.cal.months_since(day, np.where(on_loan, v["lease_until"][car], day))
-    owed = np.where(bought, np.where(on_loan, truth.amortized_balance(v["loan_balloon"][car], v["buy_apr"][car],
-                                                                      np.maximum(v["buy_months"][car], 1), paid), 0.0), owed)
     held = np.where(bought, np.where(on_loan, "Financed", "Owned"), held).astype(object)
     _record_buyouts(sim, np.unique(car[bought & lost]))
     clear = (held == "Financed") & (owed < C.MIN_CLAIM_PAYMENT)
@@ -1624,7 +1627,8 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
                                                          "reported_miles", "use")}}
     # the account as it stood on the offer day (the score and the company the review just settled, the plan and the
     # other policies the household then had)
-    score_then, tier_then, plan_then, multi_then = sim.account.at(pols, offer_day)
+    score_then, tier_then = sim.account_score.at(pols, offer_day)
+    plan_then, multi_then = sim.account_plan.at(pols, offer_day)
     house.update(insurance_score=np.where(score_then < 0, np.nan, score_then)[i], tier=tier_then[i], pay_plan=plan_then[i],
                  multi_policy=multi_then[i])
     coll, comp, rent = r.coll_ded.to_numpy(), r.comp_ded.to_numpy(), r.rent_opt.to_numpy()
@@ -1975,11 +1979,22 @@ def _record_buyouts(sim: Sim, cars: np.ndarray) -> None:
     v["loan_end"][loan] = truth.months_later(sim.ref.cal, v["loan_start"][loan], v["loan_months"][loan])
 
 
+def _settle_buyouts(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
+    """Cars leaving the policy on `day` whose lease was bought out by then: the buyout is recorded as the car leaves
+    (its latest status owned, or financed), rather than waiting for a renewal the car will not reach."""
+    v = sim.st.v
+    cars, day = np.atleast_1d(cars), np.atleast_1d(day)
+    due = (v["ownership"][cars] == "Leased") & np.isin(v["lease_end"][cars], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN]) \
+        & (day >= v["lease_until"][cars])
+    _record_buyouts(sim, cars[due])
+
+
 def _handed_back(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
     """Leased cars leaving the policy on `day` (traded in or sold) go back to the lessor that day: before the lease's
     end (an early return) or at it, or after it at the end of an extension. A car already bought out is the
-    insured's own to trade."""
+    insured's own to trade (and its buyout is recorded as it goes: _settle_buyouts)."""
     v = sim.st.v
+    _settle_buyouts(sim, cars, day)
     m = (v["ownership"][cars] == "Leased") & ~(np.isin(v["lease_end"][cars], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN])
                                                & (day >= v["lease_until"][cars]))
     c, d = cars[m], day[m]
@@ -2157,6 +2172,7 @@ def _hand_over_cars(sim: Sim, T: Term, who, day, code) -> None:
         q, w = v["pol"][car], v["primary_drv"][car]
         n_cars = np.count_nonzero(v["active"] & (v["pol"] == q))
         if n_cars > 1 and R.random() < take_p[owner_code[w]]:
+            _settle_buyouts(sim, np.array([car]), np.array([owner_day[w]]))
             st.retire(np.array([car]), np.array([owner_day[w]]), REMOVAL_REASONS.index("Left With Driver"))
             p["n_veh"][q] -= 1
             T.last_gone[q] = max(T.last_gone[q], owner_day[w])
@@ -2363,7 +2379,7 @@ def _move(sim: Sim, pol, day, new_zi) -> None:
     now, has = p["homeowner"][pol].astype(bool), p["multi_policy"][pol].astype(bool)
     p["multi_policy"][pol] = np.where(~owner & now & ~has, u_home < bc["with_new_home"],
                                       np.where(owner & ~now & has, u_home < bc["keep_without_home"], has))
-    _record_account(sim, np.asarray(pol), day)
+    _record_account(sim, np.asarray(pol), day, score=False)
     where = np.zeros(len(p["zi"]), dtype=bool)
     where[pol] = True
     cars = np.flatnonzero(v["active"] & where[v["pol"]])
@@ -2549,11 +2565,16 @@ def _work_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndar
     _redraw_mileage(sim, cars, s_all[v["pol"][cars]])
 
 
-def _record_account(sim: Sim, pols: np.ndarray, day) -> None:
-    """Record the account of each policy in `pols` as it stands from `day` (sim.account)."""
+def _record_account(sim: Sim, pols: np.ndarray, day, score: bool = True, plan: bool = True) -> None:
+    """Record the account of each policy in `pols` as it stands from `day`: its insurance score and company tier
+    (sim.account_score: the company's review), its pay plan and other policies (sim.account_plan: the household's
+    changes). Each change records only its own part, so a later record of one part never carries an older value of
+    the other (a move after a renewal's offer day does not undo the review made on that day)."""
     p = sim.st.p
-    sim.account.add(pols, day, np.nan_to_num(p["insurance_score"][pols], nan=-1), p["tier"][pols], p["pay_plan"][pols],
-                    p["multi_policy"][pols])
+    if score:
+        sim.account_score.add(pols, day, np.nan_to_num(p["insurance_score"][pols], nan=-1), p["tier"][pols])
+    if plan:
+        sim.account_plan.add(pols, day, p["pay_plan"][pols], p["multi_policy"][pols])
 
 
 def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) -> None:
@@ -2588,7 +2609,7 @@ def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) 
     move = (up | down) & (u_tier < rt["p"])
     p["tier"][P[move]] = (tier + np.where(up, -1, 1))[move]
     changed = P[pull | move]
-    _record_account(sim, changed, rate_day[changed])
+    _record_account(sim, changed, rate_day[changed], plan=False)
 
 
 def _account_changes(sim: Sim, renewing: np.ndarray, s_all, ty, change) -> None:
@@ -2611,7 +2632,7 @@ def _account_changes(sim: Sim, renewing: np.ndarray, s_all, ty, change) -> None:
     changed = (new != plan) | gain | lose
     p["pay_plan"][pols] = new
     p["multi_policy"][pols] = (has | gain) & ~lose
-    _record_account(sim, pols[changed], s_all[pols[changed]])
+    _record_account(sim, pols[changed], s_all[pols[changed]], score=False)
 def _umpd(sim: Sim, has_coll: np.ndarray) -> np.ndarray:
     """Which of these cars take uninsured motorist property damage cover (population.draw_umpd: some of those without
     collision), drawn from its own stream."""
