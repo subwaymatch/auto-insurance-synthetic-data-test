@@ -115,6 +115,16 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
    catastrophe treaty is sized on the endorsements booked as well; the bulk reserve splits premium by what each
    transaction changed; the real-data comparison reads each term's own plan and score and counts calendar years; and
    the release summary gives the drivers of the period and the policies and drivers in force at its end.
+24. **Unreleased, Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26)).**
+   Each zip holds its tables and `data_dictionary.csv`, every table and column described, and nothing else: the
+   documentation, the run summary and the answer key's rating plan stay out. The release notes no longer call the
+   data synthetic, and the samples are in `samples/data`.
+25. **Unreleased, An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26)).**
+   A total loss's reserve holds no replacement tax and fees before a purchase is shown, the company's review and
+   the household's changes are recorded apart, an investigation closes on what was known that day (and within 180
+   days), a lease buyout is owed as bought from its day, the bulk reserve's coverage split uses only what was rated
+   by each booking, no notice threatens to cancel a policy that has ended, and the README figures read each row's
+   own rating.
 
 ### Releases
 
@@ -139,10 +149,72 @@ published files; it is given where the changelog recorded it.
 | [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
 | [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
 | [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
-| Unreleased | | | #23, #24, #25 | 43,368 policies to 2026-12-31 | `fc09dbeaaab67a7e` |
+| Unreleased | | | #23, #24, #25, #26 | 43,368 policies to 2026-12-31 | `f102a20055cd4a02` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
+
+## Unreleased: An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26))
+
+An audit of the state after PR #25 (default run and seed 101; [docs/realism-audit-v1.1.17.md](docs/realism-audit-v1.1.17.md))
+found two high issues, three medium and two lower ones, most of them a decision or figure that used something not
+yet known on its date; both books had passed every check. All are fixed. Figures are for the default run after these
+changes (content hash `f102a20055cd4a02`): 30,089 claims, an overall loss ratio of 72.0%, 343 checks.
+`docs/review_response.md` ("Audit of v1.1.17") answers each finding with before and after counts for both seeds.
+
+- **Total-loss reserves without foresight.** A total loss's case reserve could hold the replacement's sales tax and
+  fees from the day the claim opened, weeks before the insured bought anything (883 features above the car's value
+  less the deductible before settlement). Until a replacement is shown the reserve is now capped at that value; the
+  tax and fees join it from the day the purchase is shown.
+- **The account's history, field by field.** One dated record held a policy's score, tier, pay plan and other
+  policies, and every change rewrote all four, so a move after a renewal's offer day changed what a later look-up
+  found for that offer day (37 of 38 unchanged renewals written at another premium than offered). The company's
+  review and the household's changes are now recorded apart.
+- **Investigations without lookahead.** A file with nothing paid by the end of its investigation closed the
+  business day before the claim's first payment, which only a later extract knew; files ran up to 1,323 days. A file
+  now closes at the first of: a few days after the claim stands closed, the end of the investigation once a loss is
+  paid, the day of the first payment (held until the file is cleared), or 180 days after the referral. Each is
+  decided on what had happened by that day, so a later extract never moves a close.
+- **Lease buyouts.** The lessor's balance kept running after a buyout until the next renewal recorded it, so gap
+  cover paid on a lease bought with cash, and a loan buyout was owed the lease's balance. The balance now follows the
+  buyout from its day, a car that leaves after its buyout leaves as bought, and the answer key shows a lease's end
+  only for a car still insured when it matured.
+- **The bulk reserve's coverage split, as booked.** Each premium transaction is split by coverage group using only
+  the exposure rows rated by the day it was booked, so `ibnr_estimate` rebuilt from the extract cut at any year end
+  matches the full extract to the cent (it differed by up to $39.94 of earned premium). A renewal whose rows were
+  re-rated after a write-off reported later is split as the term it renewed.
+- **Notices after a policy ended.** No notice of cancellation follows a non-renewed policy's expiration (a late bill
+  gets past-due notices only), and a revised renewal offer reaches the customer by the renewal date (by phone when a
+  letter would arrive after it).
+- **The README figures and release notes** read each exposure row's rated mileage and multi-policy discount, leave
+  roadside calls out of claim retention and declined prospects out of bind rates, and count the policies in force on
+  the valuation date from `policy_term` (22,688 on the default run; a company non-renewal sent in December for a
+  January expiration had dropped out).
+- **Two rare payment cases** the rebuilt seeds turned up: a reissued check that went stale itself is voided under
+  its own number (it had been left `Outstanding`, its void without a number), and an advance reissued after the
+  claimant retained an attorney is made out to both, as every payment from then on is.
+- **The samples** are in `samples/data` (was `samples/synthetic`).
+- `validate.py` adds `integrity_audit_v1117` (four checks); `tests/test_audit_v1117.py` and new tests in
+  `tests/test_audit_v1116.py` and `tests/test_claim_files.py` cover the fixes and the audit's fixtures.
+
+## Unreleased: Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26))
+
+- **What a zip holds.** Each release zip now holds its tables and `data_dictionary.csv` and nothing else.
+  `README.md`, `CHANGELOG.md` and `docs/` are no longer copied into every zip (an earlier review had asked for them
+  there): they stay in the repository, and the release notes link to them at the commit the release was built from.
+  `run_summary.json` and the answer key's `rating_plan.json`, which no analysis of the tables needs, are left out of
+  the releases (`generate.py` still writes both); the release notes give the seed, dates and row counts.
+- **The data dictionary** (`scripts/data_dictionary.py`) is one CSV file: a row per table (what one row is, what the
+  table holds, its primary key and row count), then a row per column (its type as the file writes it: integer,
+  decimal, date, Y/N or text; its primary or foreign key; and what it means). The descriptions are the website's
+  (`site/dictionary/*.toml`), so the two never differ, and packaging fails if a table or column has none. Each zip's
+  dictionary describes the tables in it: the SQLite answer key's database holds the data tables too, and so does its
+  dictionary. A change to the descriptions now rebuilds the `latest` release (a change to the README no longer does).
+- **The release notes** split the drivers into rated and excluded ones and say what an excluded driver is: a
+  household member the policyholder has excluded from the policy by name, listed but neither rated nor covered.
+  Their title no longer calls the data synthetic (nothing else in a release or on the website does; links to the
+  repository still carry its name).
+- `tests/test_release.py` packages the samples and checks each zip's files and dictionary.
 
 ## Unreleased: An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/25))
 

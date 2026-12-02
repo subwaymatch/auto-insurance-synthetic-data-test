@@ -2614,6 +2614,92 @@ def integrity_audit_v1114(rep, t: dict, valuation, truth=None) -> None:
                  key="mean true annual mileage")
 
 
+SIU_LONGEST_DAYS = 180         # ASSUMED (autoins/claim_files.py): the longest an investigation runs
+SIU_CLOSE_SLACK_DAYS = 14      # a file due to close on a weekend or holiday closes within the next five business days
+
+
+def integrity_audit_v1117(rep, t: dict, valuation, vehicle_truth=None) -> None:
+    """Checks added for the audit of v1.1.17 (docs/realism-audit-v1.1.17.md; the premium split by coverage is tested in
+    tests/test_audit_v1116.py, the account's history in tests/test_audit_v1117.py): a total loss's case reserve holds no
+    replacement tax and fees before the replacement is bought; an investigation runs at most SIU_LONGEST_DAYS and closes
+    with its claim; a lease's end is shown only for a car still insured when it matured, and a car that leaves after its
+    buyout leaves as bought; a policy that ended unrenewed gets no notice of cancellation, and a revised renewal offer
+    reaches the customer by the renewal date."""
+    clm, feat, pay, res, veh = t["claim"], t["claim_feature"], t["claim_payment"], t["claim_reserve_transaction"], t["insured_vehicle"]
+    ex, term, contact, offers = t["exposure"], t["policy_term"], t["customer_contact"], t["renewal_offer"]
+    V = str(pd.Timestamp(valuation).date())
+
+    # ---- 1. a total loss's reserve before the insured buys a replacement: at most the car's value less the deductible
+    # (the replacement's sales tax and fees come into it only once the purchase is shown), to the reserve's rounding
+    tl = feat[(feat["total_loss"] == "Y") & feat["coverage_code"].isin(["COLL", "COMP"])].merge(
+        clm[["claim_id", "exposure_id", "insured_vehicle_id"]], on="claim_id").merge(
+        ex[["exposure_id", "vehicle_value", "collision_deductible", "comprehensive_deductible"]], on="exposure_id")
+    ded = np.where(tl["coverage_code"] == "COLL", tl["collision_deductible"], tl["comprehensive_deductible"]).astype(float)
+    tl = tl.assign(cap=np.maximum(tl["vehicle_value"].to_numpy(dtype=float) - ded, 0))
+    settled = pay[pay["transaction_type"] == "Final Payment"].groupby("claim_feature_id")["payment_date"].min()
+    bought = veh.dropna(subset=["replaces_insured_vehicle_id"]).groupby("replaces_insured_vehicle_id")["added_date"].min()
+    tl = tl.assign(settled=settled.reindex(tl["claim_feature_id"]).fillna("9999-12-31").to_numpy(),
+                   bought=bought.reindex(tl["insured_vehicle_id"]).fillna("9999-12-31").to_numpy())
+    r = res[res["reserve_type"] == "Loss"].merge(tl[["claim_feature_id", "cap", "settled", "bought"]], on="claim_feature_id")
+    early = r[(r["transaction_date"] < r["settled"]) & (r["transaction_date"] < r["bought"])]
+    over = early["outstanding_reserve"] - early["cap"]
+    rep.check("a total loss's case reserve before the car is paid for and before the insured buys a replacement is at most "
+              "the car's value less the deductible (no replacement tax and fees in foresight of a purchase)",
+              bool((over <= 5.0).all()),
+              f"{early['claim_feature_id'].nunique():,} collision and comprehensive total losses; largest excess ${max(over.max(), 0) if len(over) else 0:,.2f}")
+
+    # ---- 3. an investigation runs at most SIU_LONGEST_DAYS (one that has found nothing by then is cleared) and closes a
+    # few days after its claim stands closed: no file is still open on a claim closed weeks before the valuation date
+    siu = t["siu_referral"].merge(clm[["claim_id", "claim_status", "close_date"]], on="claim_id")
+    done = siu[siu["closed_date"].notna()]
+    took = (pd.to_datetime(done["closed_date"]) - pd.to_datetime(done["referral_date"])).dt.days
+    still = siu[siu["closed_date"].isna()]
+    behind = still[(still["claim_status"] == "Closed") & (pd.to_datetime(still["close_date"]) < pd.Timestamp(valuation) - pd.Timedelta(days=25))]
+    rep.check("a special investigation runs at most 180 days (cleared then if it has found nothing) and is not left open on "
+              "a claim closed weeks before the valuation date",
+              bool((took <= SIU_LONGEST_DAYS + SIU_CLOSE_SLACK_DAYS).all() and behind.empty),
+              f"{len(done):,} closed files, longest {int(took.max()) if len(took) else 0} days; {len(still):,} open "
+              f"({int((still['claim_status'] == 'Closed').sum())} on claims closed in the last days)")
+
+    # ---- 4. a lease's end (answer key) is shown only for a car on the policy when the lease matured, and a car that left
+    # the policy after its lease was bought out is recorded as bought (owned, or financed), not still leased
+    if vehicle_truth is not None and "lease_end" in vehicle_truth:
+        last = term.sort_values(["policy_id", "term_number"], kind="stable").groupby("policy_id").tail(1)
+        ends = last["cancel_date"].where(last["cancel_date"].notna(),
+                                         last["expiration_date"].where(last["nonrenewal_reason"].notna(), "9999-12-31"))
+        vm = veh.merge(vehicle_truth[["insured_vehicle_id", "lease_end", "lease_end_date"]], on="insured_vehicle_id")
+        vm = vm[vm["lease_end"].notna()]
+        gone = vm["removed_date"].fillna("9999-12-31")
+        policy_end = vm["policy_id"].map(pd.Series(ends.to_numpy(), index=last["policy_id"].to_numpy())).fillna("9999-12-31")
+        on_until = gone.where(gone < policy_end, policy_end)
+        # (a lease extended and still running: its date is the day the extension runs to)
+        shown_late = vm[(vm["lease_end"] != "Extended") & ((vm["lease_end_date"] > on_until) | (vm["lease_end_date"] > V))]
+        bought_ = vm["lease_end"].isin(["Purchased", "Purchased with a Loan"])
+        left_leased = vm[bought_ & vm["removed_date"].notna() & (vm["removed_date"] >= vm["lease_end_date"]) & (vm["ownership"] == "Leased")]
+        rep.check("a lease's end is shown only for a car still insured on the day it matured (by the valuation date), and a "
+                  "car that left the policy after its lease was bought out is recorded as owned or financed, not leased",
+                  shown_late.empty and left_leased.empty,
+                  f"{vm['lease_end'].value_counts().to_dict()}; bought out and still leased on the policy (recorded at the "
+                  f"next renewal): {int((bought_ & vm['removed_date'].isna() & (vm['ownership'] == 'Leased')).sum())}")
+
+    # ---- 6. a policy that ended unrenewed (its last term expired, not cancelled) has no cover to cancel from its
+    # expiration: billing chases what is still owed with past-due notices, but sends no notice of cancellation
+    last = term.sort_values(["policy_id", "term_number"], kind="stable").groupby("policy_id").tail(1)
+    lapsed = last[last["cancel_date"].isna() & (last["expiration_date"] <= V)].set_index("policy_id")["expiration_date"]
+    noc = contact[contact["purpose"] == "Notice of Cancellation"]
+    after = noc[noc["contact_date"] >= noc["policy_id"].map(lapsed).fillna("9999-12-31")]
+    # ... and a revised renewal offer reaches the customer by the renewal date (the offer revised last on or before it)
+    rv = contact[contact["purpose"] == "Revised Renewal Offer"].assign(t=lambda d: pd.to_datetime(d["contact_date"])).sort_values("t")
+    ro = offers.dropna(subset=["revised_offer_date"]).assign(t=lambda d: pd.to_datetime(d["revised_offer_date"])).sort_values("t")
+    rv = pd.merge_asof(rv, ro[["t", "policy_id", "renewal_effective_date"]], on="t", by="policy_id")
+    late = rv[rv["renewal_effective_date"].isna() | (rv["contact_date"] > rv["renewal_effective_date"])]
+    rep.check("a policy that ended unrenewed gets no notice of cancellation from its expiration date, and every revised "
+              "renewal offer reaches the customer on or before the renewal date",
+              after.empty and late.empty,
+              f"{len(lapsed):,} policies ended unrenewed; {len(rv):,} revised offers sent "
+              f"({int((rv['contact_method'] == 'Phone Call').sum())} by phone)")
+
+
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
     """Reinstatement after a cancellation for non-payment: the reinstatement reverses a non-payment cancellation of the
     same term, effective the same day, within the window; the term runs on; everything past due is paid the day of the
@@ -4052,6 +4138,7 @@ def main() -> None:
     integrity_audit_v1113(rep, t, valuation)
     integrity_audit_v1114(rep, t, valuation, truth)
     integrity_audit_v1115(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
+    integrity_audit_v1117(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)

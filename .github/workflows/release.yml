@@ -21,7 +21,7 @@ on:
       - "generate.py"
       - "validate.py"
       - "requirements*.txt"
-      - "README.md"             # shipped inside the data zip
+      - "site/dictionary/**"    # the descriptions in each zip's data_dictionary.csv
       - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:

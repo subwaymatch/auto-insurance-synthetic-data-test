@@ -244,8 +244,8 @@ Those synthetic figures are plausible but unverified.
   and a notice of cancellation by at least ten days (215 ILCS 5/143.15); a missed bank draft is attempted
   and returned first.
   The simulation picks the installment a household will not pay when the term begins; when a later change
-  leaves nothing on it, the household is recorded as canceling at its own request on that day instead (8
-  terms in the default run) rather than having its cancellation moved later.
+  leaves nothing on it, the household is recorded as canceling at its own request on that day instead (a
+  handful of terms in a run) rather than having its cancellation moved later.
 - Agencies are stylized: 120 independent and 14 exclusive, with assumed long-tailed sizes, commission
   schedules, hidden book quality and hold on customers, and names built from the area's surnames and towns
   (any resemblance to a real agency is accidental).
@@ -255,7 +255,11 @@ Those synthetic figures are plausible but unverified.
   stated rules (see the ledger row above), but there are no bonds or stocks, federal income tax, dividends or
   reserve for unpaid adjustment expenses; acquisition costs are expensed as written, and fees are income when
   collected. One receivable account nets premium not yet collected against premium paid ahead and refunds on their
-  way.
+  way. The bulk reserve splits each premium transaction between the coverage groups from the exposure rows rated
+  by the day it was booked, so the split never moves in a later extract. `exposure` keeps only the latest rating of
+  a row, though: a renewal re-rated from its first day after a write-off reported later is split as the term it
+  renewed rather than as issued (34 renewals in the default run), and an extract made before the re-rating split
+  it as issued.
 - Claim payment detail is stylized: who is paid (shop, person, lienholder, other insurer), by check or
   electronically, how fast it clears, staffing, turnover and payment authority are assumed. A financed or
   leased car names its lienholder (`insured_vehicle.lienholder_vendor_id`) and carries a loan or lease with
@@ -263,7 +267,8 @@ Those synthetic figures are plausible but unverified.
   amortized balance on the loss date. The vehicle table shows only each car's latest ownership, and a loan
   is recorded as paid off at the first renewal after its last installment. A lease ends when it matures: the car
   is handed back and replaced, kept a few months on an extension, or bought (with cash or a new loan), in assumed
-  shares; a buyout is recorded at the next renewal, and the answer key's `insured_vehicle_truth.lease_end` dates
+  shares; a buyout is recorded at the next renewal or when the car leaves before then (until then a car bought
+  with cash can still show gap cover, though nothing is owed and gap pays nothing), and the answer key's `insured_vehicle_truth.lease_end` dates
   each end (a buyout loan replaces the lease's terms there, so only the latest contract's are kept). Vendors are
   fictional and their shares of the work are assumed. None of this changes an amount or a date.
 - Injury settlements are rounded to negotiated-looking figures by an assumed rule.
@@ -362,13 +367,13 @@ Those synthetic figures are plausible but unverified.
   salvage and subrogation come off collision and comprehensive payments. They are taken off here, because
   insurers report recoveries as negative paid losses and because Verisk's own report on the same data shows
   collision severity before recoveries about a quarter higher, with recoveries of that size (see the
-  README). On that reading collision severity is 0.92 times national in the default run (0.92 to 0.98
-  across five seeds), frequency 1.36 times, and premiums per insured car 12% below Illinois' for collision,
+  README). On that reading collision severity is 0.91 times national in the default run (0.91 to 0.97
+  across five seeds), frequency 1.35 times, and premiums per insured car 12% below Illinois' for collision,
   6% below for comprehensive and 5% above for liability. If the table is in fact before recoveries,
   physical damage payments here are about a quarter too high against it, and Illinois' premiums could not then be matched
   at industry loss ratios. The sources do not settle it.
-- **Collision claims are frequent and often total losses.** Collision frequency runs 36% above
-  national on the like-for-like comparison in the default run (28% to 36% across five seeds; an urban
+- **Collision claims are frequent and often total losses.** Collision frequency runs 35% above
+  national on the like-for-like comparison in the default run (28% to 35% across five seeds; an urban
   book), in the upper half of the band `validate.py` allows. About 33% of paid collision claims are total
   losses, and 29% of paid collision and comprehensive claims with glass left out, against 22% to 23% of
   all appraisals nationally (CCC); 79% of total losses are on cars seven or more model years old (CCC:
@@ -376,10 +381,10 @@ Those synthetic figures are plausible but unverified.
   appraisals that are not paid and third-party ones, which are more often repairable, so part of the gap
   is definition; the rest is the damage model, in which an old car totals more easily than real ones seem
   to (see [benchmarks.md](benchmarks.md)).
-- **Claim luck is real.** A year of this book has about 180 to 300 paid bodily injury claims, and one
-  standard deviation of their total is 1.5 to 2.5 loss-ratio points. In the default run each full year
-  comes within 8% of its expected loss ratio, without catastrophes (2022: 88.6% against 82.1%; 2025: 59.5%
-  against 64.6%); across five seeds a year's actual runs 0.92 to 1.08 times its expected. Other seeds and
+- **Claim luck is real.** A year of this book has about 200 to 320 paid bodily injury claims, and one
+  standard deviation of their total is 1.3 to 2.8 loss-ratio points. In the default run each full year
+  comes within 9% of its expected loss ratio, without catastrophes (2022: 89.4% against 82.2%; 2025: 59.7%
+  against 64.6%); across five seeds a year's actual runs 0.92 to 1.09 times its expected. Other seeds and
   sizes give other years their luck; `validate.py` holds each year's actual, without catastrophes, to 0.85
   to 1.15 times its expected.
 - **The last year is immature.** 2026 is the least developed year: young injury claims are reserved low,

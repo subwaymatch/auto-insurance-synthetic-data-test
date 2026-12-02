@@ -243,13 +243,26 @@ def months_later(cal: Calendar, day, months) -> np.ndarray:
 
 def loan_balance(v, V, day, cal: Calendar, off: int = 0) -> np.ndarray:
     """What each car's lender or lessor is owed on `day`: the amortized balance of its loan or lease after the
-    instalments due by then (one a month from the day it was taken out), nothing for a car owned outright. `v`: the
-    vehicle columns, `V`: which vehicles; `off`: how many days `day` runs ahead of their day numbers (the warm-up)."""
+    instalments due by then (one a month from the day it was taken out), nothing for a car owned outright. A lease
+    bought out by `day` (simulate._lease_ends; recorded on the car only at the next renewal) owes the lessor nothing:
+    bought with cash, nothing is owed at all; with a loan, the new lender is owed what is left of it (the residual
+    value, amortized from the buyout over its term at its rate). `v`: the vehicle columns, `V`: which vehicles; `off`:
+    how many days `day` runs ahead of their day numbers (the warm-up). Gap cover, its expected loss and the payees of a
+    total loss all read it, so a buyout is the same for all of them."""
     day = np.asarray(day)
     start = v["loan_start"][V]
     has = (start > NO_LOAN) & (v["ownership"][V] != "Owned")
     paid = cal.months_since(day, np.where(has, start + off, day))
-    return np.where(has, amortized_balance(v["loan_amount"][V], v["loan_apr"][V], v["loan_months"][V], paid, v["loan_balloon"][V]), 0.0)
+    owed = np.where(has, amortized_balance(v["loan_amount"][V], v["loan_apr"][V], v["loan_months"][V], paid, v["loan_balloon"][V]), 0.0)
+    if "lease_end" in v:
+        how, until = v["lease_end"][V], v["lease_until"][V] + off
+        bought = (v["ownership"][V] == "Leased") & np.isin(how, [LEASE_BOUGHT, LEASE_BOUGHT_LOAN]) & (day >= until)
+        if np.any(bought):
+            loan = bought & (how == LEASE_BOUGHT_LOAN)
+            k = cal.months_since(day, np.where(loan, until, day))
+            left = amortized_balance(v["loan_balloon"][V], v["buy_apr"][V], np.maximum(v["buy_months"][V], 1), k)
+            owed = np.where(bought, np.where(loan, left, 0.0), owed)
+    return owed
 
 
 def gap_shortfall(balance, value) -> np.ndarray:

@@ -64,7 +64,8 @@ SIU_UNPAID_OUTCOME = {"Claim Denied": 0.40, "Claim Withdrawn": 0.30, "Referred t
 SIU_PARTIAL_DENIAL_P = 0.30
 SIU_CLEARED, SIU_PARTIAL = "No Fraud Found", "Partial Denial"
 SIU_UNPAID_ONLY = ["Claim Denied", "Claim Withdrawn", "Referred to Prosecution"]     # only where no feature paid a loss
-SIU_CLOSE_AFTER_CLAIM_DAYS = (0, 10)   # ASSUMED: a denied or withdrawn claim's file is closed this long after the claim
+SIU_CLOSE_AFTER_CLAIM_DAYS = (0, 10)   # ASSUMED: a file is closed this long after the claim stands closed
+SIU_MAX_DAYS = 180                     # ASSUMED: no investigation runs longer; one that has found nothing by then is cleared
 
 # ------------------------------------------------------------------------------------------- diagnoses
 # ICD-10-CM codes by injury type: (code, body part, weight). Real, billable codes of the injury chapter (S00-T88),
@@ -381,12 +382,15 @@ def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd
     the callers (the files read the features' own dates).
 
     Reason: one of the signals present on the claim at the referral (SIU_SIGNALS), or none of them (SIU_OTHER).
-    When the file closes, from what the claim showed then (nothing after the valuation date is known): the first of
-    - the claim standing closed with no loss paid on it: the file closes a few days later
-      (SIU_CLOSE_AFTER_CLAIM_DAYS), if the claim still stands so then;
+    When the file closes, each decided on what has happened by then (nothing after the valuation date is known): the
+    first of
+    - the claim standing closed, paid or not: the file closes a few days later (SIU_CLOSE_AFTER_CLAIM_DAYS), if the
+      claim still stands closed then;
     - the end of the investigation (SIU_DAYS), if a loss has been paid by then;
-    - otherwise, the business day before the claim's first loss payment: the payment was held while the claim was
-      investigated, and is made once the file is cleared.
+    - otherwise, the day of the claim's first loss payment: the payment was held while the claim was investigated,
+      and is made the day the file is cleared (never before it);
+    - SIU_MAX_DAYS after the referral, the longest an investigation runs: one that has found nothing by then is
+      cleared, while the claim goes on being adjusted.
     Always on a business day after the referral, and only by the valuation date (otherwise the file is open and has
     no outcome yet). Outcome, from the features as they stood on the day the file closed: a claim standing closed
     with nothing paid gets one of SIU_UNPAID_OUTCOME; one where a feature had paid and another stood closed unpaid
@@ -437,19 +441,29 @@ def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd
         paid = pd_[rows] <= t
         return opened.any() and bool(shut[opened].all()) and not paid.any(), bool(paid.any()), bool((opened & shut & ~paid).any())
 
-    # ---- when the file would close: the first of the claim closing unpaid, the investigation's end with a loss paid,
-    # or the claim's first payment
+    def stands_closed(rows, t) -> bool:
+        """On day t every feature opened by then stands closed."""
+        opened = od[rows] <= t
+        shut = (c1[rows] <= t) & ~((ro[rows] <= t) & (c2[rows] > t))
+        return bool(opened.any() and shut[opened].all())
+
+    # ---- when the file closes: the first of a few days after the claim stands closed (paid or not), the end of the
+    # investigation once a loss has been paid, the day of the claim's first loss payment (never before it: the payment
+    # waits for the file to be cleared, and clears it), and the longest an investigation runs (SIU_MAX_DAYS). Each is
+    # decided on what has happened by then, so a later payment or feature never moves a close already made
     inv_end = cal.spread_business(r + length, u_day)
+    longest = cal.spread_business(r + SIU_MAX_DAYS, u_day)
     plan = np.full(n, never, dtype=np.int64)
     for i in range(n):
         rows = order[bounds[0, i]:bounds[1, i]]
         first_pay = pd_[rows].min() if len(rows) else never
-        e2 = inv_end[i] if first_pay <= inv_end[i] else (cal.prev_business(first_pay - 1) if first_pay < never else never)
+        e2 = inv_end[i] if first_pay <= inv_end[i] else (int(cal.next_business(first_pay)) if first_pay < never else never)
+        e2 = min(e2, int(longest[i]))
         days = np.unique(np.r_[r[i], c1[rows], c2[rows]])
-        for t in days[(days >= r[i]) & (days < min(first_pay, e2))]:
-            if state(rows, t)[0]:
+        for t in days[(days >= r[i]) & (days < e2)]:
+            if stands_closed(rows, t):
                 u = int(cal.spread_business(max(t + after[i], r[i] + 1), u_day[i]))
-                if u < e2 and state(rows, u)[0]:
+                if u < e2 and stands_closed(rows, u):
                     e2 = u
                     break
         plan[i] = e2

@@ -7,7 +7,7 @@
 Downloads each ZIP code tabulation area (2020 Census ZCTAs, from the Census Bureau's TIGERweb service),
 simplifies it, dissolves the ZIPs into county outlines, and writes site/geo/zip_boundaries.geojson with each
 ZIP's city, county and rating territories taken from a build's location.csv. Run it again if the ZIP list or
-the territories change; site/build.py checks the file against samples/synthetic/location.csv.
+the territories change; site/build.py checks the file against samples/data/location.csv.
 """
 from __future__ import annotations
 

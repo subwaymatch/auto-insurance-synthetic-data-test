@@ -137,71 +137,94 @@ def companies(T: dict) -> np.ndarray:
 
 def coverage_shares(P: Periods, T: dict, booked: np.ndarray) -> np.ndarray:
     """[transaction, group]: how each premium transaction's premium is split between the coverage groups: in the
-    proportions of the coverage premiums on its term's exposure rows rated by the day it was booked."""
+    proportions of the coverage premiums on its term's exposure rows rated by the day it was booked; with none of
+    those, of the rows of the policy's latest earlier term rated by then (the term it renewed); with none at all,
+    DEFAULT_SHARE. Only rows rated by the day it was booked count, so the split never moves once it is booked."""
     tx, ex = T["premium_transaction"], T["exposure"]
     rows = pd.DataFrame({"policy_term_id": ex.policy_term_id.to_numpy(), "rated": P.day(ex.rating_date)})
     for g, (_, cols) in COVERAGE_GROUPS.items():
         rows[g] = ex[[c for c in cols if c in ex.columns]].sum(axis=1).to_numpy()      # (a coverage the book does not sell has no column)
-    pairs = pd.DataFrame({"policy_term_id": tx.policy_term_id.to_numpy(), "i": np.arange(len(tx)), "booked": booked}) \
-        .merge(rows, on="policy_term_id")
+    pairs = pd.DataFrame({"policy_term_id": tx.policy_term_id.to_numpy(), "i": np.arange(len(tx)), "booked": booked}).merge(rows, on="policy_term_id")
     pairs = pairs[pairs.rated <= pairs.booked]
-    known = pairs.groupby("i")[GROUPS].sum().reindex(np.arange(len(tx))).fillna(0.0).to_numpy()
-    total = known.sum(axis=1, keepdims=True)
-    return np.where(total > 0, known / np.where(total > 0, total, 1.0), np.array([DEFAULT_SHARE[g] for g in GROUPS]))
+    got = pairs.groupby("i")[GROUPS].sum().reindex(np.arange(len(tx))).fillna(0.0).to_numpy()
+    none = got.sum(axis=1) <= 0
+    if none.any() and "policy_id" in tx and "policy_id" in ex and "policy_term" in T:
+        # the term it renewed: the policy's latest term with rows rated by then
+        start = T["policy_term"].set_index("policy_term_id").effective_date
+        rows["policy_id"], rows["start"] = ex.policy_id.to_numpy(), P.day(start.reindex(rows.policy_term_id))
+        want = pd.DataFrame({"policy_id": tx.policy_id.to_numpy()[none], "i": np.flatnonzero(none), "booked": np.asarray(booked)[none]})
+        pairs = want.merge(rows.drop(columns="policy_term_id"), on="policy_id")
+        pairs = pairs[pairs.rated <= pairs.booked]
+        pairs = pairs[pairs.start == pairs.groupby("i").start.transform("max")]
+        got[none] = pairs.groupby("i")[GROUPS].sum().reindex(np.flatnonzero(none)).fillna(0.0).to_numpy()
+    total = got.sum(axis=1, keepdims=True)
+    return np.where(total > 0, got / np.where(total > 0, total, 1.0), np.array([DEFAULT_SHARE[g] for g in GROUPS]))
 
 
 def coverage_legs(P: Periods, T: dict, booked: np.ndarray) -> np.ndarray:
     """[transaction, group]: each premium transaction's written premium, in cents, split between the coverage groups as
-    it was booked: what the transaction wrote or returned on each group's premium of the exposure rows it changed.
-    A new business or renewal writes the rows that begin with the term; an endorsement writes the rows starting on its
-    effective day and returns those ending on it, each for the rest of the term (pro rata, as tables._transactions
-    books it); a cancellation returns the rows ending on its day that no endorsement of the same day returned; one for
-    non-payment that is reinstated returns, and the reinstatement puts back, the rows in force on its day. What was
-    waived (premium_transaction.waived_premium) comes off the groups in proportion to their size, so a change that
-    moves premium between groups keeps its legs even when it writes nothing in all. The legs add up to the written
-    premium to the cent. A transaction the rows do not reproduce (a renewal issued with a car later found written off
-    before it began, and the adjustment back to its start) is split as coverage_shares splits it."""
+    it was booked: what the transaction wrote or returned on each group's premium of the exposure rows it changed,
+    counting only rows rated by the day it was booked (so the split of a transaction already booked never moves when
+    later records are added). A new business or renewal writes the rows that begin with the term; an endorsement writes
+    the rows starting on its effective day and returns those ending on it, each for the rest of the term (pro rata, as
+    tables._transactions books it); a cancellation returns the rows ending on its day (unless an endorsement booked by
+    then returned them) and the rows still in force that day, the ones a cancellation for non-payment that is later
+    reinstated leaves running; a reinstatement puts back the rows in force on its day. What was waived
+    (premium_transaction.waived_premium) comes off the groups in proportion to their size, so a change that moves
+    premium between groups keeps its legs even when it writes nothing in all. The legs add up to the written premium
+    to the cent. A renewal issued with a car later found written off before it began, whose rows were rated again
+    without the car once the loss was known, is split as coverage_shares splits it (in the proportions of the term it
+    renewed); the endorsement back to its first day then writes the term's rows as rated by then less what the renewal
+    wrote on each group, so the term's legs add up to its rows. Any other transaction the rows rated by then do not
+    reproduce is split as coverage_shares splits it."""
+    return _coverage_legs(P, T, booked)[0]
+
+
+def _coverage_legs(P: Periods, T: dict, booked: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """coverage_legs, and whether each transaction's legs came from the rows it changed (rather than coverage_shares)."""
     tx, ex, tm = T["premium_transaction"], T["exposure"], T["policy_term"].set_index("policy_term_id")
     nG = len(GROUPS)
     prem = np.column_stack([ex[[c for c in cols if c in ex.columns]].sum(axis=1).to_numpy(dtype=float)
                             for _, cols in COVERAGE_GROUPS.values()])
     rt = ex.policy_term_id.to_numpy()
-    a, x = P.day(ex.coverage_start_date), P.day(ex.coverage_end_date)
     s0, e = P.day(tm.effective_date.reindex(rt)), P.day(tm.expiration_date.reindex(rt))
-    span = np.maximum(e - s0, 1)
-
-    def by_day(day, frac, keep):
-        g = pd.DataFrame(prem[keep] * frac[keep, None], columns=GROUPS).assign(term=rt[keep], day=day[keep])
-        return g.groupby(["term", "day"])[GROUPS].sum()
-
-    begins = by_day(a, np.ones(len(ex)), a == s0)                       # written in full with the term
-    starting = by_day(a, (e - a) / span, a > s0)                         # an endorsement's new rows, for the rest of the term
-    ending = by_day(x, (e - x) / span, x < e)                            # rows ended before the term's end
+    rows = pd.DataFrame({"term": rt, "a": P.day(ex.coverage_start_date), "x": P.day(ex.coverage_end_date),
+                         "rated": P.day(ex.rating_date), "s0": s0, "e": e, "span": np.maximum(e - s0, 1), "row": np.arange(len(ex))})
     kind, term = tx.transaction_type.to_numpy(), tx.policy_term_id.to_numpy()
     d = P.day(tx.effective_date)
-    key = pd.MultiIndex.from_arrays([term, d])
-    look = lambda frame: frame.reindex(key).fillna(0.0).to_numpy()
-    endorsed_day = pd.Index(list(zip(term[kind == "Endorsement"], d[kind == "Endorsement"])))
-    reinstated = pd.Index(list(zip(term[kind == "Reinstatement"], d[kind == "Reinstatement"])))
-    pair = pd.Index(list(zip(term, d)))
-    lapse = (kind == "Cancellation") & pair.isin(reinstated)
+    booked = np.asarray(booked)
+    T_ = pd.DataFrame({"i": np.arange(len(tx)), "term": term, "d": d, "booked": booked, "kind": kind})
     legs = np.zeros((len(tx), nG))
-    first = np.isin(kind, ["New Business", "Renewal"])
-    legs[first] = look(begins)[first]
-    m = kind == "Endorsement"
-    legs[m] = (look(starting) - look(ending))[m]
-    m = (kind == "Cancellation") & ~lapse & ~pair.isin(endorsed_day)
-    legs[m] = -look(ending)[m]
-    # a lapse and its reinstatement: the rows in force on the day, for the rest of the term
-    gap = np.flatnonzero(lapse | (kind == "Reinstatement"))
-    if len(gap):
-        sign = np.where(kind[gap] == "Cancellation", -1.0, 1.0)
-        m_ = pd.DataFrame({"i": gap, "term": term[gap], "d": d[gap], "sign": sign}).merge(
-            pd.DataFrame({"term": rt, "row": np.arange(len(ex))}), on="term")
-        r_ = m_.row.to_numpy()
-        on = (a[r_] <= m_.d.to_numpy()) & (x[r_] > m_.d.to_numpy())
-        f_ = np.where(on, (e[r_] - m_.d.to_numpy()) / span[r_] * m_.sign.to_numpy(), 0.0)
-        np.add.at(legs, m_.i.to_numpy(), prem[r_] * f_[:, None])
+
+    def add(m: pd.DataFrame, factor: np.ndarray) -> None:
+        np.add.at(legs, m.i.to_numpy(), prem[m.row.to_numpy()] * factor[:, None])
+
+    known = lambda m: m[m.rated.to_numpy() <= m.booked.to_numpy()]
+    rest = lambda m: (m.e.to_numpy() - m.d.to_numpy()) / m.span.to_numpy()
+    # new business and renewals: the rows that begin with the term, in full
+    m = known(T_[np.isin(kind, ["New Business", "Renewal"])].merge(rows, on="term"))
+    m = m[m.a.to_numpy() == m.s0.to_numpy()]
+    add(m, np.ones(len(m)))
+    # endorsements: the rows starting on the day (after the term's start), less the rows ending on it (before its end)
+    endorse = T_[kind == "Endorsement"]
+    m = known(endorse.merge(rows, left_on=["term", "d"], right_on=["term", "a"]))
+    m = m[m.a.to_numpy() > m.s0.to_numpy()]
+    add(m, rest(m))
+    m = known(endorse.merge(rows, left_on=["term", "d"], right_on=["term", "x"]))
+    m = m[m.x.to_numpy() < m.e.to_numpy()]
+    add(m, -rest(m))
+    # cancellations: the rows ending on the day, unless an endorsement booked by then returned them, and the rows still
+    # in force on it; reinstatements: the rows in force on the day
+    cancel = T_[kind == "Cancellation"]
+    same = cancel.merge(endorse[["term", "d", "booked"]].rename(columns={"booked": "b2"}), on=["term", "d"])
+    took = set(same.loc[same.b2.to_numpy() <= same.booked.to_numpy(), "i"])
+    m = known(cancel[~cancel.i.isin(took)].merge(rows, left_on=["term", "d"], right_on=["term", "x"]))
+    m = m[m.x.to_numpy() < m.e.to_numpy()]
+    add(m, -rest(m))
+    for k, sign in (("Cancellation", -1.0), ("Reinstatement", 1.0)):
+        m = known(T_[kind == k].merge(rows, on="term"))
+        m = m[(m.a.to_numpy() <= m.d.to_numpy()) & (m.x.to_numpy() > m.d.to_numpy())]
+        add(m, sign * rest(m))
     written = _cents(tx.written_premium)
     want = tx.written_premium.to_numpy(dtype=float) + (tx.waived_premium.to_numpy(dtype=float) if "waived_premium" in tx else 0.0)
     size = np.abs(legs).sum(axis=1)
@@ -217,7 +240,26 @@ def coverage_legs(P: Periods, T: dict, booked: np.ndarray) -> np.ndarray:
     # to the cent: the rounding remainder goes to the largest group
     big = np.argmax(np.abs(cents), axis=1)
     cents[np.arange(len(tx)), big] += written - cents.sum(axis=1)
-    return cents
+    # an endorsement back to the term's first day (the term re-rated from its start once a loss before it began was
+    # known): the term's rows from its first day as rated by then, less what the term's earlier transactions on that
+    # day wrote on each group
+    first = P.day(tm.effective_date.reindex(term))
+    on_first = np.isin(kind, ["New Business", "Renewal", "Endorsement"]) & (d == first)
+    back = np.flatnonzero((kind == "Endorsement") & (d == first))
+    begin = rows[rows.a.to_numpy() == rows.s0.to_numpy()]
+    begin = begin[begin.term.isin(term[back])]
+    pos = np.arange(len(tx))
+    for i in back[np.lexsort((back, booked[back]))]:
+        mine = begin[(begin.term.to_numpy() == term[i]) & (begin.rated.to_numpy() <= booked[i])]
+        before = np.flatnonzero(on_first & (term == term[i]) & ((booked < booked[i]) | ((booked == booked[i]) & (pos < i))))
+        leg = np.round(prem[mine.row.to_numpy()].sum(axis=0) * 100).astype(np.int64) - cents[before].sum(axis=0)
+        if len(mine) == 0 or abs(int(leg.sum()) - round(want[i] * 100)) > 5:
+            continue
+        off = leg.sum() - written[i]                                    # (what was waived)
+        leg = leg - np.round(off * np.abs(leg) / max(np.abs(leg).sum(), 1)).astype(np.int64)
+        leg[np.argmax(np.abs(leg))] += written[i] - leg.sum()
+        cents[i], reproduced[i] = leg, True
+    return cents, reproduced
 
 
 def earned_premium(P: Periods, T: dict) -> np.ndarray:

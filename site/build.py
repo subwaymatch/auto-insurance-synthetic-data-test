@@ -9,7 +9,7 @@ Pages are Markdown files in site/content/, each with a short header between --- 
 nav order, description). The data dictionary is generated from:
 
 - site/dictionary/*.toml: what each table and column means (written by hand);
-- samples/synthetic/: which columns each table has, in order, with example values;
+- samples/data/: which columns each table has, in order, with example values;
 - samples/README.md: how many rows each table has in the default build;
 - autoins/schema.py: primary and foreign keys.
 
@@ -41,7 +41,7 @@ SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 REPO = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "subwaymatch/auto-insurance-synthetic-data-test")
 RELEASE = f"{REPO}/releases/download/latest"
-SAMPLES = ROOT / "samples" / "synthetic"
+SAMPLES = ROOT / "samples" / "data"
 
 # Which group each table belongs to in the dictionary, in display order.
 GROUPS = {
@@ -115,7 +115,7 @@ def row_counts() -> dict[str, int]:
     """Rows per table in the default build, from the table in samples/README.md."""
     counts = {}
     for line in (ROOT / "samples" / "README.md").read_text().splitlines():
-        m = re.match(r"\| \[`(?:answer_key/)?(\w+)\.csv`\]\(synthetic/.*?\) \| [\d,]+ \| ([\d,]+) \|", line)
+        m = re.match(r"\| \[`(?:answer_key/)?(\w+)\.csv`\]\(data/.*?\) \| [\d,]+ \| ([\d,]+) \|", line)
         if m:
             counts[m.group(1)] = int(m.group(2).replace(",", ""))
     return counts
@@ -548,7 +548,7 @@ def build(out: Path, base_url: str, strict: bool) -> None:
             + "".join(f"  <url><loc>{common['base_url']}{u}</loc></url>\n" for u in urls) + "</urlset>\n")
         (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {common['base_url']}sitemap.xml\n")
     if MAP_PROBLEMS:
-        message = (f"site/geo/zip_boundaries.geojson disagrees with samples/synthetic/location.csv for ZIP codes "
+        message = (f"site/geo/zip_boundaries.geojson disagrees with samples/data/location.csv for ZIP codes "
                    f"{sorted(set(MAP_PROBLEMS))}; rerun site/geo/fetch_zip_boundaries.py with a new build")
         if strict:
             raise SystemExit(message)

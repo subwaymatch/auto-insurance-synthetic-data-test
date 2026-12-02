@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the first rows of every CSV file in one or more folders, for browsing on GitHub.
 
-    python scripts/make_samples.py --rows 100 --out samples synthetic=output real_data=real_data
+    python scripts/make_samples.py --rows 100 --out samples data=output real_data=real_data
 
 Each NAME=FOLDER pair copies every *.csv under FOLDER (subfolders included, so the answer key comes too) to
 OUT/NAME/<same relative path>, keeping the header and the first --rows records. A sample is a byte-for-byte
@@ -22,8 +22,8 @@ HEADER = """# Sample CSV files
 The first {rows} rows of every CSV file, so the data can be browsed on GitHub without downloading anything.
 They are written by `.github/workflows/samples.yml` (`scripts/make_samples.py`); do not edit them by hand.
 
-- `synthetic/` is the default build of this repository's generator (`python generate.py`), the same data as the
-  `latest` release. `synthetic/answer_key/` is the instructor answer key.
+- `data/` is the default build of this repository's generator (`python generate.py`), the same data as the
+  `latest` release. `data/answer_key/` is the instructor answer key.
 - `real_data/` is the real motor insurance portfolio kept in `real_data/` for comparison (see its README).
 
 Rows are simply the first ones in each file, so samples of different tables do not join up: the first 100

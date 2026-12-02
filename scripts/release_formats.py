@@ -1,7 +1,7 @@
 """File formats a release can be published in.
 
 Each format is one function registered with @register. It receives a Bundle (the tables to package, any tables
-they refer to, and extra files such as run_summary.json or README.md) and writes one release asset into `dest`,
+they refer to, and extra files: the data dictionary) and writes one release asset into `dest`,
 returning its path. scripts/package_release.py calls it twice per release: once for the student data and once for
 the instructor answer key.
 
@@ -70,11 +70,13 @@ def read_table(path: Path) -> pd.DataFrame:
                        dtype={c: str for c in cols if c in schema.TEXT_COLUMNS})
 
 
-def register(name: str, extension: str, label: str | None = None) -> Callable:
-    """Register an exporter under a format name (used in --formats and in asset file names)."""
+def register(name: str, extension: str, label: str | None = None, links: bool = False) -> Callable:
+    """Register an exporter under a format name (used in --formats and in asset file names). `links`: the format
+    also writes the tables the bundle's tables refer to (Bundle.linked), as the SQLite answer key does."""
     def deco(fn: Callable[[Bundle, Path], Path]) -> Callable[[Bundle, Path], Path]:
         fn.extension = extension
         fn.label = label or name.upper()
+        fn.links = links
         FORMATS[name] = fn
         return fn
     return deco
@@ -99,7 +101,7 @@ def csv_zip(bundle: Bundle, dest: Path) -> Path:
     return out
 
 
-@register("sqlite", extension="zip", label="SQLite")
+@register("sqlite", extension="zip", label="SQLite", links=True)
 def sqlite_zip(bundle: Bundle, dest: Path) -> Path:
     """One SQLite database holding every table, zipped with the extra files. The answer key's database also holds
     the data tables (bundle.linked), so its keys link to them: instructors get the whole dataset in one file."""

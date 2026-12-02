@@ -17,12 +17,12 @@ description: Download the Lakefront data as CSV, SQLite or Parquet, the instruct
 | Size, zipped | 95 MB | 163 MB (183 MB with the answer key) | 70 MB |
 | Size, unzipped | 404 MB | 520 MB (576 MB) | 96 MB |
 
-Each student zip holds the 43 tables, `run_summary.json`, the README, the changelog and the documentation. Each answer-key zip holds the 9 answer-key tables and `rating_plan.json`, the full rating plan; in the SQLite format the instructor’s database also holds every data table, linked to the answer key.
+Each zip holds the data and its data dictionary, nothing else. Each student zip holds the 43 tables and `data_dictionary.csv`, which describes every table and column in it. Each answer-key zip holds the 9 answer-key tables and its own `data_dictionary.csv`; in the SQLite format the instructor’s database also holds every data table, linked to the answer key. The documentation is on this site and in the [repository](%REPO%).
 
 !!! warning "Keep the answer key from students"
     It holds what the insurer couldn’t see: each driver’s hidden risk, each household’s stability, the expected loss on every exposure row, the claims not yet reported. Give students the data zip only.
 
-The `latest` release always holds the current data. Fixed versions (`v1.0.0` and so on) are listed on the [releases page](%REPO%/releases), each with a validation report and checksums. To look at the data before downloading anything, browse the [first 100 rows of every table](%REPO%/tree/main/samples/synthetic) on GitHub.
+The `latest` release always holds the current data. Fixed versions (`v1.0.0` and so on) are listed on the [releases page](%REPO%/releases), each with a validation report and checksums. To look at the data before downloading anything, browse the [first 100 rows of every table](%REPO%/tree/main/samples/data) on GitHub.
 
 ## Which format?
 

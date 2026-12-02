@@ -349,24 +349,33 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     inv.loc[not_yet, "late_fee"] = 0
     pending = (inv.status == "Written Off") & (inv.write_off > V)
     inv.loc[pending, "status"], inv.loc[pending, "write_off"] = "Open", NO_DAY
-    return inv, rec, _notices(cal, inv, V), pd.Series(owed, index=c), crumbs
+    # a policy that was not renewed ends with its last term: from its expiration day nothing threatens to cancel it
+    renewed = pd.MultiIndex.from_arrays([tp, t.e.to_numpy()]).isin(pd.MultiIndex.from_arrays([tp, s]))
+    ended = np.where(renewed | (pc < 10 ** 9), 10 ** 9, t.e.to_numpy())
+    return inv, rec, _notices(cal, inv, V, ended), pd.Series(owed, index=c), crumbs
 
 
-def _notices(cal, inv: pd.DataFrame, V: int) -> pd.DataFrame:
+def _notices(cal, inv: pd.DataFrame, V: int, ended=None) -> pd.DataFrame:
     """What billing sent the customer: a past-due notice when a bill is still unpaid some days after its due
     date, a notice of cancellation after that (rescinded if the customer pays), and a notice when a bank draft
     comes back unpaid. A bank draft for the instalment that is never paid gets its notice of cancellation the
-    day the bank returns it, as well as the returned-payment notice. Returns (term, day, purpose)."""
+    day the bank returns it, as well as the returned-payment notice. `ended`: for each term, the day the policy ended
+    with it, not renewed (or a day that never comes): from then on there is no cover to cancel, so a bill still unpaid
+    (an endorsement billed late in the last term) gets its past-due notice but no notice of cancellation.
+    Returns (term, day, purpose)."""
     reg = inv[inv.kind != "Final Balance"]
+    end = np.asarray(ended)[reg.term.to_numpy()] if ended is not None else np.full(len(reg), 10 ** 9)
     unpaid_on = lambda d: (((reg.paid_day == NO_DAY) | (reg.paid_day > d)) & (d < reg.stop) & (d <= V)
                            & ~((d >= reg.quiet_from) & (d < reg.quiet_to)))      # (none while the policy stands cancelled)
     out = []
     for purpose, lag in (("Past Due Notice", NOTICE_DAYS["past_due"]), ("Notice of Cancellation", NOTICE_DAYS["cancellation"])):
         d = pd.Series(cal.next_business(reg.due.to_numpy() + lag), index=reg.index)     # mailed on a business day
         m = unpaid_on(d) & ~reg.draft.astype(bool)
+        if purpose == "Notice of Cancellation":
+            m &= d.to_numpy() < end
         out.append(pd.DataFrame(dict(term=reg.term[m], day=d[m], purpose=purpose)))
     rt = reg[(reg.bounce_day != NO_DAY) & (reg.bounce_day <= V)]
     out.append(pd.DataFrame(dict(term=rt.term, day=rt.bounce_day, purpose="Returned Payment Notice")))
-    lost = rt[rt.missed & rt.draft.astype(bool)]
+    lost = rt[rt.missed & rt.draft.astype(bool) & (rt.bounce_day.to_numpy() < end[reg.index.get_indexer(rt.index)])]
     out.append(pd.DataFrame(dict(term=lost.term, day=lost.bounce_day, purpose="Notice of Cancellation")))
     return pd.concat(out, ignore_index=True)

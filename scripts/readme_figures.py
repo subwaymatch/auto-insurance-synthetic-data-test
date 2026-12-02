@@ -95,7 +95,11 @@ def main() -> None:
       + "; by version " + ", ".join(f"{k}: {v:,}" for k, v in versions.quote_version.value_counts().sort_index().items())
       + f"; revised {(q.quote_version > 1).mean():.1%} of quotes, declined {(q.quote_status == 'Declined').mean():.1%} ("
       + ", ".join(f"{k} {v:,}" for k, v in versions.decline_reason.value_counts().items()) + ")")
-    in_force = pol.policy_status == "In Force"
+    # (in force: a term covering the valuation date. policy_status turns to Non-Renewed on the notice, before the
+    # term it ends has run out)
+    t_end = pd.to_datetime(term.cancel_date.fillna(term.expiration_date))
+    live = term[(pd.to_datetime(term.effective_date) <= valuation) & (t_end > valuation)].policy_id
+    in_force = pol.policy_id.isin(live)
     p("in force at valuation", f"{in_force.sum():,} policies, {pol.number_of_vehicles[in_force].sum():,} vehicles")
 
     s, e = pd.to_datetime(ex.coverage_start_date).clip(lower=start), pd.to_datetime(ex.coverage_start_date).clip(lower=start)
@@ -131,15 +135,23 @@ def main() -> None:
     young = by_class[[c for c in by_class.index if c[:2] in ("16", "18", "21")]]
     adult = j[j.rated_driver_class.isin(["25-29", "30-39", "40-49", "50-64"])]
     p("young drivers", f"expected loss ratio {young.min():.0%} to {young.max():.0%} for classes under 25, {elr(adult):.0%} for 25 to 64")
-    jv = j.merge(veh[["insured_vehicle_id", "annual_mileage", "automatic_emergency_braking"]], on="insured_vehicle_id")
-    p("mileage", f"expected loss ratio {elr(jv[jv.annual_mileage < 5000]):.0%} under 5,000 reported miles, "
-      f"{elr(jv[jv.annual_mileage >= 16000]):.0%} at 16,000+")
+    # (the mileage each row was rated on: insured_vehicle.annual_mileage is only the latest reported)
+    jv = j.merge(veh[["insured_vehicle_id", "automatic_emergency_braking"]], on="insured_vehicle_id")
+    p("mileage", f"expected loss ratio {elr(jv[jv.rated_annual_mileage < 5000]):.0%} under 5,000 reported miles, "
+      f"{elr(jv[jv.rated_annual_mileage >= 16000]):.0%} at 16,000+")
     p("emergency braking", f"expected loss ratio {elr(jv[jv.automatic_emergency_braking == 'Y']):.1%} with, "
       f"{elr(jv[jv.automatic_emergency_braking == 'N']):.1%} without")
     p("telematics", f"expected loss ratio {elr(j[on]):.1%} enrolled, {elr(j[~on]):.1%} not; "
       f"{elr(j[on & (d <= 0.10)]):.0%} earning 10% or less, {elr(j[on & (d > 0.20)]):.0%} earning 21% to 30%")
-    sc = score[score.days_monitored >= 45].merge(veh[["insured_vehicle_id", "annual_mileage"]], on="insured_vehicle_id")
-    ratio = sc.miles_driven * 365.25 / sc.days_monitored / sc.annual_mileage
+    # each scored window against the mileage the car was rated on when it began (the exposure row then in force; a
+    # window before the extract's first row, against that first row)
+    rated = ex.assign(t=pd.to_datetime(ex.coverage_start_date)).sort_values(["t", "endorsement_number"], kind="stable")
+    sc = score[score.days_monitored >= 45].assign(t=lambda d: pd.to_datetime(d.period_start_date)).sort_values("t", kind="stable")
+    sc = pd.merge_asof(sc, rated[["t", "insured_vehicle_id", "rated_annual_mileage"]], on="t", by="insured_vehicle_id")
+    first = rated.drop_duplicates("insured_vehicle_id").set_index("insured_vehicle_id").rated_annual_mileage
+    sc["rated_annual_mileage"] = sc.rated_annual_mileage.fillna(sc.insured_vehicle_id.map(first))
+    sc = sc[sc.rated_annual_mileage.notna()]
+    ratio = sc.miles_driven * 365.25 / sc.days_monitored / sc.rated_annual_mileage
     p("telematics mileage", f"annualized miles above reported for {(ratio > 1).mean():.0%} of scored windows (median {ratio.median() - 1:+.0%})")
 
     kh = veh.insured_vehicle_id.map(vtruth.set_index("insured_vehicle_id").kia_hyundai_theft_exposure).eq("Y")
@@ -176,7 +188,8 @@ def main() -> None:
             out_.append(f"{ay} {inc[1] / inc[0] - 1:+.0%}")
         p(f"{cov} incurred, 12 to 24 months", ", ".join(out_))
 
-    ia = q[(q.distribution_channel == "Independent Agent") & q.competitor_annual_premium.notna()]
+    # (a declined prospect was never offered a price to take)
+    ia = q[(q.distribution_channel == "Independent Agent") & q.competitor_annual_premium.notna() & (q.quote_status != "Declined")]
     below = ia.quoted_annual_premium < ia.competitor_annual_premium
     p("quotes", f"independent-agent quotes below the best competitor bind {(ia.bound[below] == 'Y').mean():.0%}, "
       f"above {(ia.bound[~below] == 'Y').mean():.0%}")
@@ -207,14 +220,15 @@ def operations(out: Path) -> None:
     # (the payment plan is each term's own: it can change at a renewal, and policy.payment_plan is only the latest)
     j = ex.merge(truth[["exposure_id", "expected_loss_total"]], on="exposure_id").merge(
         term[["policy_term_id", "business_type", "payment_plan"]], on="policy_term_id").merge(
-        pol[["policy_id", "distribution_channel", "agency_id", "homeowner", "multi_policy", "prior_insurance"]], on="policy_id")
+        pol[["policy_id", "distribution_channel", "agency_id", "homeowner", "prior_insurance"]], on="policy_id")
     inside = clm[clm.loss_date >= "2022-01-01"]           # accidents in the extract, against the exposure it earns
     j["loss"] = inside.groupby("exposure_id").net_incurred_loss.sum().reindex(j.exposure_id).fillna(0).to_numpy()
     j["tenure"] = pd.cut(j.tenure_years, [-1, 0.01, 1, 3, 6, 100], labels=["new", "up to 1 year", "1 to 3", "3 to 6", "6 or more"])
     show = lambda col: "; ".join(f"{k} {g.expected_loss_total.sum() / g.earned_premium.sum():.1%} ({g.loss.sum() / g.earned_premium.sum():.1%})"
                                  for k, g in j.groupby(col, observed=True))
+    # (each row's own multi-policy discount: policy.multi_policy is only the latest)
     for col in ("business_type", "tenure", "distribution_channel", "payment_plan", "multi_car_discount", "rated_homeowner",
-                "multi_policy", "prior_insurance"):
+                "multi_policy_discount", "prior_insurance"):
         p(col, show(col))
     g = j.groupby("agency_id").agg(prem=("earned_premium", "sum"), exp=("expected_loss_total", "sum"), cy=("earned_exposure", "sum"))
     elr = g.exp / g.prem
@@ -336,14 +350,16 @@ def market_and_ledger(out: Path) -> None:
     done = term[end <= val]
     lost = done.cancel_date.notna() | done.nonrenewal_reason.notna()
     yrs = (end[done.index] - eff[done.index]).dt.days / 365.25
-    had = done.policy_term_id.isin(clm.policy_term_id)
+    # (a claim that signals risk: a roadside call is not one, and does not make a customer likelier to leave)
+    risk = clm[clm.cause_of_loss != "ROADSIDE"]
+    had = done.policy_term_id.isin(risk.policy_term_id)
     ann = lambda m: 1 - np.exp(-lost[m].sum() / yrs[m].sum())
     p("policies lost per year", f"{ann(had):.1%} of terms with a claim, {ann(~had):.1%} without ({ann(had) / ann(~had):.2f} times)")
     p("non-renewals", term.nonrenewal_reason.value_counts().to_dict())
     o = offers[(offers.underwriting_decision == "Renew") & offers.outcome.isin(["Renewed", "Insured Did Not Renew"])]
-    af = clm[clm.at_fault == "Y"].policy_term_id
+    af = risk[risk.at_fault == "Y"].policy_term_id
     kept = lambda m: (o[m].outcome == "Renewed").mean()
-    with_claim, at_fault = o.expiring_policy_term_id.isin(clm.policy_term_id), o.expiring_policy_term_id.isin(af)
+    with_claim, at_fault = o.expiring_policy_term_id.isin(risk.policy_term_id), o.expiring_policy_term_id.isin(af)
     p("renewal rate of offers", f"no claim in the expiring term {kept(~with_claim):.1%}; a claim {kept(with_claim):.1%}; an at-fault claim {kept(at_fault):.1%}")
 
     print("PHYSICAL DAMAGE")
