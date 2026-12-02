@@ -56,9 +56,10 @@ class ReleaseNotesTest(unittest.TestCase):
             self.assertEqual(people, {"drivers": 5, "drivers_excluded": 1, "policies_in_force": 2, "drivers_in_force": 3,
                                       "drivers_in_force_excluded": 1})
             text = package_release.notes("v9", summary, "", {}, "", people)
-            self.assertIn("| Drivers in the period | 5 (1 of them excluded by name) |", text)
+            self.assertIn("| Drivers in the period | 5 (4 rated, 1 excluded\u00b9) |", text)
             self.assertIn("| Policies in force on 2026-12-31 | 2 |", text)
-            self.assertIn("| Drivers on them on 2026-12-31 | 3 (1 of them excluded by name) |", text)
+            self.assertIn("| Drivers on them on 2026-12-31 | 3 (2 rated, 1 excluded\u00b9) |", text)
+            self.assertIn("\u00b9 An excluded driver is a household member the policyholder has excluded from the policy by name", text)
 
 
 class CalendarYearTest(unittest.TestCase):

@@ -115,6 +115,10 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
    catastrophe treaty is sized on the endorsements booked as well; the bulk reserve splits premium by what each
    transaction changed; the real-data comparison reads each term's own plan and score and counts calendar years; and
    the release summary gives the drivers of the period and the policies and drivers in force at its end.
+24. **Unreleased, Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26)).**
+   Each zip holds its tables and `data_dictionary.csv`, every table and column described (the answer key's also
+   its rating plan); the documentation stays in the repository, and the run summary is a release file of its own.
+   No data changes.
 
 ### Releases
 
@@ -139,10 +143,28 @@ published files; it is given where the changelog recorded it.
 | [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
 | [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
 | [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
-| Unreleased | | | #23, #24, #25 | 43,368 policies to 2026-12-31 | `fc09dbeaaab67a7e` |
+| Unreleased | | | #23, #24, #25, #26 | 43,368 policies to 2026-12-31 | `fc09dbeaaab67a7e` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
+
+## Unreleased: Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26))
+
+- **What a zip holds.** Each release zip now holds its tables and `data_dictionary.csv` and nothing else; the answer
+  key's also holds `rating_plan.json`, the full rating plan, which is part of the answer key's data. `README.md`,
+  `CHANGELOG.md` and `docs/` are no longer copied into every zip (an earlier review had asked for them there): they
+  stay in the repository, and the release notes link to them at the commit the release was built from.
+- **The data dictionary** (`scripts/data_dictionary.py`) is one CSV file: a row per table (what one row is, what the
+  table holds, its primary key and row count), then a row per column (its type as the file writes it: integer,
+  decimal, date, Y/N or text; its primary or foreign key; and what it means). The descriptions are the website's
+  (`site/dictionary/*.toml`), so the two never differ, and packaging fails if a table or column has none. Each zip's
+  dictionary describes the tables in it: the SQLite answer key's database holds the data tables too, and so does its
+  dictionary. A change to the descriptions now rebuilds the `latest` release (a change to the README no longer does).
+- **The run summary** (`run_summary.json`: seed, dates, row counts and content hashes) is published beside the zips
+  as `run-summary-<tag>.json`, in the checksums.
+- **The release notes** split the drivers into rated and excluded ones and say what an excluded driver is: a
+  household member the policyholder has excluded from the policy by name, listed but neither rated nor covered.
+- `tests/test_release.py` packages the samples and checks each zip's files and dictionary.
 
 ## Unreleased: An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/25))
 
