@@ -1,7 +1,7 @@
 """File formats a release can be published in.
 
 Each format is one function registered with @register. It receives a Bundle (the tables to package, any tables
-they refer to, and extra files: the data dictionary, and the answer key's rating plan) and writes one release asset into `dest`,
+they refer to, and extra files: the data dictionary) and writes one release asset into `dest`,
 returning its path. scripts/package_release.py calls it twice per release: once for the student data and once for
 the instructor answer key.
 

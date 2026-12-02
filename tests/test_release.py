@@ -1,5 +1,5 @@
 """The release files: each zip holds its tables and a data dictionary describing every table and column in it, and
-nothing else (the answer key's also holds the rating plan); the run summary is a release asset of its own.
+nothing else (no documentation, run summary or rating plan); nothing in a release calls the data synthetic.
 
 Run with:  python -m unittest discover -s tests"""
 from __future__ import annotations
@@ -95,15 +95,19 @@ class PackageTest(unittest.TestCase):
                 described = {r["table"] for r in read_dictionary(z.read("data_dictionary.csv"))}
                 self.assertEqual(described, {t[:-4] for t in tables})
             with zipfile.ZipFile(dist / "chicago-auto-insurance-answer-key-v0-csv.zip") as z:
-                self.assertEqual(sorted(z.namelist()), sorted(key_tables + ["data_dictionary.csv", "rating_plan.json"]))
+                self.assertEqual(sorted(z.namelist()), sorted(key_tables + ["data_dictionary.csv"]))
                 described = {r["table"] for r in read_dictionary(z.read("data_dictionary.csv"))}
-                self.assertEqual(described, {t[:-4] for t in key_tables} | {"rating_plan.json"})
-            self.assertEqual(json.loads((dist / "run-summary-v0.json").read_text()), summary)
-            sums = (dist / "SHA256SUMS.txt").read_text()
-            self.assertIn("run-summary-v0.json", sums)
+                self.assertEqual(described, {t[:-4] for t in key_tables})
+            self.assertEqual(sorted(p.name for p in dist.iterdir()),
+                             ["SHA256SUMS.txt", "chicago-auto-insurance-answer-key-v0-csv.zip",
+                              "chicago-auto-insurance-data-v0-csv.zip", "release_notes.md", "validation-report-v0.txt"])
             notes = (dist / "release_notes.md").read_text()
             self.assertIn("`data_dictionary.csv`", notes)
-            self.assertNotIn("README.md`, `CHANGELOG.md` and `docs/`", notes)
+            # (the repository's own name, in its links, is the only place the word appears)
+            self.assertNotIn("synthetic", notes.replace("auto-insurance-synthetic-data-test", "").lower())
+            for z in dist.glob("*.zip"):
+                with zipfile.ZipFile(z) as f:
+                    self.assertNotIn(b"synthetic", f.read("data_dictionary.csv").lower(), z.name)
 
 
 if __name__ == "__main__":

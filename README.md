@@ -123,13 +123,15 @@ Each release carries, for each format:
 | File | Contents |
 |---|---|
 | `chicago-auto-insurance-data-<tag>-<format>.zip` | The tables and `data_dictionary.csv`. Give this to students. |
-| `chicago-auto-insurance-answer-key-<tag>-<format>.zip` | The answer key's tables, `rating_plan.json` (the full rating plan) and `data_dictionary.csv`. Instructors only. In the SQLite format the database also holds every data table, linked to the answer key, and the dictionary describes them too. |
+| `chicago-auto-insurance-answer-key-<tag>-<format>.zip` | The answer key's tables and `data_dictionary.csv`. Instructors only. In the SQLite format the database also holds every data table, linked to the answer key, and the dictionary describes them too. |
 
 Each zip holds the data and nothing else but `data_dictionary.csv`, which describes every table and column in it:
 one row per table (what one row is, what the table holds, its primary key and row count), then one per column
 (its type as the file writes it, its key, and what it means). The descriptions are the website's data
 dictionary (`site/dictionary/*.toml`; `scripts/data_dictionary.py` writes the file). This README, the changelog
 and `docs/` stay in the repository; the release notes link to them at the commit the release was built from.
+`run_summary.json` and the answer key's `rating_plan.json`, which no analysis of the tables needs, are in the
+output `generate.py` writes, not in the releases.
 
 The formats are `csv` (one CSV file per table, about 105 MB zipped and 440 MB unzipped), `sqlite`
 (one database with every table, about 180 MB zipped and 570 MB unzipped for students; 200 MB
@@ -141,7 +143,6 @@ and once:
 
 | File | Contents |
 |---|---|
-| `run-summary-<tag>.json` | The run's `run_summary.json`: seed, dates, row counts and content hashes (see "Provenance" below) |
 | `validation-report-<tag>.txt` | Full output of `validate.py` |
 | `SHA256SUMS.txt` | Checksums |
 
@@ -174,9 +175,9 @@ files (`tables_hash` for the data tables, `answer_key_hash` for the answer key, 
 `hash_method` says how they are computed) and, under `build`, the generator's source revision (and whether
 its files had uncommitted changes), the Python, NumPy and pandas versions, a fingerprint of every table's
 columns and of each reference file. Nothing in it depends on when or where the run happened.
-`validate.py` recomputes the hashes, so a copied output folder can be checked on its own. A release publishes it
-beside the zips as `run-summary-<tag>.json`; put it in the unzipped folder as `run_summary.json` to run
-`validate.py` or the scripts on a release.
+`validate.py` recomputes the hashes, so a copied output folder can be checked on its own. Releases leave the file
+out: their notes give the seed, dates and row counts, their checksums identify the zips, and the same seed and
+settings regenerate the same files, with their `run_summary.json`.
 
 **Samples.** `.github/workflows/samples.yml` builds the default dataset and commits the first 100
 rows of every CSV file (every table, the answer key and the real portfolio in `real_data/`) to
@@ -616,7 +617,8 @@ live there; an insured vehicle points to its row, and an exposure row reaches it
 
 ### The rating plan
 
-`answer_key/rating_plan.json` holds the whole plan. Two kinds of factor make it up:
+`answer_key/rating_plan.json`, in the output `generate.py` writes (the releases leave it out), holds the whole plan.
+Two kinds of factor make it up:
 
 - **Filed discounts and surcharges** (`autoins/config.py`, `FILED_DISCOUNTS`) are round percentages, as
   carriers file them, and are not fitted to anything:

@@ -5,16 +5,17 @@
 
 Writes to --dist, for each format in --formats (csv, sqlite, parquet; see scripts/release_formats.py; default csv):
   chicago-auto-insurance-data-<tag>-<format>.<ext>        the tables (for students)
-  chicago-auto-insurance-answer-key-<tag>-<format>.<ext>  the answer key and rating_plan.json (for instructors)
+  chicago-auto-insurance-answer-key-<tag>-<format>.<ext>  the answer key's tables (for instructors)
 and once per release:
-  run-summary-<tag>.json                                  the run's run_summary.json (seed, dates, rows, hashes)
   validation-report-<tag>.txt                             output of validate.py
   SHA256SUMS.txt
   release_notes.md                                        body for the GitHub release (not uploaded as a file)
 
 Each zip holds its tables and nothing else but data_dictionary.csv, the description of every table and column in it
-(scripts/data_dictionary.py); the documentation stays in the repository, which the release notes link to. Assets use
-fixed timestamps and order, so the same data always gives the same bytes.
+(scripts/data_dictionary.py). What the analysis does not need stays out: the documentation is in the repository, which
+the release notes link to; the run summary (the notes give its seed, dates and row counts) and the answer key's
+rating_plan.json are in the output generate.py writes. Assets use fixed timestamps and order, so the same data always
+gives the same bytes.
 """
 from __future__ import annotations
 
@@ -63,7 +64,7 @@ def notes(tag: str, summary: dict, report: str, assets: dict[str, int], source: 
     freq = re.findall(r"^\s+(BI|PD|COLL|COMP)\s+[\d,]+\s+([\d.]+)\s+([\d,]+)\s", report, flags=re.M)
     size = re.search(r"([\d,]+) earned car-years, \$([\d,]+) earned premium, ([\d,]+) claims", report)
     passed = "ALL CHECKS PASSED" in report
-    out = [f"Synthetic Chicago-area auto insurance dataset, {tag}.", "",
+    out = [f"Chicago-area auto insurance dataset, {tag}.", "",
            "| Setting | Value |", "|---|---|",
            f"| Seed | `{summary['seed']}` |", f"| Period | {summary['start']} to {summary['valuation']} |",
            f"| Policies in the period | {summary['policies']:,} (each counted once, however often renewed) |"]
@@ -82,8 +83,8 @@ def notes(tag: str, summary: dict, report: str, assets: dict[str, int], source: 
         out += ["", "\u00b9 " + EXCLUDED]
     ref = source or "main"
     out += ["", f"**Validation:** {'all checks passed' if passed else 'SOME CHECKS FAILED, see the validation report'}.", "",
-            f"Each zip holds the tables and `{DICTIONARY}`, which describes every table and column in it (the answer "
-            "key's also holds `rating_plan.json`, the full rating plan). The documentation is in the repository: the "
+            f"Each zip holds the tables and `{DICTIONARY}`, which describes every table and column in it. The "
+            "documentation is in the repository: the "
             f"[README]({REPO_URL}/blob/{ref}/README.md), the [changelog]({REPO_URL}/blob/{ref}/CHANGELOG.md) and "
             f"[docs/limitations.md]({REPO_URL}/blob/{ref}/docs/limitations.md), which should be read before drawing "
             "conclusions from the data.", ""]
@@ -94,9 +95,8 @@ def notes(tag: str, summary: dict, report: str, assets: dict[str, int], source: 
         out += ["| Coverage | Claims per 100 car-years | Average paid claim |", "|---|---|---|"]
         out += [f"| {c} | {f} | ${s} |" for c, f, s in freq] + [""]
     out += ["## Files", "", "| File | Contents | Size |", "|---|---|---|"]
-    desc = {"-answer-key-": "Truth behind the data, with its data dictionary and the rating plan. Instructors only.",
+    desc = {"-answer-key-": "Truth behind the data, with its data dictionary. Instructors only.",
             "-data-": "The tables and their data dictionary. Give this one to students.",
-            "run-summary": "The run's seed, dates, row counts and content hashes (`run_summary.json`).",
             "validation": "Full output of `validate.py`.", "SHA256SUMS": "Checksums for the files above."}
     for name, n in assets.items():
         key = next(k for k in desc if k in name)
@@ -132,29 +132,23 @@ def main() -> None:
     key_dir = a.data / "answer_key"
     data_tables = {f.stem: f for f in sorted(a.data.glob("*.csv"))}
     key_tables = {f.stem: f for f in sorted(key_dir.glob("*.csv"))}
-    key_files = [f for f in sorted(key_dir.iterdir()) if f.is_file() and f.suffix != ".csv"]     # the rating plan
     made = []
     with tempfile.TemporaryDirectory() as tmp:
         # each zip's data dictionary describes the tables in it: the answer key's, and in a format that also holds the
         # data tables (the SQLite answer key), those too
-        def dictionary(name: str, tables: dict, files=()) -> Path:
+        def dictionary(name: str, tables: dict) -> Path:
             path = Path(tmp) / name
             if not path.exists():
-                path.write_bytes(data_dictionary.csv_bytes(tables, [f.name for f in files]))
+                path.write_bytes(data_dictionary.csv_bytes(tables))
             return path
         data_dict = dictionary("data.csv", data_tables)
         for fmt in formats:
             linked = getattr(FORMATS[fmt], "links", False)
-            key_dict = dictionary("key-linked.csv" if linked else "key.csv", {**(data_tables if linked else {}), **key_tables},
-                                  key_files)
+            key_dict = dictionary("key-linked.csv" if linked else "key.csv", {**(data_tables if linked else {}), **key_tables})
             made.append(FORMATS[fmt](Bundle(f"chicago-auto-insurance-data-{a.tag}-{fmt}", data_tables,
                                             [(data_dict, DICTIONARY)]), a.dist))
             made.append(FORMATS[fmt](Bundle(f"chicago-auto-insurance-answer-key-{a.tag}-{fmt}", key_tables,
-                                            [(key_dict, DICTIONARY)] + [(f, f.name) for f in key_files],
-                                            linked=data_tables), a.dist))
-    run = a.dist / f"run-summary-{a.tag}.json"
-    shutil.copyfile(a.data / "run_summary.json", run)
-    made.append(run)
+                                            [(key_dict, DICTIONARY)], linked=data_tables), a.dist))
     report = a.dist / f"validation-report-{a.tag}.txt"
     shutil.copyfile(a.validation, report)
     made.append(report)
