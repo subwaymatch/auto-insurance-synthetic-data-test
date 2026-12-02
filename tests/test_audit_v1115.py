@@ -60,6 +60,7 @@ class StandingCancelledTest(unittest.TestCase):
         T = {"underwriting_company": pd.DataFrame({"company_id": [1]}),
              "policy": pd.DataFrame({"policy_id": [1, 2], "term_months": [12, 12]}),
              "policy_term": pd.DataFrame({"policy_term_id": [1, 2], "policy_id": [1, 2], "company_id": [1, 1],
+                                          "effective_date": ["2022-01-10", "2022-01-10"],
                                           "expiration_date": ["2022-12-01", "2022-12-01"]}),
              "premium_transaction": pd.DataFrame({
                  "policy_id": [1, 1, 1, 2, 2], "policy_term_id": [1, 1, 1, 2, 2],

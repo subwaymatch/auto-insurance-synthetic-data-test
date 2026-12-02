@@ -450,6 +450,12 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "change_amount": rs.delta.round(2), "outstanding_reserve": rs.outstanding.round(2)})
     # the claim files (claim_files.py): who held each claim and when, each feature's status changes, the special
     # investigations unit's files, the claimants as people, and the features' claimant, attorney and diagnosis columns
+    # the day each feature first paid a loss (a positive loss payment; a cheque's void, reissue or remittance moves a
+    # cheque, not a loss): what the special investigations unit saw paid by the day it decided a file
+    loss_paid = pays[(pays.kind.to_numpy() == "Loss") & (pays.amount.to_numpy() > 0)
+                     & ~pays.txn.isin(["Void", "Reissue", payments.REMITTANCE]).to_numpy()]
+    feats = feats.assign(paid_day=loss_paid.groupby("feature_id").day.min().reindex(feats.feature_id).fillna(NO_DAY)
+                         .to_numpy().astype(np.int64))
     T.update(claim_files.build(cfg, cal, ref, T["claim_feature"], feats, claims, cg.open.to_numpy(), cg.close_day.to_numpy(),
                                branch, zi_at_loss, emp, desks, vend, detail["files"]))
 
@@ -483,6 +489,20 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
                                     "true_annual_mileage": rows.true_miles.round(0).astype(int)})
     K["driver_truth"] = pd.DataFrame({"driver_id": drv.drv + 1, "latent_risk_factor": drv.latent.round(4),
                                       "race_ethnicity": np.array(names.GROUP_LABELS)[drv.race_group.to_numpy().astype(int)]})
+    # how and when a lease on the car ended (simulate._lease_ends): handed back (early, at its end, or after an
+    # extension) or bought, with cash or a loan; lease_end_date is the day the lessor's interest ended (the hand-back,
+    # or the buyout, which the policy records at its next renewal; a planned hand-back after the valuation date for an
+    # extension still running). Blank while a lease runs, for one that matured after the valuation date or after the
+    # car left the policy, and for a car never leased here
+    lease_until, lease_end = veh.lease_until.to_numpy(), veh.lease_end.to_numpy()
+    extended = lease_end == truth.LEASE_EXTENDED
+    matured = np.where(extended, np.minimum(veh.loan_end.to_numpy(), lease_until), lease_until)
+    gone = veh.removed_day.to_numpy()
+    lease_shown = (lease_end != truth.LEASE_RUNNING) & (matured <= V) & ((gone < 0) | (gone >= matured))
+    # (an extension the car did not come back from: still running at the valuation date, or cut short by a total loss
+    # or the car leaving with a driver; lease_end_date is then the day it was due back)
+    lease_label = np.where(extended & (gone != lease_until), "Extended",
+                           np.array(truth.LEASE_END_LABELS, dtype=object)[lease_end])
     # the loan or lease a car carries at its latest status (blank once paid off, as the lienholder is): what the
     # lender is owed on any day follows from these (truth.amortized_balance)
     loan = lambda col, kind: pd.array(np.where(financed, veh[col].to_numpy(), pd.NA), dtype=kind)
@@ -493,7 +513,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "loan_start_date": np.where(financed, D(np.where(financed, veh.loan_start.to_numpy(), 0)), ""),
         "loan_term_months": loan("loan_months", "Int64"),
         "loan_apr_pct": pd.array(np.where(financed, np.round(veh.loan_apr.to_numpy() * 100, 2), np.nan), dtype="Float64"),
-        "loan_original_amount": loan("loan_amount", "Int64"), "loan_balloon_amount": loan("loan_balloon", "Int64")})
+        "loan_original_amount": loan("loan_amount", "Int64"), "loan_balloon_amount": loan("loan_balloon", "Int64"),
+        "lease_end_date": np.where(lease_shown, D(np.where(lease_shown, lease_until, 0)), ""),
+        "lease_end": np.where(lease_shown, lease_label, "")})
     K["policy_truth"] = pd.DataFrame({"policy_id": polno(pol["pol"]), "stability": pol.stab.round(4),
                                       "household_risk_factor": pol.household_factor.round(4)})
     K["agency_truth"] = pd.DataFrame({"agency_id": ag.agency_id, "book_quality_factor": np.exp(ag.quality).round(4),

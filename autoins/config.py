@@ -102,7 +102,6 @@ PRIOR_ACCIDENT_FACTOR = 0.62         # prior-carrier accidents per true at-fault
 # Markit: 79 months for new cars, 66 for used) and ~0.4 vehicle purchases per household a year.
 REPLACE_AGE_KNOTS = [0, 3, 6, 10, 15, 20]
 REPLACE_HAZARD = [0.05, 0.11, 0.13, 0.15, 0.17, 0.20]
-LEASE_END_HAZARD = 0.70              # leased vehicles three or more years old
 # Vehicle ages. The household fleet (gamma, years, before an income tilt: richer households drive newer cars)
 # is TUNED so the cars in force match Chicago personal vehicles in crashes 2021-2025 (City of Chicago Traffic
 # Crashes - Vehicles: mean age 8.9 years in 2021 rising to 9.8 in 2025; 41-48% ten or more years old, 20-22%
@@ -204,6 +203,18 @@ LOAN_TO_VALUE = dict(median=0.95, score=-0.06, sigma=0.18, low=0.40, high=1.30)
 # final payment (truth.amortized_balance's `balloon`), at a rate drawn as a new car's.
 LEASE_COST = (0.94, 1.02)
 LEASE_RESIDUAL = {24: 0.62, 36: 0.55, 39: 0.53, 48: 0.47}
+# When a lease matures (simulate._lease_ends; ASSUMED shares, with buyouts near the third of maturities industry reports
+# gave for 2022-24, when used-car values ran above residuals): the lessee hands the car back in its last weeks (up to
+# LEASE_RETURN_EARLY_DAYS before the lease's last day) and replaces it; buys it for its residual value, with cash or
+# (LEASE_PURCHASE_LOAN_P of buyers) a new loan of the residual over LEASE_PURCHASE_LOAN_TERM_P months at a used car's
+# rate; or extends it month to month for LEASE_EXTENSION_MONTHS months and then hands it back. Before it matures a
+# leased car is traded as any car is (an early return). A buyout is recorded at the first renewal on or after it, as
+# a paid-off loan is; from that day the lessor has no interest in the car.
+LEASE_END_P = {"Returned": 0.62, "Purchased": 0.30, "Extended": 0.08}
+LEASE_RETURN_EARLY_DAYS = 30
+LEASE_PURCHASE_LOAN_P = 0.55
+LEASE_PURCHASE_LOAN_TERM_P = {36: 0.40, 48: 0.35, 60: 0.25}
+LEASE_EXTENSION_MONTHS = (1, 6)
 # A loan is recorded as paid off at the first renewal on or after its last instalment; a few borrowers pay early, at
 # this rate a year (ASSUMED), recorded at a renewal too.
 EARLY_PAYOFF_RATE = 0.03

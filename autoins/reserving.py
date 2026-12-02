@@ -150,6 +150,76 @@ def coverage_shares(P: Periods, T: dict, booked: np.ndarray) -> np.ndarray:
     return np.where(total > 0, known / np.where(total > 0, total, 1.0), np.array([DEFAULT_SHARE[g] for g in GROUPS]))
 
 
+def coverage_legs(P: Periods, T: dict, booked: np.ndarray) -> np.ndarray:
+    """[transaction, group]: each premium transaction's written premium, in cents, split between the coverage groups as
+    it was booked: what the transaction wrote or returned on each group's premium of the exposure rows it changed.
+    A new business or renewal writes the rows that begin with the term; an endorsement writes the rows starting on its
+    effective day and returns those ending on it, each for the rest of the term (pro rata, as tables._transactions
+    books it); a cancellation returns the rows ending on its day that no endorsement of the same day returned; one for
+    non-payment that is reinstated returns, and the reinstatement puts back, the rows in force on its day. What was
+    waived (premium_transaction.waived_premium) comes off the groups in proportion to their size, so a change that
+    moves premium between groups keeps its legs even when it writes nothing in all. The legs add up to the written
+    premium to the cent. A transaction the rows do not reproduce (a renewal issued with a car later found written off
+    before it began, and the adjustment back to its start) is split as coverage_shares splits it."""
+    tx, ex, tm = T["premium_transaction"], T["exposure"], T["policy_term"].set_index("policy_term_id")
+    nG = len(GROUPS)
+    prem = np.column_stack([ex[[c for c in cols if c in ex.columns]].sum(axis=1).to_numpy(dtype=float)
+                            for _, cols in COVERAGE_GROUPS.values()])
+    rt = ex.policy_term_id.to_numpy()
+    a, x = P.day(ex.coverage_start_date), P.day(ex.coverage_end_date)
+    s0, e = P.day(tm.effective_date.reindex(rt)), P.day(tm.expiration_date.reindex(rt))
+    span = np.maximum(e - s0, 1)
+
+    def by_day(day, frac, keep):
+        g = pd.DataFrame(prem[keep] * frac[keep, None], columns=GROUPS).assign(term=rt[keep], day=day[keep])
+        return g.groupby(["term", "day"])[GROUPS].sum()
+
+    begins = by_day(a, np.ones(len(ex)), a == s0)                       # written in full with the term
+    starting = by_day(a, (e - a) / span, a > s0)                         # an endorsement's new rows, for the rest of the term
+    ending = by_day(x, (e - x) / span, x < e)                            # rows ended before the term's end
+    kind, term = tx.transaction_type.to_numpy(), tx.policy_term_id.to_numpy()
+    d = P.day(tx.effective_date)
+    key = pd.MultiIndex.from_arrays([term, d])
+    look = lambda frame: frame.reindex(key).fillna(0.0).to_numpy()
+    endorsed_day = pd.Index(list(zip(term[kind == "Endorsement"], d[kind == "Endorsement"])))
+    reinstated = pd.Index(list(zip(term[kind == "Reinstatement"], d[kind == "Reinstatement"])))
+    pair = pd.Index(list(zip(term, d)))
+    lapse = (kind == "Cancellation") & pair.isin(reinstated)
+    legs = np.zeros((len(tx), nG))
+    first = np.isin(kind, ["New Business", "Renewal"])
+    legs[first] = look(begins)[first]
+    m = kind == "Endorsement"
+    legs[m] = (look(starting) - look(ending))[m]
+    m = (kind == "Cancellation") & ~lapse & ~pair.isin(endorsed_day)
+    legs[m] = -look(ending)[m]
+    # a lapse and its reinstatement: the rows in force on the day, for the rest of the term
+    gap = np.flatnonzero(lapse | (kind == "Reinstatement"))
+    if len(gap):
+        sign = np.where(kind[gap] == "Cancellation", -1.0, 1.0)
+        m_ = pd.DataFrame({"i": gap, "term": term[gap], "d": d[gap], "sign": sign}).merge(
+            pd.DataFrame({"term": rt, "row": np.arange(len(ex))}), on="term")
+        r_ = m_.row.to_numpy()
+        on = (a[r_] <= m_.d.to_numpy()) & (x[r_] > m_.d.to_numpy())
+        f_ = np.where(on, (e[r_] - m_.d.to_numpy()) / span[r_] * m_.sign.to_numpy(), 0.0)
+        np.add.at(legs, m_.i.to_numpy(), prem[r_] * f_[:, None])
+    written = _cents(tx.written_premium)
+    want = tx.written_premium.to_numpy(dtype=float) + (tx.waived_premium.to_numpy(dtype=float) if "waived_premium" in tx else 0.0)
+    size = np.abs(legs).sum(axis=1)
+    reproduced = (np.abs(legs.sum(axis=1) - want) <= 0.05) & ((size > 0) | (written == 0))
+    # the part not booked (waived) comes off each group in proportion to its size
+    off = legs.sum(axis=1) - written / 100
+    legs = legs - off[:, None] * np.abs(legs) / np.where(size > 0, size, 1.0)[:, None]
+    cents = np.round(legs * 100).astype(np.int64)
+    # anything a transaction's rows do not reproduce: in the proportions of its term's coverage premiums
+    share = coverage_shares(P, T, booked)
+    fallback = np.round(written[:, None] * share).astype(np.int64)
+    cents = np.where(reproduced[:, None], cents, fallback)
+    # to the cent: the rounding remainder goes to the largest group
+    big = np.argmax(np.abs(cents), axis=1)
+    cents[np.arange(len(tx)), big] += written - cents.sum(axis=1)
+    return cents
+
+
 def earned_premium(P: Periods, T: dict) -> np.ndarray:
     """earned[company, group, m]: the premium, in cents, that the company earned on the coverage group in month m of
     the extract as its books stood: the transactions booked in the month less the change in what was left to earn
@@ -160,9 +230,8 @@ def earned_premium(P: Periods, T: dict) -> np.ndarray:
     exp = P.day(T["policy_term"].set_index("policy_term_id").expiration_date.reindex(tx.policy_term_id))
     tc, tm = company_index(T, tx.policy_term_id), P.month_of(booked)
     wp = _cents(tx.written_premium)
-    share = coverage_shares(P, T, booked)
-    part = [np.round(wp * share[:, g]).astype(np.int64) for g in range(len(GROUPS) - 1)]
-    part.append(wp - sum(part))                                       # the last group takes the rest, to the cent
+    legs = coverage_legs(P, T, booked)
+    part = [legs[:, g] for g in range(len(GROUPS))]                   # (they add up to the written premium, to the cent)
     nc = len(companies(T))
 
     def unearned_at(d: int) -> np.ndarray:

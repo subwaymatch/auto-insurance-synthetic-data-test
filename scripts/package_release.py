@@ -33,15 +33,37 @@ DOCS = [(REPO / "README.md", "README.md"), (REPO / "CHANGELOG.md", "CHANGELOG.md
     [(f, f"docs/{f.name}") for f in sorted((REPO / "docs").glob("*.md"))]
 
 
-def notes(tag: str, summary: dict, report: str, assets: dict[str, int], source: str = "") -> str:
+def population(data: Path, summary: dict) -> dict:
+    """Who the data covers: the drivers listed on a policy at any time from the start date to the valuation date, and
+    the policies in force on the valuation date (policy.policy_status) with the drivers then on them. Excluded drivers
+    (listed by name and not covered) are counted apart."""
+    import pandas as pd
+    start, end = summary["start"], summary["valuation"]
+    pol = pd.read_csv(data / "policy.csv", usecols=["policy_id", "policy_status"])
+    drv = pd.read_csv(data / "driver.csv", usecols=["policy_id", "driver_status", "added_date", "removed_date"])
+    removed = drv["removed_date"].fillna("9999-12-31")
+    listed = drv[(drv["added_date"] <= end) & (removed >= start)]
+    live = set(pol.loc[pol["policy_status"] == "In Force", "policy_id"])
+    on = drv[drv["policy_id"].isin(live) & (drv["added_date"] <= end) & (removed > end)]
+    excluded = lambda d: int((d["driver_status"] == "Excluded").sum())
+    return {"drivers": len(listed), "drivers_excluded": excluded(listed), "policies_in_force": len(live),
+            "drivers_in_force": len(on), "drivers_in_force_excluded": excluded(on)}
+
+
+def notes(tag: str, summary: dict, report: str, assets: dict[str, int], source: str = "", people: dict = None) -> str:
     lr = re.findall(r"^\s+(\d{4}): .*?loss ratio\s+([\d.]+%)", report, flags=re.M)
     freq = re.findall(r"^\s+(BI|PD|COLL|COMP)\s+[\d,]+\s+([\d.]+)\s+([\d,]+)\s", report, flags=re.M)
     size = re.search(r"([\d,]+) earned car-years, \$([\d,]+) earned premium, ([\d,]+) claims", report)
     passed = "ALL CHECKS PASSED" in report
     out = [f"Synthetic Chicago-area auto insurance dataset, {tag}.", "",
            "| Setting | Value |", "|---|---|",
-           f"| Seed | `{summary['seed']}` |", f"| Policies | {summary['policies']:,} |",
-           f"| Period | {summary['start']} to {summary['valuation']} |"]
+           f"| Seed | `{summary['seed']}` |", f"| Period | {summary['start']} to {summary['valuation']} |",
+           f"| Policies in the period | {summary['policies']:,} (each counted once, however often renewed) |"]
+    if people:
+        but = lambda n: f" ({n:,} of them excluded by name)" if n else ""
+        out += [f"| Drivers in the period | {people['drivers']:,}{but(people['drivers_excluded'])} |",
+                f"| Policies in force on {summary['valuation']} | {people['policies_in_force']:,} |",
+                f"| Drivers on them on {summary['valuation']} | {people['drivers_in_force']:,}{but(people['drivers_in_force_excluded'])} |"]
     if source:
         out.append(f"| Built from commit | `{source[:12]}` |")
     if size:
@@ -108,7 +130,8 @@ def main() -> None:
     sums.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in made))
     assets = {p.name: p.stat().st_size for p in made + [sums]}
     summary = json.loads((a.data / "run_summary.json").read_text())
-    (a.dist / "release_notes.md").write_text(notes(a.tag, summary, a.validation.read_text(), assets, a.source))
+    (a.dist / "release_notes.md").write_text(notes(a.tag, summary, a.validation.read_text(), assets, a.source,
+                                                   population(a.data, summary)))
     for name, n in assets.items():
         print(f"{name:55s}{n:>12,}")
 

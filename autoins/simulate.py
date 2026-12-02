@@ -198,6 +198,7 @@ class Sim:
     R_side: np.random.Generator = None      # roadside assistance calls and excluded drivers' crashes (truth.simulate)
     R_umpd: np.random.Generator = None      # who buys uninsured motorist property damage cover on a car (_umpd)
     R_car: np.random.Generator = None       # the value, loan and gap cover of cars added during the simulation
+    R_lease: np.random.Generator = None     # how each lease ends when it matures (_lease_ends)
     # Effective-dated histories, so a decision dated in the past sees the household as it stood then:
     assign: History = field(default_factory=History)    # car -> (rated driver, garaging ZIP), from the exposure rows
     marital: History = field(default_factory=History)   # driver -> married (1) or not
@@ -325,7 +326,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
               R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"),
               R_fault=stream(cfg.seed, "fault share"), R_repair=stream(cfg.seed, "repair days"),
               R_side=stream(cfg.seed, "roadside and excluded drivers"), R_umpd=stream(cfg.seed, "umpd changes"),
-              R_car=stream(cfg.seed, "finance and value of cars added"))
+              R_car=stream(cfg.seed, "finance and value of cars added"), R_lease=stream(cfg.seed, "lease ends"))
     off = C.warm_up_days(cfg)
     if off > 0:
         wcal = refdata.load(replace(cfg, start=str(cal.start - np.timedelta64(off, "D")))).cal
@@ -992,11 +993,22 @@ def _lender_interest(sim: Sim, occ: pd.DataFrame, feat: pd.DataFrame) -> tuple[n
     before that: nothing (or less than the least a claim pays) is owed, the lender confirms it holds no lien, and the
     loss is settled with the owner. When that loss writes the car off, the vehicle's record is corrected to owned."""
     v = sim.st.v
-    car = occ.veh.to_numpy()
-    owed = truth.loan_balance(v, car, occ.day.to_numpy(), sim.ref.cal)
+    car, day = occ.veh.to_numpy(), occ.day.to_numpy()
+    owed = truth.loan_balance(v, car, day, sim.ref.cal)
     held = v["ownership"][car].astype(object)
-    clear = (held == "Financed") & (owed < C.MIN_CLAIM_PAYMENT)
     lost = occ.occ.isin(feat.occ[feat.total.to_numpy().astype(bool)]).to_numpy() if len(feat) else np.zeros(len(occ), dtype=bool)
+    # a lease bought out by the loss day (_lease_ends; recorded at the next renewal): the lessor's interest has ended.
+    # Bought with cash, the car is the insured's own; with a loan, the new lender is owed what is left of it. A total
+    # loss records the buyout then
+    bought = (held == "Leased") & np.isin(v["lease_end"][car], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN]) \
+        & (day >= v["lease_until"][car])
+    on_loan = bought & (v["lease_end"][car] == truth.LEASE_BOUGHT_LOAN)
+    paid = sim.ref.cal.months_since(day, np.where(on_loan, v["lease_until"][car], day))
+    owed = np.where(bought, np.where(on_loan, truth.amortized_balance(v["loan_balloon"][car], v["buy_apr"][car],
+                                                                      np.maximum(v["buy_months"][car], 1), paid), 0.0), owed)
+    held = np.where(bought, np.where(on_loan, "Financed", "Owned"), held).astype(object)
+    _record_buyouts(sim, np.unique(car[bought & lost]))
+    clear = (held == "Financed") & (owed < C.MIN_CLAIM_PAYMENT)
     v["ownership"][car[clear & lost]] = "Owned"
     v["has_gap"][car[clear & lost]] = False
     return np.where(clear, "Owned", held), np.where(clear, 0.0, owed)
@@ -1865,12 +1877,20 @@ def _schedule_events(sim: Sim, P: np.ndarray, s_all: np.ndarray, x_pol: np.ndarr
     vp = v["pol"][V]
     age = cal.year_frac(s_all[vp]) - v["model_year"][V]
     h_trade = np.interp(age, C.REPLACE_AGE_KNOTS, C.REPLACE_HAZARD)
-    # (a leased car goes back when its lease is up: from the term in which its last instalment falls)
-    h_trade = np.where((v["ownership"][V] == "Leased") & (v["loan_end"][V] < x_pol[vp]), C.LEASE_END_HAZARD, h_trade)
     n_cars = np.bincount(v["pol"][v["active"]], minlength=n)
     h_sell = np.where(n_cars[vp] >= 2, C.VEHICLE_SELL_RATE * np.where(v["extra_vehicle"][V], 1.5, 1.0), 0.0)
     kind = np.where(R.random(len(V)) * (h_trade + h_sell) < h_trade, TRADE, SELL)
     happen(vp, h_trade + h_sell, kind, V)
+    # a lease maturing by the term's end (its renewal day included): how it ends is decided now (_lease_ends), and a
+    # car going back to the lessor leaves the policy on the day it is handed back (by the term's last day of change,
+    # and as early as its first, for one due before it), replaced as a trade-in is
+    leased = v["ownership"][V] == "Leased"
+    due = leased & (v["lease_end"][V] == truth.LEASE_RUNNING) & (v["loan_end"][V] <= w1[vp])
+    _lease_ends(sim, V[due], w1[vp[due]] - 1)
+    back = leased & np.isin(v["lease_end"][V], [truth.LEASE_RETURNED, truth.LEASE_EXTENDED]) & (v["lease_until"][V] <= w1[vp] - 1)
+    back &= w1[vp] - w0[vp] > 1
+    parts.append(pd.DataFrame(dict(pol=vp[back], day=np.maximum(v["lease_until"][V[back]], w0[vp[back]] + 1), kind=TRADE,
+                                   target=V[back], extra=-1)))
 
     # drivers: children and other adults moving out, divorce, death
     d_act = drv.active.to_numpy()
@@ -1908,6 +1928,64 @@ def _schedule_events(sim: Sim, P: np.ndarray, s_all: np.ndarray, x_pol: np.ndarr
     happen(P, unmarried * np.interp(ni_age, C.MARRIAGE_AGE_KNOTS, C.MARRIAGE_RATE) * (ni_age >= 18), MARRY, -1)
     happen(P, np.full(len(P), C.COVERAGE_CHANGE["rate"]), COVER, -1)        # a change of cover and nothing else
     return _events(*parts)
+
+
+def _lease_ends(sim: Sim, V: np.ndarray, last: np.ndarray) -> None:
+    """How each lease on cars V, maturing in the term being scheduled (by its end), ends (config.LEASE_END_P): the car
+    handed back in the lease's last weeks (by `last`, the term's last day of change: a car due back on the renewal day
+    goes the day before, and is not renewed); the lease extended month to month for a few months and the car then
+    handed back; or the car bought for its residual value, with cash or with a new loan of that amount (its term and a
+    used car's rate drawn now). Sets lease_end, lease_until (the day the car goes back, or is bought: the lessor's
+    interest ends then) and, for a loan, buy_months and buy_apr. A buyout is recorded on the car at the first renewal
+    on or after it (_record_buyouts); a loss before then already settles as the car was then held (_lender_interest)."""
+    if len(V) == 0:
+        return
+    v, cal = sim.st.v, sim.ref.cal
+    n = len(V)
+    U = sim.R_lease.random((n, 5))
+    z_apr = sim.R_lease.standard_normal(n)
+    how = population._pick({k: p for k, p in zip(range(3), C.LEASE_END_P.values())}, U[:, 0])     # 0 back, 1 bought, 2 extended
+    m = v["loan_end"][V]
+    early = np.floor(U[:, 1] * (C.LEASE_RETURN_EARLY_DAYS + 1)).astype(np.int64)
+    lo, hi = C.LEASE_EXTENSION_MONTHS
+    extended = truth.months_later(cal, m, lo + np.floor(U[:, 1] * (hi - lo + 1)).astype(np.int64))
+    loan = (how == 1) & (U[:, 2] < C.LEASE_PURCHASE_LOAN_P)
+    v["lease_end"][V] = np.select([how == 0, how == 2, loan], [truth.LEASE_RETURNED, truth.LEASE_EXTENDED, truth.LEASE_BOUGHT_LOAN],
+                                  truth.LEASE_BOUGHT)
+    v["lease_until"][V] = np.select([how == 0, how == 2], [np.minimum(m - early, last), extended], m)
+    A = C.LOAN_APR
+    z = np.clip(sim.st.p["score_z"][v["pol"][V]], -2.0, 2.0)
+    apr = np.clip(A["used"] * np.exp(A["score"] * z + A["sigma"] * z_apr), A["low"], A["high"])
+    v["buy_months"][V] = np.where(loan, population._pick(C.LEASE_PURCHASE_LOAN_TERM_P, U[:, 3]), 0)
+    v["buy_apr"][V] = np.where(loan, np.round(apr, 4), 0.0)
+
+
+def _record_buyouts(sim: Sim, cars: np.ndarray) -> None:
+    """Record the buyout of the leases on `cars` (_lease_ends): bought with cash, the car is owned outright (no
+    lienholder, and no gap cover: there is nothing owed); bought with a loan, it is financed from the day of the
+    buyout, for the lease's residual value, on the term and rate drawn then (the lender the policy names for the car
+    holds the new loan)."""
+    v = sim.st.v
+    cash, loan = cars[v["lease_end"][cars] == truth.LEASE_BOUGHT], cars[v["lease_end"][cars] == truth.LEASE_BOUGHT_LOAN]
+    v["ownership"][cash] = "Owned"
+    v["has_gap"][cash] = False
+    v["ownership"][loan] = "Financed"
+    v["loan_start"][loan], v["loan_months"][loan] = v["lease_until"][loan], v["buy_months"][loan]
+    v["loan_amount"][loan], v["loan_apr"][loan], v["loan_balloon"][loan] = v["loan_balloon"][loan], v["buy_apr"][loan], 0.0
+    v["loan_end"][loan] = truth.months_later(sim.ref.cal, v["loan_start"][loan], v["loan_months"][loan])
+
+
+def _handed_back(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
+    """Leased cars leaving the policy on `day` (traded in or sold) go back to the lessor that day: before the lease's
+    end (an early return) or at it, or after it at the end of an extension. A car already bought out is the
+    insured's own to trade."""
+    v = sim.st.v
+    m = (v["ownership"][cars] == "Leased") & ~(np.isin(v["lease_end"][cars], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN])
+                                               & (day >= v["lease_until"][cars]))
+    c, d = cars[m], day[m]
+    v["lease_end"][c] = np.where(d > v["loan_end"][c], truth.LEASE_EXTENDED, truth.LEASE_RETURNED)
+    v["lease_until"][c] = d
+    v["buy_months"][c], v["buy_apr"][c] = 0, 0.0
 
 
 def _destinations(sim: Sim, pols: np.ndarray) -> np.ndarray:
@@ -1974,12 +2052,14 @@ def _apply_events(sim: Sim, T: Term, due: pd.DataFrame) -> dict:
             np.add.at(p["n_veh"], pol, 1)
         elif kind == TRADE:
             ok = v["active"][tgt]
+            _handed_back(sim, tgt[ok], day[ok])
             st.retire(tgt[ok], day[ok], REMOVAL_REASONS.index("Replaced"))
             st.add_vehicles(_draw_replacements(sim, tgt[ok], day[ok]))
         elif kind == SELL:
             wrecked = extra == WRECKED                  # already gone: the endorsement only records it
             sold = v["active"][tgt] & (n_cars[pol] >= 2) & ~wrecked
             ok = sold | wrecked
+            _handed_back(sim, tgt[sold], day[sold])
             st.retire(tgt[sold], day[sold], REMOVAL_REASONS.index("Sold"))
             np.subtract.at(p["n_veh"], pol[sold], 1)
             np.maximum.at(T.last_gone, pol[sold], day[sold])
@@ -2243,7 +2323,7 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
         R, drv.commute_miles.to_numpy()[primary], (day - dob[primary]) / 365.25, drv.employed.to_numpy()[primary], extra, in_city)
     new["parking"] = population.draw_parking(R, density, p["homeowner"][pol].astype(bool))
     vage = (cal.year_frac(day) - new.model_year.to_numpy()).clip(0)
-    new["ownership"] = population.draw_ownership(R, vage)
+    new["ownership"] = population.draw_ownership(R, vage, acquired=True)       # (bought now: a lease only on a new car)
     p_full = population.full_coverage_probability(vage, p["inc_rel"][pol], p["score_z"][pol], p["tier"][pol])
     new["has_coll"] = (new.ownership.to_numpy() != "Owned") | (R.random(len(pol)) < p_full)
     new["has_comp"] = new.has_coll | (R.random(len(pol)) < C.P_COMP_ONLY)
@@ -2359,6 +2439,9 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     paid_off = idx[(v["ownership"][idx] == "Financed") & ((v["loan_end"][idx] <= s_all[pol]) | early)]
     v["ownership"][paid_off] = "Owned"
     v["has_gap"][paid_off] = False
+    # a lease bought out by the renewal is recorded with it: owned, or financed with the loan taken to buy it
+    _record_buyouts(sim, idx[(v["ownership"][idx] == "Leased") & (v["lease_until"][idx] <= s_all[pol])
+                             & np.isin(v["lease_end"][idx], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN])])
     age = cal.year_frac(s_all[pol]) - v["model_year"][idx]
     h = np.interp(age, C.DROP_PD_AGE_KNOTS, C.DROP_PD_RATE)
     drop = idx[(v["ownership"][idx] == "Owned") & v["has_coll"][idx] & (R.random(len(idx)) < 1 - np.exp(-h * ty[pol]))]

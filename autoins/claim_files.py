@@ -54,11 +54,12 @@ LATE_REPORT_DAYS = 30
 # ASSUMED: an investigation runs `min` days plus a log-normal number of days (half are closed within five weeks of
 # the referral, nearly all within three months)
 SIU_DAYS = dict(min=10, median=25.0, sigma=0.7)
-# ASSUMED shares. The outcome agrees with what the claim's features did by the valuation date. Where the claim is
-# closed and no feature paid a loss, most files end in a denial or in the claimant dropping the claim, a few of the
-# denials going on to the state's attorney; the rest closed unpaid for an ordinary reason (under the deductible, no
-# liability). Where some features paid and at least one closed unpaid, part of the claim was denied in a share of
-# files (SIU_PARTIAL_DENIAL_P). A claim paid on every feature, or still open, was cleared.
+# ASSUMED shares. The outcome agrees with what the claim's features showed on the day the file closes (a later
+# feature, payment or reopening does not change a decision already made). Where the claim then stood closed and no
+# feature had paid a loss, most files end in a denial or in the claimant dropping the claim, a few of the denials
+# going on to the state's attorney; the rest closed unpaid for an ordinary reason (under the deductible, no
+# liability). Where some feature had paid and another stood closed unpaid, part of the claim was denied in a share of
+# files (SIU_PARTIAL_DENIAL_P). Anything else was cleared.
 SIU_UNPAID_OUTCOME = {"Claim Denied": 0.40, "Claim Withdrawn": 0.30, "Referred to Prosecution": 0.06, "No Fraud Found": 0.24}
 SIU_PARTIAL_DENIAL_P = 0.30
 SIU_CLEARED, SIU_PARTIAL = "No Fraud Found", "Partial Denial"
@@ -375,30 +376,39 @@ def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd
     emp (the investigator), reason, closed (NO_DAY while open) and outcome ("" while open), in referral order.
 
     claims: the reported claims in claim_id order (siu_day, peril, day, report_day); f: their features (claim_id,
-    cvg, open_day, paid_loss, closed); claim_open, claim_close: whether each claim is open at the valuation date and
-    the day it closed.
+    cvg, open_day, close_day: the first close, reopen_day and final_close_day (NO_DAY or later when there is none),
+    paid_day: the first day it paid a loss, NO_DAY... or later when it has not); claim_open, claim_close: kept for
+    the callers (the files read the features' own dates).
 
     Reason: one of the signals present on the claim at the referral (SIU_SIGNALS), or none of them (SIU_OTHER).
-    Outcome (once the file is closed): from what the claim's features did by the valuation date. A denial, a
-    withdrawal or a referral to the prosecutor needs a closed claim on which no feature paid a loss; a partial denial
-    needs a feature closed unpaid beside one that paid; anything else was cleared (SIU_CLEARED).
-    Close: a cleared or partly denied file after the investigation's length (SIU_DAYS); a denied or withdrawn one a
-    few days after the claim closes (SIU_CLOSE_AFTER_CLAIM_DAYS); always on a business day after the referral, and
-    only if by the valuation date (otherwise the file is open and has no outcome yet).
+    When the file closes, from what the claim showed then (nothing after the valuation date is known): the first of
+    - the claim standing closed with no loss paid on it: the file closes a few days later
+      (SIU_CLOSE_AFTER_CLAIM_DAYS), if the claim still stands so then;
+    - the end of the investigation (SIU_DAYS), if a loss has been paid by then;
+    - otherwise, the business day before the claim's first loss payment: the payment was held while the claim was
+      investigated, and is made once the file is cleared.
+    Always on a business day after the referral, and only by the valuation date (otherwise the file is open and has
+    no outcome yet). Outcome, from the features as they stood on the day the file closed: a claim standing closed
+    with nothing paid gets one of SIU_UNPAID_OUTCOME; one where a feature had paid and another stood closed unpaid
+    is partly denied in SIU_PARTIAL_DENIAL_P of files; the rest are cleared (SIU_CLEARED). A decision made stays as
+    it was when later features, payments or days are added.
     Investigator: one of the SIU investigators at work on the referral day and the next business day (someone on
     their last day takes no new file), at random among those still employed when the file closes (or at the
     valuation date, for an open file). If none of them stays that long, the one who stays longest takes it and
-    closes it on their last working day. While both SIU desks are vacant the claims manager, to whom the unit
-    reports, takes the file on the same terms."""
+    closes it on their last working day, deciding it on the claim as it then stood. While both SIU desks are vacant
+    the claims manager, to whom the unit reports, takes the file on the same terms.
+
+    The random draws are one row per referral, so adding referrals after the others leaves theirs as they were."""
     V = cal.valuation_day
     at = np.flatnonzero(claims.siu_day.to_numpy() > NO_DAY)
     n = len(at)
     r = claims.siu_day.to_numpy()[at].astype(np.int64)
-    R = stream(cfg.seed, "special investigations")
-    u_reason, u_outcome, u_partial, u_who = R.random(n), R.random(n), R.random(n), R.random(n)
-    length = SIU_DAYS["min"] + np.floor(SIU_DAYS["median"] * np.exp(SIU_DAYS["sigma"] * R.standard_normal(n))).astype(np.int64)
-    after = R.integers(SIU_CLOSE_AFTER_CLAIM_DAYS[0], SIU_CLOSE_AFTER_CLAIM_DAYS[1] + 1, n)
-    u_day = R.random(n)
+    U = stream(cfg.seed, "special investigations").random((n, 8))
+    u_reason, u_outcome, u_partial, u_who, u_day = U[:, 0], U[:, 1], U[:, 2], U[:, 3], U[:, 4]
+    z = np.sqrt(-2 * np.log(1 - U[:, 5])) * np.cos(2 * np.pi * U[:, 6])           # a standard normal draw
+    length = SIU_DAYS["min"] + np.floor(SIU_DAYS["median"] * np.exp(SIU_DAYS["sigma"] * z)).astype(np.int64)
+    lo, hi = SIU_CLOSE_AFTER_CLAIM_DAYS
+    after = lo + np.floor(U[:, 7] * (hi - lo + 1)).astype(np.int64)
 
     # ---- why: the signals the adjuster had seen by the referral
     nC = len(claims)
@@ -413,25 +423,40 @@ def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd
     reason = np.array(list(SIU_SIGNALS) + [SIU_OTHER], dtype=object)[
         (u_reason[:, None] * cw[:, -1:] >= cw).sum(axis=1).clip(0, w.shape[1] - 1)]
 
-    # ---- how it ended, from what the claim's features did by the valuation date
-    paid = f.paid_loss.to_numpy() > 0.005
-    unpaid_closed = f.closed.to_numpy().astype(bool) & ~paid
-    any_paid = np.bincount(ci[paid], minlength=nC)[at] > 0
-    unpaid = ~np.asarray(claim_open, dtype=bool)[at] & ~any_paid          # closed, and no feature paid a loss
-    partial = any_paid & (np.bincount(ci[unpaid_closed], minlength=nC)[at] > 0)
-    names, cuts = np.array(list(SIU_UNPAID_OUTCOME), dtype=object), np.cumsum(list(SIU_UNPAID_OUTCOME.values()))
-    outcome = np.where(unpaid, names[np.searchsorted(cuts, u_outcome, side="right").clip(0, len(names) - 1)],
-                       np.where(partial & (u_partial < SIU_PARTIAL_DENIAL_P), SIU_PARTIAL, SIU_CLEARED)).astype(object)
+    # ---- the features' dated record, as far as the valuation date shows it
+    never = np.iinfo(np.int64).max // 4
+    seen = lambda col: np.where((np.asarray(col) > NO_DAY) & (np.asarray(col) <= V), np.asarray(col), never).astype(np.int64)
+    od, c1, ro, c2, pd_ = (seen(f[c].to_numpy()) for c in ("open_day", "close_day", "reopen_day", "final_close_day", "paid_day"))
+    order = np.argsort(ci, kind="stable")
+    bounds = np.searchsorted(ci[order], np.r_[at, at + 1].reshape(2, -1))
 
-    # ---- when the file would close: after the investigation, or just after the claim it ended
-    with_claim = np.isin(outcome, SIU_UNPAID_ONLY)
-    plan = np.where(with_claim, np.maximum(np.asarray(claim_close, dtype=np.int64)[at] + after, r + 1), r + length)
-    plan = cal.spread_business(plan, u_day)
+    def state(rows, t):
+        """On day t: (the claim stands closed with no loss paid, a loss has been paid, a feature stands closed unpaid)."""
+        opened = od[rows] <= t
+        shut = (c1[rows] <= t) & ~((ro[rows] <= t) & (c2[rows] > t))
+        paid = pd_[rows] <= t
+        return opened.any() and bool(shut[opened].all()) and not paid.any(), bool(paid.any()), bool((opened & shut & ~paid).any())
+
+    # ---- when the file would close: the first of the claim closing unpaid, the investigation's end with a loss paid,
+    # or the claim's first payment
+    inv_end = cal.spread_business(r + length, u_day)
+    plan = np.full(n, never, dtype=np.int64)
+    for i in range(n):
+        rows = order[bounds[0, i]:bounds[1, i]]
+        first_pay = pd_[rows].min() if len(rows) else never
+        e2 = inv_end[i] if first_pay <= inv_end[i] else (cal.prev_business(first_pay - 1) if first_pay < never else never)
+        days = np.unique(np.r_[r[i], c1[rows], c2[rows]])
+        for t in days[(days >= r[i]) & (days < min(first_pay, e2))]:
+            if state(rows, t)[0]:
+                u = int(cal.spread_business(max(t + after[i], r[i] + 1), u_day[i]))
+                if u < e2 and state(rows, u)[0]:
+                    e2 = u
+                    break
+        plan[i] = e2
 
     # ---- who: an investigator at work that day who stays until the file closes
     who, closed = np.full(n, -1, dtype=np.int64), plan.copy()
     nxt = cal.next_business(r + 1)
-    never = np.iinfo(np.int64).max
     need = np.where(plan <= V, plan, never - 1)              # an open file needs someone still there at the valuation date
     for title in ("SIU Investigator", "Claims Manager"):
         pool = emp[emp.title == title].sort_values("emp", kind="stable")
@@ -454,8 +479,15 @@ def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd
         m = who < 0
         who[m] = mgr.emp.to_numpy()[np.clip(np.searchsorted(mgr.start.to_numpy(), r[m], side="right") - 1, 0, len(mgr) - 1)]
     done = closed <= V
+    # ---- how it ended: from the claim as it stood the day the file closed
+    names, cuts = np.array(list(SIU_UNPAID_OUTCOME), dtype=object), np.cumsum(list(SIU_UNPAID_OUTCOME.values()))
+    outcome = np.full(n, "", dtype=object)
+    for i in np.flatnonzero(done):
+        unpaid, paid, denied_part = state(order[bounds[0, i]:bounds[1, i]], closed[i])
+        outcome[i] = (names[min(np.searchsorted(cuts, u_outcome[i], side="right"), len(names) - 1)] if unpaid
+                      else SIU_PARTIAL if paid and denied_part and u_partial[i] < SIU_PARTIAL_DENIAL_P else SIU_CLEARED)
     out = pd.DataFrame(dict(claim=at, day=r, emp=who, reason=reason, closed=np.where(done, closed, NO_DAY),
-                            outcome=np.where(done, outcome, "")))
+                            outcome=outcome))
     return out.sort_values(["day", "claim"], kind="stable").reset_index(drop=True)
 
 

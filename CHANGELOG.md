@@ -109,6 +109,12 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
    are reserved only once a replacement is shown, the renewal review counts the drivers of the offer date, crashes
    with an excluded driver are denied at the desk, declined prospects come on top of the quotes offered, and eight
    smaller fixes.
+23. **Unreleased, An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/25)).** A
+   lease ends when it matures (handed back, extended a few months, or bought with cash or a loan) and a car bought
+   during a policy is leased only if new; a special investigation is decided on what the claim showed that day; the
+   catastrophe treaty is sized on the endorsements booked as well; the bulk reserve splits premium by what each
+   transaction changed; the real-data comparison reads each term's own plan and score and counts calendar years; and
+   the release summary gives the drivers of the period and the policies and drivers in force at its end.
 
 ### Releases
 
@@ -133,10 +139,69 @@ published files; it is given where the changelog recorded it.
 | [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
 | [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
 | [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
-| Unreleased | | | #23, #24 | 43,368 policies to 2026-12-31 | `7f6e97ef3d50d064` |
+| Unreleased | | | #23, #24, #25 | 43,368 policies to 2026-12-31 | `fc09dbeaaab67a7e` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
+
+## Unreleased: An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/25))
+
+An audit of the state after PR #24 (default run and seed 101; [docs/realism-audit-v1.1.16.md](docs/realism-audit-v1.1.16.md))
+found five medium issues and one lower one, mostly in how the generator or its analysis scripts reconstruct a past
+date; both books had passed every check. All are fixed. Figures are for the default run after these changes (content
+hash `fc09dbeaaab67a7e`): 30,199 claims, an overall loss ratio of 73.0%, 339 checks. `docs/review_response.md`
+("Audit of v1.1.16") answers each finding with before and after counts for both seeds, and says which change the
+accounts and which only a benchmark.
+
+- **Leases end.** A lease ran on for years past its last installment (251 leased cars insured more than a year past
+  it, one 1,761 days), and the lessor stayed the loss payee, with lease gap cover on the residual. Now, when a lease
+  matures, the car is handed back in its last weeks and replaced (about 62%), kept on a month-to-month extension of
+  one to six months and then handed back (8%), or bought for its residual value (30%; a little over half of buyers
+  with a new loan of 36 to 60 months at a used car's rate). A buyout is recorded at the next renewal, as a paid-off
+  loan is; a loss after it is settled with the owner and any new lender, never the lessor. The answer key dates each
+  end (`insured_vehicle_truth.lease_end`, `lease_end_date`). A car added to a policy is leased only if (nearly) new,
+  as a replacement already was (150 of 173 such leases had been on older cars); an opening-book lease still runs on
+  the extract's first day.
+- **Investigations decided on the day.** A partial denial was chosen from what the claim's features did by the
+  valuation date, so a feature opened months after the file closed could decide it (10 of 25). A file now closes at
+  the first of: the claim standing closed with nothing paid (a denial, withdrawal or prosecution can follow), the end
+  of the investigation once a loss has been paid, or the day before the first payment (the payment waits for the
+  file). Its outcome rests on the claim as it stood that day, and later evidence leaves it as it was.
+- **The catastrophe treaty's subject premium** counts the endorsements booked on the terms in force, each at its
+  full-term rate, as well as the terms' first premium ($0.6 to $0.8 million a year more; the 2026 layer is $5.2
+  million, was $5.1 million).
+- **The bulk reserve's coverage split.** A premium transaction was split between the coverage groups in the
+  proportions of its term's coverage premiums, so a collision-only change put part of its premium in injury and
+  property damage liability ($53,877 of $94,911 on 1,668 such endorsements). Each transaction is now split as it
+  changed each group (the exposure rows it wrote or returned), to the cent; about $1.1 million of earned premium moves
+  to physical damage, and the bulk reserve's total barely moves.
+- **The real-data comparison and the README figures** read each term's own payment plan and insurance score, not the
+  policy's latest (15,616 vehicle-terms had the wrong installment flag), and the validator's summary by plan and the
+  renewal rates by plan do too (the expiring term's). A missing score is its own band. Claim persistence and claim
+  cost are counted by calendar year (exposure split at January 1, claims by the accident's year), with a full-year
+  check beside the cost figures.
+- **Smaller.** A supplement's subrogation recovery is banked after the claim's own recovery, never before it (once
+  in seed 11, the deductible's pass-back fell after the valuation date while a supplement's recovery did not); the
+  validator no longer takes a cancellation for non-payment on the same day for a write-off's removal.
+- **The release summary** gives the drivers listed in the period (excluded drivers apart) and the policies in force
+  on the valuation date with the drivers then on them.
+- **Checks and tests.** `validate.py` adds a check (a car is insured on its lease only until the lease ends) and
+  changes five (the treaty's subject premium; an investigation's outcome replayed on its close date; a loan may begin
+  at a lease buyout; leases on any car bought during a policy are new; a non-payment cancellation is not a
+  removal): 339 in all.
+  `tests/test_audit_v1116.py` adds 18 tests and `tests/test_claim_files.py` two; the paired-renewal fixtures pick
+  the first of a list of seeds that holds all three of them.
+
+### Compatibility
+
+- `insured_vehicle_truth` gains `lease_end` and `lease_end_date`. No other table or column is added or removed.
+- `insured_vehicle.ownership` can turn from `Leased` to `Owned` or `Financed` at a renewal (a buyout), and a buyout
+  loan's `loan_start_date` is the buyout day.
+- `siu_referral`: more files stay open while nothing has been paid; outcomes follow the claim as it stood on
+  `closed_date`.
+- `reinsurance_treaty` (subject premium, retention, limit, premium), `reinsurance_cession` and `ibnr_estimate`
+  (earned premium by coverage group, and with it the estimates) change.
+- Every surrogate key and most figures change, as the random draws do.
 
 ## Unreleased: An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/24))
 
