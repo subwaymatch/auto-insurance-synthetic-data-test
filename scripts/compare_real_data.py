@@ -58,19 +58,21 @@ SYN_TABLES = {
         "vehicle_value": "vehicle_value", "violation_points": "rated_violation_points",
         "at_fault_accidents": "rated_at_fault_accidents", "cover_start": "coverage_start_date",
         "cover_end": "coverage_end_date", "earned_exposure": "earned_exposure", "earned_premium": "earned_premium"}),
+    # (the payment plan and insurance score can change from one term to the next: each term's own, not the policy's
+    # latest, which policy.payment_plan and policy.insurance_score hold)
     "term": ("policy_term", {
         "term_id": "policy_term_id", "effective": "effective_date", "expiration": "expiration_date",
-        "cancel_date": "cancel_date", "non_renewal_reason": "nonrenewal_reason"}),
+        "cancel_date": "cancel_date", "non_renewal_reason": "nonrenewal_reason", "payment_plan": "payment_plan",
+        "insurance_score": "insurance_score"}),
     "policy": ("policy", {
-        "policy_id": "policy_id", "distribution_channel": "distribution_channel", "payment_plan": "payment_plan",
-        "term_months": "term_months", "insurance_score": "insurance_score"}),
+        "policy_id": "policy_id", "distribution_channel": "distribution_channel", "term_months": "term_months"}),
     "location": ("location", {
         "location_id": "location_id", "region": "region", "liability_territory": "liability_territory"}),
     "driver": ("driver", {
         "driver_id": "driver_id", "policy_id": "policy_id", "birth_date": "date_of_birth",
         "licensed_date": "date_first_licensed", "added_date": "added_date", "removed_date": "removed_date"}),
     "claim": ("claim", {
-        "claim_id": "claim_id", "term_id": "policy_term_id", "vehicle_id": "insured_vehicle_id",
+        "claim_id": "claim_id", "term_id": "policy_term_id", "vehicle_id": "insured_vehicle_id", "loss_date": "loss_date",
         "claim_amount": "net_incurred_loss"}),
     "feature": ("claim_feature", {
         "claim_id": "claim_id", "coverage_code": "coverage_code", "coverage": "coverage", "net_incurred": "net_incurred_loss"}),
@@ -98,6 +100,12 @@ FACTOR_NAMES = {"age_band": "Driver age", "lic_band": "Years licensed", "vage_ba
 
 
 # ------------------------------------------------------------------------------------------------ loading
+def score_band(score: pd.Series) -> np.ndarray:
+    """The insurance score's band, "no score" where there is none (a no-hit), as plain strings."""
+    band = pd.cut(score, [-INF, 600, 700, 800, INF], labels=["<600", "600-699", "700-799", "800+"], right=False)
+    return band.astype("string").fillna("no score").to_numpy(dtype=object)
+
+
 def years_between(a: pd.Series, b: pd.Series) -> pd.Series:
     return (b - a).dt.days / 365.25
 
@@ -147,6 +155,25 @@ def load_real(folder: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     cars = bands(cars)
     types = pd.read_csv(folder / REAL_TYPES_FILE, sep=";")
     return d, cars, types
+
+
+def calendar_years(rf: pd.DataFrame, cl: pd.DataFrame, start: pd.Timestamp, valuation: pd.Timestamp) -> pd.DataFrame:
+    """One row per vehicle and calendar year: its car-years inside the extract, each exposure row split at January 1
+    (cover runs from coverage_start_date to the day before coverage_end_date), and its claims with a cost and their
+    cost, by the year of the accident (claim.loss_date). The car-years add up to the exposure table's earned exposure."""
+    a = pd.to_datetime(rf.cover_start).clip(lower=start).to_numpy()
+    x = pd.to_datetime(rf.cover_end).clip(upper=valuation + pd.Timedelta(days=1)).to_numpy()
+    parts = []
+    for y in range(start.year, valuation.year + 1):
+        lo, hi = np.datetime64(f"{y}-01-01"), np.datetime64(f"{y + 1}-01-01")
+        days = (np.minimum(x, hi) - np.maximum(a, lo)).astype("timedelta64[D]").astype(np.int64).clip(0)
+        on = days > 0
+        parts.append(pd.DataFrame({"vehicle_id": rf.vehicle_id.to_numpy()[on], "year": y, "expo": days[on] / 365.25}))
+    cy = pd.concat(parts).groupby(["vehicle_id", "year"]).expo.sum()
+    c = cl[cl.has_cost].assign(year=pd.to_datetime(cl.loss_date[cl.has_cost]).dt.year)
+    lost = c.groupby(["vehicle_id", "year"]).agg(claims=("claim_id", "size"), cost=("claim_amount", "sum"))
+    out = pd.concat([cy, lost], axis=1).fillna({"claims": 0, "cost": 0.0, "expo": 0.0}).reset_index()
+    return out.astype({"claims": int})
 
 
 def load_synthetic(folder: Path) -> tuple[pd.DataFrame, dict]:
@@ -202,8 +229,7 @@ def load_synthetic(folder: Path) -> tuple[pd.DataFrame, dict]:
     s["channel"] = s.distribution_channel.map(SYN_VALUES["channel"])
     s["tenure"] = s.tenure_years
     # US rating fields the real data has no counterpart for, used in a second synthetic model
-    s["score_band"] = pd.cut(s.insurance_score, [-INF, 600, 700, 800, INF], labels=["<600", "600-699", "700-799", "800+"],
-                             right=False).astype(str).replace("nan", "no score")
+    s["score_band"] = score_band(s.insurance_score)
     s["points_band"] = pd.cut(s.violation_points, [-INF, 1, 3, INF], labels=["0", "1-2", "3+"], right=False).astype(str)
     s["accidents_band"] = np.minimum(s.at_fault_accidents, 2).astype(int).astype(str)
     s["territory"] = s.liability_territory
@@ -226,7 +252,9 @@ def load_synthetic(folder: Path) -> tuple[pd.DataFrame, dict]:
         s = s.merge(rt.groupby(key).expected_loss.sum().rename("true_el"), left_on=key, right_index=True, how="left")
         s["true_el"] = s.true_el / s.expo
     s = bands(s)
-    extra = {"summary": summary, "terms": terms, "claims": cl, "features": features, "drivers": drv, "risk_rows": len(rf)}
+    cal_years = calendar_years(rf, cl, pd.Timestamp(summary["start"]), pd.Timestamp(summary["valuation"]))
+    extra = {"summary": summary, "terms": terms, "claims": cl, "features": features, "drivers": drv, "risk_rows": len(rf),
+             "calendar": cal_years}
     if "renewal_offer" in tabs:                      # every renewal offered, declined ones included
         o = tabs["renewal_offer"]
         pct = np.where(o.expiring_premium > 0, (o.renewal_premium / o.expiring_premium.where(o.expiring_premium > 0) - 1) * 100, np.nan)
@@ -385,7 +413,8 @@ def report(real_all: pd.DataFrame, real: pd.DataFrame, types: pd.DataFrame, syn:
     nxt = r.groupby("ID")[["claims", "expo", "Date_last_renewal"]].shift(-1)
     pr = r.assign(n_claims=nxt.claims, n_expo=nxt.expo)[(r.expo >= 0.99) & nxt.expo.gt(0)
                                                          & (nxt.Date_last_renewal <= REAL_MATURE_END)]
-    sv = syn.groupby(["vehicle_id", "year"]).agg(claims=("claims", "sum"), expo=("expo", "sum")).reset_index()
+    # (synthetic: each vehicle's calendar years, its exposure split at January 1 and its claims by the accident's year)
+    sv = extra["calendar"][["vehicle_id", "year", "claims", "expo"]]
     sv_next = sv.assign(year=sv.year - 1).rename(columns={"claims": "n_claims", "expo": "n_expo"})
     ps = sv.merge(sv_next, on=["vehicle_id", "year"])
     ps = ps[(ps.expo >= 0.9) & (ps.n_expo > 0) & (ps.year >= start.year)]
@@ -401,7 +430,7 @@ def report(real_all: pd.DataFrame, real: pd.DataFrame, types: pd.DataFrame, syn:
     print("  spread, P(2+ | 1+) and persistence; treat those three real figures as artifacts, not benchmarks.")
 
     # [4] severity ---------------------------------------------------------------------------------------
-    section(4, "Severity shape (annual claim cost of vehicle-years with a claim; levels are not comparable)")
+    section(4, "Severity shape (claim cost of a vehicle's year with a claim; levels are not comparable)")
     def shape(cost: np.ndarray) -> list[str]:
         cost = np.sort(cost)
         p50, p90, p99 = np.quantile(cost, [0.5, 0.9, 0.99])
@@ -410,13 +439,22 @@ def report(real_all: pd.DataFrame, real: pd.DataFrame, types: pd.DataFrame, syn:
         return [f"{len(cost):,}", f"{cost.mean():,.0f}", f"{p50:,.0f}", f"{cost.std() / cost.mean():.2f}", f"{p90 / p50:.1f}",
                 f"{p99 / p50:.1f}", fmt_pct(top1), fmt_pct(top10)]
     hdr = ["Book", "Rows", "Mean", "Median", "CV", "p90/p50", "p99/p50", "Top 1% share", "Top 10% share"]
-    rows = [["Real (EUR)"] + shape(mature.cost[mature.claims > 0].to_numpy()),
-            ["Synthetic (USD)"] + shape(syn.cost[syn.claims > 0].to_numpy())]
+    # synthetic: a vehicle's calendar year (its claims by the accident's year), the grain closest to a real annual
+    # period; and, as a check on partial years, only years the vehicle was insured throughout on both sides
+    cy = extra["calendar"]
+    full_cy = cy[cy.expo >= 0.99]
+    rows = [["Real (EUR, annual periods)"] + shape(mature.cost[mature.claims > 0].to_numpy()),
+            ["Synthetic (USD, calendar years)"] + shape(cy.cost[cy.claims > 0].to_numpy()),
+            ["Real, full-year periods only"] + shape(mature.cost[(mature.claims > 0) & (mature.expo >= 0.99)].to_numpy()),
+            ["Synthetic, full calendar years only"] + shape(full_cy.cost[full_cy.claims > 0].to_numpy())]
     c = extra["claims"]
     rows.append(["Synthetic, per claim"] + shape(c.loc[c.has_cost, "claim_amount"].to_numpy()))
     rows.append(["Real, per claim (row avg)"] + shape((mature.cost / mature.claims)[mature.claims > 0].to_numpy()))
     print(table(rows, hdr))
     print("  CV = standard deviation / mean. 'Top 1% share' = share of all cost from the costliest 1% of rows.")
+    print("  A synthetic vehicle-term (six or twelve months) is not an annual period: the synthetic rows are calendar years.")
+    print("  Full-year rows leave out the years a car was destroyed or stolen (its cover ends with the loss), so most total")
+    print("  losses: the synthetic full-year figures run lower for that reason, not for the grain.")
 
     # [5] premium and loss ratio -------------------------------------------------------------------------
     section(5, "Premium dispersion and loss ratio")

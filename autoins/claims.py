@@ -834,6 +834,8 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     first_ = lambda x: pd.Series(x).groupby(occ_).transform("first").to_numpy()
     sub_day = cal.spread_business(anchor + first_(lag), first_(u_sub))
     supp_sub_day = cal.spread_business(supp_day + lag, u_sub)
+    # (a supplement's share comes after the claim's own recovery, never ahead of it: the deductible goes back with that)
+    supp_sub_day = np.where(sub_main > 0, np.maximum(supp_sub_day, cal._offset(sub_day, 1)), supp_sub_day)
     # The insured's deductible comes back with the collision recovery, in the same share (truth.simulate: ded_back;
     # 215 ILCS 5/143b): the other insurer's payment is banked gross, with the feature's first recovery, and the
     # company pays the deductible share on to the insured that day (DEDUCTIBLE_REIMBURSEMENT), on top of the

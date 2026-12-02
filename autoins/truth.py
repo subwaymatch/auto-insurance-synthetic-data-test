@@ -209,6 +209,10 @@ def car_value(v, V, day, cal: Calendar, level_day=None, off: int = 0, history: b
 
 # ---------------------------------------------------------------------------- loans, leases and gap cover
 NO_LOAN = -10 ** 9          # the loan start of a car bought without one
+# how a car's lease ended (the vehicle column lease_end; simulate._lease_ends): not yet (or no lease), handed back
+# at its end, extended and then handed back, bought with cash, bought with a new loan
+LEASE_RUNNING, LEASE_RETURNED, LEASE_EXTENDED, LEASE_BOUGHT, LEASE_BOUGHT_LOAN = range(5)
+LEASE_END_LABELS = ["", "Returned", "Extended and Returned", "Purchased", "Purchased with a Loan"]
 
 
 def amortized_balance(amount, apr, term_months, months_paid, balloon=0.0) -> np.ndarray:

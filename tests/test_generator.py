@@ -568,8 +568,8 @@ class GeneratorTest(unittest.TestCase):
         wrong: a plate shared by two cars, a financed car with no lienholder, a payoff sent to another lender, a payoff
         above the loan's balance, gap cover on a row without collision, an odometer too high for the car's age, a
         mailing ZIP code outside the area."""
-        names = ("policy", "insured_vehicle", "exposure", "location", "vendor", "vehicle_model_year", "claim", "claim_feature",
-                 "claim_payment")
+        names = ("policy", "policy_term", "insured_vehicle", "exposure", "location", "vendor", "vehicle_model_year", "claim",
+                 "claim_feature", "claim_payment")
         t = {n: self.read(n) for n in names}
         key = pd.read_csv(self.root / "a" / "answer_key" / "insured_vehicle_truth.csv")
 
@@ -1737,7 +1737,10 @@ class PairedRenewalTest(unittest.TestCase):
     renewal taken is written and billed as offered, its telematics discount included, whichever day after the renewal
     date the claim is reported, and its enrollment ends with the renewal."""
 
-    SEED = 9        # (a book with all three fixtures, each rare in 3,000 policies: FIXTURE_SEED has no retained wreck)
+    # the book: the first of these seeds whose 3,000 policies hold all three fixtures (each is rare, so a change to the
+    # generator's draws can leave a given seed without one)
+    SEEDS = (9, 6, 11, 12, 13, 14, 15, 16, 17, 18)
+    SEED = SEEDS[0]
 
     @classmethod
     def book(cls, notice=None, force=None):
@@ -1749,10 +1752,10 @@ class PairedRenewalTest(unittest.TestCase):
             T, _ = tables.build(cfg, ref, pop, res, claims.develop(cfg, ref, res))
         return res, T, ref.cal
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        res, T, cal = cls.book()
-        cls.date = lambda _, d: str(cal.start + np.timedelta64(int(d), "D"))
+    @staticmethod
+    def fixtures(res):
+        """(the retained wreck, the last-car cancellation lost before the offer, the one in the telematics program lost
+        after it), or None if the book lacks one."""
         occ, feat, off, terms = res.occ, res.feat, res.offers, res.terms
         v, p = res.sim.st.v, res.sim.st.p
         n_veh = pd.Series(v["pol"]).value_counts()
@@ -1761,8 +1764,6 @@ class PairedRenewalTest(unittest.TestCase):
         w = occ[occ.occ.isin(feat.occ[kept])].merge(off, left_on=["pol", "term"], right_on=["pol", "exp_term"])
         w = w[(w.day < w.offer_day) & (w.report_day < w.offer_day) & (w.outcome == "Renewed")
               & (n_veh.reindex(w.pol).to_numpy() == 1) & (p["pay_plan"][w.pol] == 0)]
-        assert len(w), "no retained wreck to move"
-        cls.w = w.iloc[0]
         # last-car cancellations reported between the offer and the renewal date: one lost before the offer, and one in
         # the telematics program lost after it
         c = terms[(terms.cancel_reason == "Insured Request") & (terms.cancel_known > terms.cancel_day)].drop(columns="offer_day")
@@ -1771,10 +1772,23 @@ class PairedRenewalTest(unittest.TestCase):
         enrol, scored = res.tele["enrol"], res.tele["scores"]
         # (in the program on the offer day: enrolled before it, and the car scored for the renewal on it)
         in_prog = c.apply(lambda r: bool(((enrol.pol == r.pol) & (enrol.start < r.offer_day)).any()
-                                         and ((scored.pol == r.pol) & (scored.e == r.offer_day)).any()), axis=1).to_numpy()
+                                         and ((scored.pol == r.pol) & (scored.e == r.offer_day)).any()), axis=1).to_numpy() \
+            if len(c) else np.zeros(0, dtype=bool)
         before, after = c[c.cancel_day <= c.offer_day], c[(c.cancel_day > c.offer_day) & in_prog]
-        assert len(before) and len(after), "no last-car cancellation to move"
-        cls.c, cls.d = before.iloc[0], after.iloc[0]
+        return (w.iloc[0], before.iloc[0], after.iloc[0]) if len(w) and len(before) and len(after) else None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        for seed in cls.SEEDS:
+            cls.SEED = seed
+            res, T, cal = cls.book()
+            found = cls.fixtures(res)
+            if found is not None:
+                break
+        assert found is not None, "no book with a retained wreck and both last-car cancellations to move"
+        cls.date = lambda _, d: str(cal.start + np.timedelta64(int(d), "D"))
+        v = res.sim.st.v
+        cls.w, cls.c, cls.d = found
         car_of = lambda pol: int(np.flatnonzero(v["pol"] == pol)[0])
         cls.c_veh, cls.c_loss = car_of(cls.c.pol), int(cls.c.cancel_day) - 1
         cls.d_veh, cls.d_loss = car_of(cls.d.pol), int(cls.d.cancel_day) - 1

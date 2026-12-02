@@ -55,7 +55,7 @@ business is accidental; vehicle symbols are this dataset's own scales.
 | Named competitors, advertising and marketing spend | Quotes and new business follow an assumed season and one market rate level; nothing explains them further | Marketing systems |
 | Exclusions added or lifted mid-term; street addresses | About 2% of policies list an excluded household member (`driver.driver_status`), written with the policy (on the opening book, with the term in force on 1 January 2022, before it was rated) and kept for its life; a driver who joins later is always rated. A crash with an excluded driver at the wheel is denied at the desk and closed within weeks; a coverage dispute that runs on is not modeled. A policy has a mailing ZIP code (`policy.mailing_zip_code`, another ZIP than the garaging one for about 3%), but no street address | Policy systems |
 | Custom equipment cover; owner-retained salvage under uninsured motorist property damage | Uninsured motorist property damage (`UMPD`) and loan/lease gap (`GAP`) are sold at assumed take-up rates; gap is a flat 6% load on the car's collision and comprehensive premiums and does not cover the deductible | Policy systems |
-| Recovery reserves; proven fraud; secondary diagnoses, procedure codes and medical bills | No fraud is planted: a claim referred to the special investigations unit is generated like any other, and an investigation's outcome (`siu_referral`) is a label consistent with how the claim's features ended, so nothing in the data predicts it. An injured person has one principal ICD-10-CM diagnosis and body part, from a short list; amounts follow `injury_type`, not the code | Claim systems; Medicare reporting |
+| Recovery reserves; proven fraud; secondary diagnoses, procedure codes and medical bills | No fraud is planted: a claim referred to the special investigations unit is generated like any other, and an investigation's outcome (`siu_referral`) is a label consistent with what the claim's features showed on the day the file closed (nothing later changes it), so nothing in the data predicts it. An injured person has one principal ICD-10-CM diagnosis and body part, from a short list; amounts follow `injury_type`, not the code | Claim systems; Medicare reporting |
 | Adjuster notes; reassignments for workload or between offices | `claim_assignment` and `claim_status_history` record who held each claim and each feature's status changes, but a file changes hands only when a desk falls vacant or is filled, and the history stops at the claim's close | Claim systems |
 | Quote revisions and declines in full | Quotes keep their versions and underwriting's declines, at assumed rates: three quotes in ten are revised, one change at a time, and about 4% are declined. An earlier version is priced from the last one with the plan's factors, not re-rated from the household, and the competitor's premium moves only with a change of limit, cars or drivers, by an assumed spread around the company's own move; deductibles and physical damage cover are never revised; declines are prospects of their own (underwriting reviews a prospect before a policy can be bound), drawn and rated as the other prospects are, and the driving record or the car behind a decline is not published. There is no referral queue and no quote still open at the valuation date; a renewal has one offer (`renewal_offer`) and at most one revision after a household change | Rating and policy systems |
 | Trip-level telematics data | Only per-period summaries and scores | Telematics vendors |
@@ -261,7 +261,10 @@ Those synthetic figures are plausible but unverified.
   leased car names its lienholder (`insured_vehicle.lienholder_vendor_id`) and carries a loan or lease with
   assumed terms (term, rate, loan-to-value; the answer key has them); a total loss pays the lender the
   amortized balance on the loss date. The vehicle table shows only each car's latest ownership, and a loan
-  is recorded as paid off at the first renewal after its last installment. Vendors are
+  is recorded as paid off at the first renewal after its last installment. A lease ends when it matures: the car
+  is handed back and replaced, kept a few months on an extension, or bought (with cash or a new loan), in assumed
+  shares; a buyout is recorded at the next renewal, and the answer key's `insured_vehicle_truth.lease_end` dates
+  each end (a buyout loan replaces the lease's terms there, so only the latest contract's are kept). Vendors are
   fictional and their shares of the work are assumed. None of this changes an amount or a date.
 - Injury settlements are rounded to negotiated-looking figures by an assumed rule.
 
@@ -359,24 +362,24 @@ Those synthetic figures are plausible but unverified.
   salvage and subrogation come off collision and comprehensive payments. They are taken off here, because
   insurers report recoveries as negative paid losses and because Verisk's own report on the same data shows
   collision severity before recoveries about a quarter higher, with recoveries of that size (see the
-  README). On that reading collision severity is 0.90 times national in the default run (0.89 to 0.94
-  across five seeds), frequency 1.31 times, and premiums per insured car 14% below Illinois' for collision,
-  7% below for comprehensive and 4% above for liability. If the table is in fact before recoveries,
+  README). On that reading collision severity is 0.92 times national in the default run (0.92 to 0.98
+  across five seeds), frequency 1.36 times, and premiums per insured car 12% below Illinois' for collision,
+  6% below for comprehensive and 5% above for liability. If the table is in fact before recoveries,
   physical damage payments here are about a quarter too high against it, and Illinois' premiums could not then be matched
   at industry loss ratios. The sources do not settle it.
-- **Collision claims are frequent and often total losses.** Collision frequency runs 33% above
-  national on the like-for-like comparison in the default run (29% to 38% across five seeds; an urban
-  book), in the upper half of the band `validate.py` allows. About 32% of paid collision claims are total
-  losses, and 28% of paid collision and comprehensive claims with glass left out, against 22% to 23% of
-  all appraisals nationally (CCC); 80% of total losses are on cars seven or more model years old (CCC:
-  72%), and the average car written off is worth about $10,500 (CCC: $13,400 to $13,700). CCC also counts
+- **Collision claims are frequent and often total losses.** Collision frequency runs 36% above
+  national on the like-for-like comparison in the default run (28% to 36% across five seeds; an urban
+  book), in the upper half of the band `validate.py` allows. About 33% of paid collision claims are total
+  losses, and 29% of paid collision and comprehensive claims with glass left out, against 22% to 23% of
+  all appraisals nationally (CCC); 79% of total losses are on cars seven or more model years old (CCC:
+  72%), and the average car written off is worth about $11,000 (CCC: $13,400 to $13,700). CCC also counts
   appraisals that are not paid and third-party ones, which are more often repairable, so part of the gap
   is definition; the rest is the damage model, in which an old car totals more easily than real ones seem
   to (see [benchmarks.md](benchmarks.md)).
-- **Claim luck is real.** A year of this book has about 200 to 280 paid bodily injury claims, and one
-  standard deviation of their total is 1.6 to 2.5 loss-ratio points. In the default run each full year
-  comes within 7% of its expected loss ratio, without catastrophes (2023: 80.0% against 74.4%; 2025: 60.6%
-  against 63.6%); across five seeds a year's actual runs 0.91 to 1.07 times its expected. Other seeds and
+- **Claim luck is real.** A year of this book has about 180 to 300 paid bodily injury claims, and one
+  standard deviation of their total is 1.5 to 2.5 loss-ratio points. In the default run each full year
+  comes within 8% of its expected loss ratio, without catastrophes (2022: 88.6% against 82.1%; 2025: 59.5%
+  against 64.6%); across five seeds a year's actual runs 0.92 to 1.08 times its expected. Other seeds and
   sizes give other years their luck; `validate.py` holds each year's actual, without catastrophes, to 0.85
   to 1.15 times its expected.
 - **The last year is immature.** 2026 is the least developed year: young injury claims are reserved low,

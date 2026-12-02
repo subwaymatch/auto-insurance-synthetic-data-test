@@ -180,8 +180,9 @@ def main() -> None:
     below = ia.quoted_annual_premium < ia.competitor_annual_premium
     p("quotes", f"independent-agent quotes below the best competitor bind {(ia.bound[below] == 'Y').mean():.0%}, "
       f"above {(ia.bound[~below] == 'Y').mean():.0%}")
-    sc_ = j.policy_id.map(pol.set_index("policy_id").insurance_score)
-    band = pd.cut(sc_, [0, 600, 700, 800, 1000], right=False, labels=["<600", "600-699", "700-799", "800+"]).astype(str).replace("nan", "no score")
+    sc_ = j.policy_term_id.map(term.set_index("policy_term_id").insurance_score)          # (each term's own score)
+    band = pd.cut(sc_, [0, 600, 700, 800, 1000], right=False, labels=["<600", "600-699", "700-799", "800+"]) \
+        .astype("string").fillna("no score").to_numpy(dtype=object)
     g = j.groupby(band)
     prem_cy = g.earned_premium.sum() / g.earned_exposure.sum()
     p("insurance score", "; ".join(f"{b}: ${prem_cy[b]:,.0f} per car-year, expected {elr(j[band == b]):.0%}" for b in prem_cy.index))
@@ -203,9 +204,10 @@ def operations(out: Path) -> None:
         p(k, f"filed {list(d['factors'].values())}; indicated {[round(v / base, 3) for v in ind.values()]}")
 
     print("SEGMENTS (expected loss ratio from the answer key; actual in brackets)")
+    # (the payment plan is each term's own: it can change at a renewal, and policy.payment_plan is only the latest)
     j = ex.merge(truth[["exposure_id", "expected_loss_total"]], on="exposure_id").merge(
-        term[["policy_term_id", "business_type"]], on="policy_term_id").merge(
-        pol[["policy_id", "distribution_channel", "payment_plan", "agency_id", "homeowner", "multi_policy", "prior_insurance"]], on="policy_id")
+        term[["policy_term_id", "business_type", "payment_plan"]], on="policy_term_id").merge(
+        pol[["policy_id", "distribution_channel", "agency_id", "homeowner", "multi_policy", "prior_insurance"]], on="policy_id")
     inside = clm[clm.loss_date >= "2022-01-01"]           # accidents in the extract, against the exposure it earns
     j["loss"] = inside.groupby("exposure_id").net_incurred_loss.sum().reindex(j.exposure_id).fillna(0).to_numpy()
     j["tenure"] = pd.cut(j.tenure_years, [-1, 0.01, 1, 3, 6, 100], labels=["new", "up to 1 year", "1 to 3", "3 to 6", "6 or more"])
@@ -228,9 +230,10 @@ def operations(out: Path) -> None:
         expo = (np.clip(life, a_, b_) - a_).clip(lower=0).sum() / 365.25
         early.append(f"days {a_}-{b_}: {((c.d >= a_) & (c.d < b_)).sum() / expo * 100:.1f}")
     p("claims per 100 policy-years since a new policy began", "; ".join(early))
+    # (grouped by the plan the customer was on: the expiring term's)
     o = offers[(offers.underwriting_decision == "Renew") & offers.outcome.isin(["Renewed", "Insured Did Not Renew"])].merge(
-        pol[["policy_id", "distribution_channel", "payment_plan"]], on="policy_id").merge(
-        term[["policy_term_id", "term_number"]], left_on="expiring_policy_term_id", right_on="policy_term_id")
+        pol[["policy_id", "distribution_channel"]], on="policy_id").merge(
+        term[["policy_term_id", "term_number", "payment_plan"]], left_on="expiring_policy_term_id", right_on="policy_term_id")
     o["kept"] = o.outcome == "Renewed"
     pol_term = pol.set_index("policy_id").term_months.reindex(o.policy_id).to_numpy()
     p("renewal rate by channel", (o.groupby("distribution_channel").kept.mean() * 100).round(1).to_dict())

@@ -4,11 +4,111 @@ An outside reviewer (another AI coding assistant) has reviewed the generator thr
 realism audit followed on 20 November 2026, two further realism audits on 22 November 2026, follow-up checks
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
 v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026,
-one of v1.1.13 on 29 November, one of v1.1.14 on 30 November and one of v1.1.15 on 1 December. The newest is answered
-first, then the earlier ones in reverse order: the audits of v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
+one of v1.1.13 on 29 November, one of v1.1.14 on 30 November, one of v1.1.15 on 1 December and one of v1.1.16 on
+2 December. The newest is answered first, then the earlier ones in reverse order: the audits of v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of v1.1.16 (2 December 2026)
+
+An audit of `main` after PR #24 (`3aa2fcf`, called v1.1.16; report in
+[realism-audit-v1.1.16.md](realism-audit-v1.1.16.md)) rebuilt the default run (content hash `7f6e97ef3d50d064`,
+matching byte for byte) and seed 101 (`f6c43c713f57780c`); both passed all 338 checks. It reported five medium
+findings and one lower one, mostly about how the generator or its analysis scripts reconstruct a past date. Every
+finding reproduces exactly on both books, and all six are **confirmed and fixed**. As the audit asked, the response
+keeps apart what changes the accounts and what changes only a benchmark: findings 1 and 6 are in the analysis
+scripts (no table changes); 2 and 3 change records (vehicles, claims, investigations); 4 and 5 change the
+reinsurance and bulk reserve figures, and with them the ledger's ceded premium and bulk reserve, but not the premium
+written and earned or the losses. "After" figures are from
+the default run after these changes (content hash `fc09dbeaaab67a7e`) and seed 101 (`f638c4d2489a009f`); both pass all 339
+checks, as do seeds 7, 11, 23 and 42.
+
+| # | Finding | What it changes | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|---|
+| 1 | The real-data comparison, the README figures and the validator's summary read a policy's latest payment plan and score for every past term: vehicle-terms with the wrong installment flag; with the wrong score band | Benchmarks only | 15,616 and 23,114; 15,422 and 23,586 | 0 and 0; 0 and 0 |
+| 2 | Leases run on past maturity: leased cars insured more than one year past it (two years; longest); leases begun on an extra car more than a model year old | Vehicle, exposure and claim records | 251 (87; 1,761 days), 150 of 173; 244 (86; 1,739 days), 142 of 162 | 0 (0; 321 days), 0 of 21; 0 (0; 333 days), 0 of 24 |
+| 3 | Partial denials with no feature standing closed unpaid on the day the file closed | Investigation labels | 10 of 25; 6 of 17 | 0 of 9; 0 of 8 |
+| 4 | Catastrophe treaty subject premium leaving out booked endorsements (XOL-2026: subject premium; limit) | Treaty retention, limit, premium and its split between companies | $50.77 million, $5.10 million; $50.51 million, $5.10 million | $51.85 million, $5.20 million; $50.95 million, $5.10 million |
+| 5 | Physical-damage-only endorsements: premium split outside physical damage in the bulk reserve's earned premium | The coverage groups' earned premium and bulk reserve | $53,877 of $94,911 on 1,668 endorsements; $50,541 of $89,193 on 1,617 | $0 on 1,680 such endorsements; $0 on 1,690 |
+| 6 | Claims with a cost put in another year by the term-start key in the persistence benchmark | Benchmarks only | 8,379 of 26,585; 8,463 of 26,918 | 0 (calendar years); 0 |
+
+**1. Each term's own plan and score in the analyses.** Confirmed. `scripts/compare_real_data.py` joins the payment
+plan and insurance score of each vehicle-term's own policy term (`policy_term`), keeping the channel on `policy`,
+where it does not change; `scripts/readme_figures.py` does the same for its segment figures and the score bands, and
+groups renewal offers by the expiring term's plan; the validator's expected loss ratio by plan reads each row's term.
+A missing score is its own band ("no score": the pinned pandas left `astype(str).replace("nan", ...)` blank, so
+no-hit scores had dropped out of the README's score figures). On the default run the shared-factor model's
+installment relativity is 1.10 and its held-out Gini 0.085 (the audit found, on its book, 1.066 becoming 1.074 and
+0.0869 becoming 0.0868: the benchmark gap stands). A test checks every vehicle-term's flag and band against its own
+term, and that some earlier terms differ from their policy's latest.
+
+**2. Leases end.** Confirmed. A maturing lease is decided when the term it falls in is scheduled (by the term's end,
+the renewal day included): the car is handed back in the lease's last weeks and replaced (62%), extended month to
+month for one to six months and then handed back (8%), or bought for its residual value (30%; 55% of buyers with a
+new loan of 36 to 60 months at a used car's rate). These shares are assumed; industry reports put buyouts near a
+third of maturities while used-car values ran above residuals. A buyout is recorded at the first renewal on or after
+it, as a paid-off loan is (a car can show `Leased` until then; the validator checks that no term began after the
+buyout while it does); a loss after the buyout is settled with the owner, or with the new lender for what the loan
+then owes, never with the lessor, and a total loss records the buyout at once. A trade-in or sale of a leased car is
+its hand-back. The answer key dates each end (`insured_vehicle_truth.lease_end`: `Returned`, `Extended and
+Returned`, `Extended` for an extension running at the valuation date or cut short by a loss, `Purchased`,
+`Purchased with a Loan`; `lease_end_date`), and a buyout loan replaces the lease's terms in the loan columns: as the
+audit noted, no earlier settlement depends on them, since a total loss ends the car or pays the lease off. A car added
+to a policy draws its ownership as a replacement does (leased only if it is no more than a model year old), and an
+opening-book lease is drawn to run at least into the extract's first day (69 had ended in the months before it).
+The leased cars still insured past their end on the new default run are extensions (at most six months) and buyouts
+awaiting the next renewal (the longest 321 days). `validate.py` checks each lease's cover against its end, and tests
+take a collision before and after a buyout, an extension to its end and an early trade-in.
+
+**3. Investigations decided on the day.** Confirmed, with the audit's second option: the decision waits for
+support. A file closes at the first of: a few days after the claim stands closed with no loss paid (a denial, a
+withdrawal or a referral to the prosecutor can follow); the end of the investigation, if a loss has been paid by then;
+or, if not, the business day before the claim's first loss payment, which waits for the file to be cleared. Its
+outcome is drawn from the claim as it stood on the day it closed (each feature's status history and the loss it had
+paid by then), including when an investigator leaving closes it early. The random draws are one row per referral, so
+appending later referrals leaves the earlier ones' draws alone. The audit's fixture is a test: 100 referrals seen at
+day 399 and again at day 700 with a bodily injury feature added from day 400 keep the same investigators, close days
+and outcomes, with an investigator who leaves before some decisions. `validate.py` replays each outcome from
+`claim_status_history` and `claim_payment` on its close date. More files are open at the valuation date (6 on the
+default run, 11 on seed 101) because a claim with nothing paid keeps its file open.
+
+**4. The treaty's subject premium.** Confirmed: the treaty is now sized on the premium in force as booked, as its
+name says. Each endorsement booked by the day before the treaty incepts, on a term then in force, counts at its
+full-term rate (its written premium times the term's days over the days left from its effective date), annualized
+with the term's own premium; the same booking guard and cancelled-term rule apply to both. On the audited books the
+new formula gives the audit's own revised figures exactly (default XOL-2023 $35.709 million, retention $890,000,
+limit $3.6 million; XOL-2026 $51.586 million, limit $5.2 million; seed 101 XOL-2025 $46.539 million, retention $1.2
+million, limit $4.7 million). Tests cover a car added, a removal booked after the cutoff, a six-month term, a cancelled
+term, a renewal booked ahead and a backdated change; the validator recomputes each treaty's figure.
+
+**5. The bulk reserve's coverage split.** Confirmed. Each premium transaction is split by what it changed in each
+coverage group, on the same timing basis as `tables._transactions`: new business and renewals by the exposure rows
+that begin with the term; an endorsement by the rows starting on its effective date less those ending on it, for the
+rest of the term; a cancellation by the rows ending on its date (unless an endorsement that day returned them); a
+non-payment lapse and its reinstatement by the rows in force that day. A waived amount comes off the groups in
+proportion to their size, so an endorsement that moves premium between groups keeps its legs even when it writes
+nothing in all; the legs add up to the written premium to the cent. The few transactions the rows do not reproduce
+(about 120 a run: renewals issued with a car later found written off before they began, the adjustments back to
+their start, and a few cancellations on the day of another change) keep the old proportional split. On the default run about $1.1 million of earned premium moves to
+physical damage (injury $0.7 million less, property damage liability $0.4 million less); because the a priori loss
+ratio is a Cape Cod ratio of each group's own experience, the carried bulk reserve moves by only $6,300 in all.
+
+**6. Calendar years in the comparison.** Confirmed. Claim persistence is counted on each vehicle's calendar years:
+its exposure split at January 1 (car-years conserved exactly), its claims by the accident's year. The severity table
+shows the vehicle-calendar-year costs and, as a check on partial years, only years insured throughout on both sides
+(those leave out the year a car was destroyed or stolen, and so most total losses). The term-start tables keep their
+label ("period start year"). On the default run: 94,129 persistence pairs, a ratio of 1.24 after a claim; the
+costliest 1% of vehicle-years with a claim hold 19.5% of cost. A test takes a July-to-June term with a March claim
+and a December loss.
+
+**Also.** A supplement's subrogation recovery could be banked before the claim's own recovery, and when the latter
+(which passes the deductible back) fell after the valuation date the extract showed a recovery with no pass-back
+(once, on seed 11): a supplement's share now follows the claim's own recovery. The validator no longer takes a
+cancellation for non-payment on the same day for a written-off car's removal (once each on seeds 101 and 42: billing
+cancels on the day a cancellation takes effect, whatever else happens that day). And, at the
+owner's request, the GitHub release summary now gives the drivers listed in the period and the policies in force on
+the valuation date with the drivers then on them.
 
 ## Audit of v1.1.15 (1 December 2026)
 

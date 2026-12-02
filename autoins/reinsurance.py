@@ -125,18 +125,29 @@ def cancelled_by(tx: pd.DataFrame, booked: np.ndarray, d: int) -> np.ndarray:
 
 def in_force_premium(P: Periods, T: dict, days) -> np.ndarray:
     """[day, company]: the annual premium, in cents, of the terms in force at the end of each of `days` as the books
-    stood then: new business and renewals booked and not expired, less the terms then standing cancelled
-    (cancelled_by: a reinstated term counts again)."""
+    stood then, at the rates then booked: each term's new business or renewal premium and every endorsement booked on
+    it by then, at its full-term rate (an endorsement writes its change only for what is left of the term: its premium
+    times the term's days over the days left from its effective date), annualized (12 / the policy's term months);
+    the terms booked and not expired, less those then standing cancelled (cancelled_by: a reinstated term counts
+    again)."""
     tx, pol = T["premium_transaction"], T["policy"]
     eff = P.day(tx.effective_date)
     booked = accounting_day(eff, P.day(tx.processed_date))
-    exp = P.day(T["policy_term"].set_index("policy_term_id").expiration_date.reindex(tx.policy_term_id))
+    terms = T["policy_term"].set_index("policy_term_id")
+    exp = P.day(terms.expiration_date.reindex(tx.policy_term_id))
+    s0 = P.day(terms.effective_date.reindex(tx.policy_term_id))
     kind = tx.transaction_type.to_numpy()
     months = pd.Series(pol.term_months.to_numpy(), index=pol.policy_id.to_numpy()).reindex(tx.policy_id).to_numpy()
-    annual = _cents(tx.written_premium) * 12 / months
-    tc, first, nc = reserving.company_index(T, tx.policy_term_id), np.isin(kind, ["New Business", "Renewal"]), len(reserving.companies(T))
-    return np.stack([np.round(np.bincount(tc[on], annual[on], nc)).astype(np.int64)
-                     for on in (first & (booked <= d) & (exp > d) & ~cancelled_by(tx, booked, d) for d in days)])
+    first, change = np.isin(kind, ["New Business", "Renewal"]), kind == "Endorsement"
+    full = np.where(change, (exp - s0) / np.maximum(exp - eff, 1), 1.0)
+    annual = _cents(tx.written_premium) * full * 12 / months
+    tc, nc, term = reserving.company_index(T, tx.policy_term_id), len(reserving.companies(T)), tx.policy_term_id.to_numpy()
+
+    def on(d: int) -> np.ndarray:
+        live = first & (booked <= d) & (exp > d) & ~cancelled_by(tx, booked, d)
+        return (live | (change & (booked <= d))) & np.isin(term, term[live])
+
+    return np.stack([np.round(np.bincount(tc[m], annual[m], nc)).astype(np.int64) for m in (on(d) for d in days)])
 
 
 def build(cfg: C.Config, cal, T: dict) -> dict:

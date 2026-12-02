@@ -478,7 +478,9 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     fr = stream(cfg.seed, "vehicle finance and value" + tag)
     first = pol.first_day.to_numpy()[vp]
     on_sale = on_sale_day(cal, veh.model_year.to_numpy())
-    months, elapsed = running_loans(fr, veh.ownership.to_numpy(), (first - on_sale) / 365.25)
+    # (a lease on a car the policy had when the extract began still runs on its first day: one that had ended was
+    # handed back or bought before the extract, and a car bought out is the household's own, or financed)
+    months, elapsed = running_loans(fr, veh.ownership.to_numpy(), (first - on_sale) / 365.25, np.maximum(1 - first, 0) / 365.25)
     loan_start = np.where(months > 0, np.maximum(first - np.round(elapsed * 365.25).astype(np.int64), on_sale), truth.NO_LOAN)
     _opening_book_added_days(cfg, cal, pol, drv, veh, tag, loan_start)
     equip_cars(fr, cal, veh, zscore[vp], loan_start, months)
@@ -646,25 +648,33 @@ def _pick(table: dict, u) -> np.ndarray:
     return keys[np.searchsorted(cum, u, side="right").clip(0, len(keys) - 1)]
 
 
-def running_loans(r: np.random.Generator, ownership, years_on_sale) -> tuple[np.ndarray, np.ndarray]:
+def running_loans(r: np.random.Generator, ownership, years_on_sale, lease_runs=None) -> tuple[np.ndarray, np.ndarray]:
     """The loans and leases already running on cars a household has when its policy enters the data: each one's
     term in months (0 for a car owned outright) and how many years ago it began. A contract still running was taken
     out less than its term ago, and no earlier than the car's model year went on sale (`years_on_sale` ago); a lease
-    began on a new car (config.LEASE_NEW_WITHIN_YEARS). Longer terms are likelier to be found still running, in
-    proportion to the time they leave to be found in, and the start is even over that time (config.LOAN_TERM_P,
-    LEASE_TERM_P). Two draws per car, whatever it is."""
+    began on a new car (config.LEASE_NEW_WITHIN_YEARS) and still has `lease_runs` years to run (by car; none if not
+    given). Longer terms are likelier to be found still running, in proportion to the time they leave to be found in,
+    and the start is even over that time (config.LOAN_TERM_P, LEASE_TERM_P). Two draws per car, whatever it is."""
     ownership, years_on_sale = np.asarray(ownership), np.asarray(years_on_sale, dtype=float)
     n = len(ownership)
+    runs = np.zeros(n) if lease_runs is None else np.broadcast_to(np.asarray(lease_runs, dtype=float), (n,))
     u_term, u_at = r.random(n), r.random(n)
     months, elapsed = np.zeros(n, dtype=np.int64), np.zeros(n)
     for kind, table, new_within in (("Financed", C.LOAN_TERM_P, None), ("Leased", C.LEASE_TERM_P, C.LEASE_NEW_WITHIN_YEARS)):
         m = np.flatnonzero(ownership == kind)
         terms, share = np.array(list(table)), np.array(list(table.values()))
         age = years_on_sale[m][:, None]
-        hi = np.minimum(terms[None, :] / 12, age)
+        left = 0.0 if new_within is None else runs[m][:, None]
+        hi = np.minimum(terms[None, :] / 12 - left, age)
         lo = np.zeros_like(hi) if new_within is None else np.broadcast_to(np.maximum(age - new_within, 0.0), hi.shape)
         w = share[None, :] * np.clip(hi - lo, 0.0, None)
-        w[w.sum(axis=1) <= 0, -1] = 1.0        # no term fits (a lease run past its end): the longest, as late as it could start
+        # no term fits: the longest, begun as early as it could be and still run (as late as a lease could start on the
+        # car new, if that is later)
+        none = w.sum(axis=1) <= 0
+        w[none, -1] = 1.0
+        if new_within is not None:
+            lo = lo.copy()
+            lo[none, -1] = np.clip(hi[none, -1], 0.0, None)
         cum = np.cumsum(w, axis=1)
         k = (u_term[m][:, None] * cum[:, -1:] > cum).sum(axis=1).clip(0, len(terms) - 1)
         at = np.arange(len(m))
@@ -731,6 +741,10 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     veh["loan_balloon"] = np.where(leased, np.round(msrp * residual), 0.0)
     veh["loan_end"] = np.where(financed, truth.months_later(cal, np.where(financed, start, 0), np.where(financed, months, 0)),
                                truth.NO_LOAN)
+    # how a lease ends, decided when it matures (simulate._lease_ends): the day the lessor's interest ends and how,
+    # and the term and rate of a loan taken to buy the car
+    veh["lease_until"], veh["lease_end"] = truth.NO_LOAN, truth.LEASE_RUNNING
+    veh["buy_months"], veh["buy_apr"] = 0, 0.0
     # gap cover: offered with collision on a financed or leased car, taken more often on a lease, on a newer car and
     # by those who borrowed more against it
     G = C.P_GAP

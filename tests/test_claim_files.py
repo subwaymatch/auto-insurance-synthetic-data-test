@@ -239,15 +239,21 @@ class InvestigationTest(unittest.TestCase):
     """claim_files.siu_files: who takes a referral, when its file closes and how it ends."""
 
     def files(self, emp, siu_day, peril="AF_MV", paid=(0.0,), closed=(True,), claim_close=None, valuation=1000, seed=1):
+        """Referrals on siu_day of claims whose features (one per entry of paid and closed) opened ten days before the
+        referral, paid what `paid` says five days after opening (before the referral) and closed, if `closed`, on
+        the claim's close day (40 days after the referral, or claim_close)."""
         n = len(siu_day)
         claims = pd.DataFrame(dict(claim_id=np.arange(1, n + 1), siu_day=siu_day, peril=peril, day=np.array(siu_day) - 20,
                                    report_day=np.array(siu_day) - 10))
         k = len(paid)
-        f = pd.DataFrame(dict(claim_id=np.repeat(np.arange(1, n + 1), k), cvg=np.tile(["COLL", "PD", "BI"][:k], n),
-                              open_day=np.repeat(np.array(siu_day) - 10, k), paid_loss=np.tile(paid, n),
-                              closed=np.tile(closed, n)))
-        is_open = np.full(n, not all(closed))
         close = np.array(siu_day) + 40 if claim_close is None else np.array(claim_close)
+        opened = np.repeat(np.array(siu_day) - 10, k)
+        f = pd.DataFrame(dict(claim_id=np.repeat(np.arange(1, n + 1), k), cvg=np.tile(["COLL", "PD", "BI"][:k], n),
+                              open_day=opened, paid_loss=np.tile(paid, n), closed=np.tile(closed, n),
+                              close_day=np.where(np.tile(closed, n), np.repeat(close, k), NO_DAY),
+                              reopen_day=NO_DAY, final_close_day=np.where(np.tile(closed, n), np.repeat(close, k), NO_DAY),
+                              paid_day=np.where(np.tile(paid, n) > 0, opened + 5, NO_DAY)))
+        is_open = np.full(n, not all(closed))
         return claim_files.siu_files(replace(C.Config(), seed=seed), calendar(valuation), emp, claims, f, is_open, close)
 
     def test_an_investigator_at_work_who_stays(self) -> None:
@@ -291,12 +297,55 @@ class InvestigationTest(unittest.TestCase):
         kinds = lambda **kw: set(self.files(emp, days, valuation=3000, **kw).outcome)
         self.assertEqual(kinds(paid=(500.0, 900.0), closed=(True, True)), {"No Fraud Found"})              # paid in full
         self.assertEqual(kinds(paid=(500.0, 0.0), closed=(True, True)), {"No Fraud Found", "Partial Denial"})
-        self.assertEqual(kinds(paid=(0.0, 0.0), closed=(True, False)), {"No Fraud Found"})                 # still open
+        self.assertEqual(kinds(paid=(0.0, 0.0), closed=(True, False)), {""})       # nothing paid, still open: the file waits
         self.assertEqual(kinds(paid=(0.0, 0.0), closed=(True, True)), set(claim_files.SIU_UNPAID_OUTCOME))
         self.assertAlmostEqual(sum(claim_files.SIU_UNPAID_OUTCOME.values()), 1.0)
         self.assertEqual(set(self.files(emp, days, paid=(500.0, 100.0), closed=(True, True)).reason), {"Other Indicators"})
         injury = self.files(emp, days, paid=(500.0, 100.0, 50.0), closed=(True, True, True))
         self.assertEqual(set(injury.reason), {"Injury Claim", "Other Indicators"})     # a bodily injury feature was open
+
+    def test_a_decision_stands_when_later_evidence_comes(self) -> None:
+        # 100 referrals on day 100 of claims with a collision feature opened on day 90 and paid on day 95. Seen at the
+        # valuation day 399, and again at day 700 with a bodily injury feature added to each claim, opened on day 400
+        # and closed unpaid on day 600: the files closed by day 399 are decided alike, on the same days
+        emp, _ = staff([(0, 3, "SIU Investigator", -900, 160), (1, 3, "SIU Investigator", 140, -1), (2, 0, "Claims Manager", -900, -1)])
+        n = 100
+        claims = pd.DataFrame(dict(claim_id=np.arange(1, n + 1), siu_day=100, peril="AF_MV", day=80, report_day=88))
+
+        def seen(valuation, later):
+            f = pd.DataFrame(dict(claim_id=np.arange(1, n + 1), cvg="COLL", open_day=90, close_day=np.arange(n) % 3 * 60 + 110,
+                                  reopen_day=NO_DAY, final_close_day=np.arange(n) % 3 * 60 + 110, paid_day=95))
+            if later:
+                f = pd.concat([f, f.assign(cvg="BI", open_day=400, close_day=600, final_close_day=600, paid_day=NO_DAY)])
+                f = f.sort_values("claim_id", kind="stable").reset_index(drop=True)
+            return claim_files.siu_files(replace(C.Config(), seed=1), calendar(valuation), emp, claims, f, np.zeros(n, bool),
+                                         np.full(n, 110))
+
+        before, after = seen(399, False), seen(700, True)
+        done = before.closed > NO_DAY
+        self.assertGreater(int(done.sum()), 90)
+        cols = ["claim", "emp", "closed", "outcome"]
+        self.assertTrue(before.loc[done, cols].reset_index(drop=True).equals(after.loc[done, cols].reset_index(drop=True)))
+        self.assertTrue((before.closed[done] < 400).all())
+        self.assertTrue((before.outcome[done] == "No Fraud Found").all())       # nothing stood closed unpaid by then
+        # (the first investigator leaves on day 160: a file of theirs due later is closed on their last working day)
+        self.assertTrue((before.closed[before.emp == 0] < 160).all())
+
+    def test_a_partial_denial_rests_on_a_feature_closed_unpaid_by_then(self) -> None:
+        emp, _ = staff([(0, 3, "SIU Investigator", -900, -1), (2, 0, "Claims Manager", -900, -1)])
+        days = calendar().next_business(np.arange(10, 800, 3))
+        n = len(days)
+        claims = pd.DataFrame(dict(claim_id=np.arange(1, n + 1), siu_day=days, peril="AF_MV", day=days - 20, report_day=days - 10))
+        # a paid collision feature, and a property damage feature closed unpaid 30 days after the referral
+        f = pd.DataFrame(dict(claim_id=np.repeat(np.arange(1, n + 1), 2), cvg=np.tile(["COLL", "PD"], n),
+                              open_day=np.repeat(days - 10, 2), close_day=np.repeat(days + 30, 2), reopen_day=NO_DAY,
+                              final_close_day=np.repeat(days + 30, 2), paid_day=np.tile([NO_DAY, NO_DAY], n)))
+        f.loc[f.cvg == "COLL", "paid_day"] = days - 5
+        s = claim_files.siu_files(replace(C.Config(), seed=2), calendar(3000), emp, claims, f, np.zeros(n, bool), days + 30)
+        partial = s[s.outcome == "Partial Denial"]
+        self.assertGreater(len(partial), 5)
+        self.assertTrue((partial.closed >= partial.day + 30).all())             # only once the feature stood closed unpaid
+        self.assertTrue((s.outcome[s.closed < s.day + 30] == "No Fraud Found").all())
 
     def test_no_referrals(self) -> None:
         emp, _ = staff([(0, 3, "SIU Investigator", -900, -1), (2, 0, "Claims Manager", -900, -1)])
@@ -355,9 +404,9 @@ class ClaimFilesDataTest(unittest.TestCase):
                      "within their authority, and someone above them the rest)")
         status = ("each feature's status history is its open date, its closes and its reopening in order, ends in its "
                   "status, and holds nothing after the valuation date; files are closed and reopened on business days")
-        outcome = ("an investigation's outcome agrees with what the claim paid (a denial, a withdrawal or a referral to the "
-                   "prosecutor only on a closed claim whose features paid no loss, a partial denial only where a feature "
-                   "closed unpaid beside one that paid)")
+        outcome = ("an investigation's outcome agrees with what the claim showed on the day its file closed (a denial, a "
+                   "withdrawal or a referral to the prosecutor only on a claim then standing closed with no loss paid, a "
+                   "partial denial only where a feature then stood closed unpaid beside one that had paid)")
         diagnosis = ("injury and medical payments features, and only they, carry an ICD-10-CM diagnosis, a listed code of the "
                      "person's injury type (the most severe, where their features differ), the same on each of the person's "
                      "features on the claim, with a body part in the code's body region")
@@ -392,8 +441,11 @@ class ClaimFilesDataTest(unittest.TestCase):
         self.assertIn(status, self.failed(claim_status_history=hist.assign(
             status_date=hist["status_date"].where(hist.index != hist.index[-1], "2099-01-05"))))
 
-        # an investigation recorded as a denial on a claim that paid; a file without its claim's referral date
-        did_pay = siu[siu["claim_id"].isin(feat.loc[feat["paid_loss"] > 0, "claim_id"]) & siu["outcome"].notna()].index[0]
+        # an investigation recorded as a denial on a claim that had paid a loss by the day the file closed; a file
+        # without its claim's referral date
+        pay = t["claim_payment"]
+        first = pay[(pay["payment_type"] == "Loss") & (pay["amount"] > 0)].groupby("claim_id")["payment_date"].min()
+        did_pay = siu[siu["outcome"].notna() & (first.reindex(siu["claim_id"]).fillna("9999").to_numpy() <= siu["closed_date"].fillna("").to_numpy())].index[0]
         self.assertEqual(self.failed(siu_referral=siu.assign(outcome=siu["outcome"].where(siu.index != did_pay, "Claim Denied"))), [outcome])
         self.assertEqual(self.failed(siu_referral=siu.iloc[1:]),
                          ["every claim with a referral date has one special investigations file, opened on that date"])
