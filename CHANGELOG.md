@@ -125,6 +125,13 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
    days), a lease buyout is owed as bought from its day, the bulk reserve's coverage split uses only what was rated
    by each booking, no notice threatens to cancel a policy that has ended, and the README figures read each row's
    own rating.
+26. **Unreleased, An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/27)).**
+   A renewal is written and billed when it takes effect, so the books no longer reveal who will renew; reserves no
+   longer know which injury claims will pay, and total losses are valued before they are settled; claims move
+   between offices as they develop; the ledger carries the claims department's cost and the capital a parent puts
+   in; a quarter of the cars bought are new and returned leases are leased again; a move between the group's
+   companies is noticed 60 days ahead; and a dozen smaller fixes, benchmarked against Erie and Illinois regional
+   carriers.
 
 ### Releases
 
@@ -149,10 +156,67 @@ published files; it is given where the changelog recorded it.
 | [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
 | [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
 | [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
-| Unreleased | | | #23, #24, #25, #26 | 43,368 policies to 2026-12-31 | `f102a20055cd4a02` |
+| Unreleased | | | #23, #24, #25, #26, #27 | 43,368 policies to 2026-12-31 | `3e92e80f97e88422` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
+
+## Unreleased: An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/27))
+
+An audit of the state after PR #26 ([docs/realism-audit-v1.1.18.md](docs/realism-audit-v1.1.18.md)) covered the
+default run and seed 101 and was wider than the last ones. Four reviews covered claims, finance and capital,
+underwriting and billing, and vehicles and drivers. A research pass compared the book with Erie Insurance, Illinois
+regional carriers, NAIC and Texas expense data, and Illinois law.
+
+It found 21 issues (three high, eight medium, ten lower; one of them an Illinois notice rule the research turned up),
+and all are fixed.
+
+Figures are for the default run after these changes (content hash `3e92e80f97e88422`): 30,280 claims, an overall
+loss ratio of 71.0%, 391 checks. `docs/review_response.md` ("Audit of v1.1.18") answers each finding with before
+and after counts for both seeds.
+
+- **Renewals written when they take effect.** A renewal was booked and first billed on its offer date, but only if
+  the customer would later take it, so the booking gave the decision away weeks early. A renewal is now written,
+  booked and first billed on its effective date (SSAP No. 53), its first bill due 10 days later. A renewal the
+  customer changes at the renewal is rated that day; one taken as offered keeps the offer date and premium.
+- **Offers judged on the renewal date.** A renewal offer no longer keeps the occasional-youthful surcharge of a
+  driver who has turned 25 by then.
+- **Reserves that do not know the outcome.** An at-fault crash's precautionary injury feature opened on a nominal
+  reserve that marked it as never to be paid. Now:
+  - most of them open on the formula reserve and are cut later;
+  - half of the claims that will pay open low and are raised when the claimant presents.
+- **Total losses valued, not known.**
+  - A total loss is valued 3 to 10 business days after it opens, and settled after that.
+  - Until then its reserve is the rated value less the deductible, rounded to $50.
+  - Its rental ends within five days of settlement.
+- **Claim offices and authority.**
+  - A claim is routed on what is known on its report day. It moves, with a `Transferred` assignment, when an injury
+    feature opens or the car is found a total loss.
+  - Authority is checked on a feature's whole settlement that day.
+  - A roadside call reported after its dispatch window is reimbursed to the insured.
+- **Capital and claims staff in the ledger.**
+  - Lakefront Mutual, which owns the other two companies, puts capital into one whose net premium written passes
+    3× its surplus at a quarter end (`Capital contribution`). Lakefront Preferred had reached 12.6×.
+  - The claims department's salaries and benefits are an adjustment expense (`Claims staff expenses`, account 5120),
+    and the desks are sized to industry caseloads. Adjustment expenses run 9.3% to 11.8% of earned premium (3.6% to
+    5.0% before).
+  - The Cape Cod a priori uses a rolling 36 months, so it no longer steps down each January.
+- **New cars and leases.**
+  - A car bought during a policy is new 27% of the time (1.7% before), the next model year from October.
+  - A returned lease is replaced by a new car, often leased again.
+  - A loan's term depends on the car's age.
+  - Buyouts are recorded on the renewal rated after them and when a policy ends.
+- **Smaller fixes.**
+  - Paid-in-full lateness declines day by day instead of piling up on day 6.
+  - Telematics trips lengthen with miles driven.
+  - Excluded drivers' prior accidents are dated before they joined.
+  - Staff call on the Saturday after a holiday Friday.
+- **A notice Illinois requires.** A move between the group's companies is now decided at least 60 days before the
+  renewal and noticed then (215 ILCS 5/143.11b, `Notice of Transfer`).
+- **Documentation.** The README, the company page and `docs/limitations.md` are refreshed, and a benchmark
+  comparison with regional carriers is summarized in the audit.
+- **Validator and tests.** `validate.py` adds `integrity_audit_v1118_reserves`, `_renewals`, `_ledger`, `_claims`,
+  `_vehicles` and `_transfers`. `tests/test_audit_v1118_*.py` cover the fixes.
 
 ## Unreleased: An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26))
 
