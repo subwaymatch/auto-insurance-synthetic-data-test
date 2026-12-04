@@ -262,6 +262,13 @@ class Development:
             c = self.cal.spread_business(f.open_day.to_numpy() + np.maximum(d, 1).astype(int), u_close)
             return np.where(hold > NO_DAY, np.maximum(c, self.cal.next_business(hold + 1)), c)
         f["close_day"] = closing(dur)
+        # A denied claim's features close within DENIAL_CLOSE_MAX_DAYS of opening, on a business day. Spreading a close
+        # due on a weekend or holiday over the next business days can carry it a week past the limit (a Sunday opening,
+        # 35 days, Juneteenth: 43 days), so one that would land past the limit closes on the last business day within
+        # it. Nothing is paid on a denied claim, so a reinstatement does not hold its file open either
+        f["close_day"] = np.where(denied, np.minimum(f.close_day.to_numpy(),
+                                                     self.cal.prev_business(f.open_day.to_numpy() + DENIAL_CLOSE_MAX_DAYS)),
+                                  f.close_day.to_numpy())
         # a total loss is settled no sooner than the business day after its valuation, the file staying open for it
         # (one that would have closed sooner is settled within days of the earliest day it can be). As any feature's,
         # the settlement is otherwise on the close or a few days before it (as _schedule draws it for the others)

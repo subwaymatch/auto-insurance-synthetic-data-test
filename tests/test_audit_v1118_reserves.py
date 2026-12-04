@@ -215,5 +215,45 @@ class TotalLossValuationTest(unittest.TestCase):
         self.assertEqual((float(rent.rent_days.iloc[0]), float(rent.paid.iloc[0])), (6.0, 270.0))
 
 
+class DeniedCloseTest(unittest.TestCase):
+    """claims.Development.add: a claim denied at the desk (an excluded driver at the wheel) closes every feature within
+    DENIAL_CLOSE_MAX_DAYS of opening, on a business day. The worst case: a crash reported on a Sunday, its features
+    opened that day and due to close 34 or 35 days on, a weekend, the week after which holds a holiday (Sunday 10 May
+    2026: 35 days on is Sunday 14 June, and Friday 19 June is Juneteenth). Spreading such a close over the next five
+    business days carried it as far as 22 June, 43 days after the opening. Some of the policies stood cancelled at the
+    loss and are reinstated only after the limit: nothing is paid on a denied claim, so that does not hold it open."""
+
+    def test_closed_within_the_limit_on_a_business_day(self) -> None:
+        cal = refdata.load(C.Config()).cal
+        sunday = int((np.datetime64("2026-05-10") - cal.start.astype("M8[D]")).astype(int))
+        self.assertEqual(str(cal.date(sunday))[:10], "2026-05-10")
+        self.assertFalse(cal.is_business(sunday))
+        self.assertFalse(cal.is_business(sunday + 40))                  # 19 June 2026, Juneteenth
+        k = 400
+        occ = pd.DataFrame(dict(occ=np.arange(k), day=sunday - 1, peril="AF_MV", cat=-1, at_fault=True, pol=np.arange(k),
+                                veh=0, drv=0, fault=100, notice=sunday, excl=0,
+                                hold=np.where(np.arange(k) % 10 == 0, sunday + 50, claims.NO_DAY)))
+        cvg = np.array(["COLL", "PD", "BI"] * k)
+        feat = pd.DataFrame(dict(
+            occ=np.repeat(np.arange(k), 3), cvg=cvg, claimant=1, gross=0.0, paid=0.0, cwp=True, total=False, salvage=0.0,
+            subro=0.0, retained=False, nominal=cvg == "BI", um_type="", offset=0.0,
+            cap=np.select([cvg == "COLL", cvg == "PD"], [9_500.0, 25_000.0], 50_000.0), room=np.inf, rent_days=0.0,
+            death=False, injured=-1, ded_back=0.0, repair_days=0.0, rated=np.where(cvg == "COLL", 9_500.0, NAN)))
+        for seed in range(3):
+            dev = claims.Development(cal, np.random.default_rng(seed), np.random.default_rng(10 + seed),
+                                     np.random.default_rng(20 + seed), np.random.default_rng(30 + seed))
+            dev.add(occ, feat)
+            _, f, pays, res = dev.result()
+            days = (f.close_day - f.open_day).to_numpy()
+            # (the first coverage set up opens the day of the notice, the others may be set up later, by staff)
+            self.assertTrue(len(f) == 3 * k and (f.open_day == sunday).sum() >= k, (seed, f.open_day.value_counts().head()))
+            self.assertLessEqual(int(days.max()), claims.DENIAL_CLOSE_MAX_DAYS, seed)
+            self.assertTrue(cal.is_business(f.close_day.to_numpy()).all(), seed)
+            # (the limit binds on some: the test reaches the worst case) and nothing is paid
+            self.assertGreaterEqual(int((days >= claims.DENIAL_CLOSE_MAX_DAYS - 2).sum()), 5, seed)
+            self.assertEqual(len(pays[pays.kind == "Loss"]), 0, seed)
+            self.assertTrue((f.final_close_day == f.close_day).all(), seed)
+
+
 if __name__ == "__main__":
     unittest.main()
