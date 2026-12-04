@@ -81,7 +81,9 @@ Beyond the subledgers the ledger carries what turns them into an income statemen
   company credits paid in surplus (3010); the parent debits its investments in affiliates (1400), which it carries at
   the affiliates' surplus at each month end, as statutory accounting values an insurance subsidiary: the month's
   change other than capital paid in is an unrealized gain or loss in its surplus (3020). A contribution so leaves
-  the parent's surplus as it was, and the group's surplus is the parent's. without accrued expenses, taxes, a bulk reserve or reinsurance balances: the extract holds
+  the parent's surplus as it was, and the group's surplus is the parent's.
+
+The books open without accrued expenses, taxes, a bulk reserve or reinsurance balances: the extract holds
 nothing to work them out from, and they are taken as settled (ASSUMED). There are still no bonds or stocks
 (all money is in one account), no federal income tax, no dividends and no reserve for unpaid adjustment
 expenses beyond the case reserves: the claims department's cost of settling the claims open at a month end is
