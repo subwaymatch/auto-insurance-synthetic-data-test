@@ -1,0 +1,6096 @@
+/* ─── Playground (Python / R) shared styles ─────────────────────────────── */
+
+/* Shared run-overlay keyframes (ds-run-*), also used by CodeBlock and
+   ChallengeCard. */
+@import "./runOverlayAnimations.css";
+
+:root {
+  --bg: #0f1117;
+  --bg2: #161b27;
+  --bg3: #1e2535;
+  --border: #2a3347;
+  --text: #e2e8f0;
+  /* Neutral secondary-text tones, the defaults for the dark palette.
+     `applyThemePalette` sets them per theme from neutral greys
+     (`palette.dim` / `palette.textMuted` in `playgroundTheme.ts`), never from
+     a syntax-highlight hue, so secondary UI text stays grey in every theme.
+     `palette.muted` is the editor's number color and only colors tokens. */
+  --text-muted: #b4b9c0;
+  --text-dim: #83878e;
+  /* Complementary accent drawn from the theme's function-highlight color,
+     a vibrant hue populated per-theme by `applyThemePalette`. */
+  --text-complementary: oklch(75% 0.2 85);
+  /* Semantic aliases for the active theme's primary/complementary colors.
+     Populated per-theme by `applyThemePalette`; these defaults match the
+     palette-neutral fallbacks already used by `--primary` and
+     `--text-complementary`. */
+  --accent1: oklch(68% 0.18 250);
+  --accent2: oklch(75% 0.2 85);
+  /* Brand-signal tokens, sourced from brand.css so the Run button, error
+     states, and selection tints match the rest of the site. The editor-theme
+     palettes (applyThemePalette / THEME_PALETTES) intentionally stay separate;
+     they recolor the chrome to the user's chosen code theme, not the brand. */
+  --primary: var(--ds-blue);
+  --primary-glow: color-mix(in srgb, var(--ds-blue) 15%, transparent);
+  --blue: var(--ds-blue);
+  --green: var(--ds-green);
+  --red: var(--ds-red);
+  --yellow: var(--ds-yellow);
+  /* Semantic accents consumed by the SQL playground (sqlPlayground.css) via
+     `var(--danger, …)`, `var(--ok-accent, …)`, etc. Previously these were
+     undefined, so each call site fell back to a hardcoded Tailwind hex.
+     Defining them here once routes the SQL UI's success/error/focus colors
+     through the brand palette; the inline fallbacks remain as a safety net. */
+  --accent: var(--ds-blue);
+  --danger: var(--ds-red);
+  --ok-accent: var(--ds-green);
+  --err-accent: var(--ds-red);
+  /* Very subtle hover tint shared by dropdown / drawer / dialog menu items
+     across the playgrounds, a faint lift that reads consistently on any
+     surface (--bg, --bg2, popups) rather than the heavier --bg3 step. */
+  --menu-item-hover: color-mix(in srgb, var(--text) 6%, transparent);
+  /* --font-mono (JetBrains Mono) is published on <html> by next/font in
+     app/layout.tsx; redeclaring it here would race that rule on specificity.
+     --font-ui is the playground-local alias every rule below consumes. */
+  --font-ui: var(--font-sans, system-ui, -apple-system, sans-serif);
+  --radius: 8px;
+  /* Editor font size, overridable inline by the font-size slider.
+     Defining it as a variable lets the slider take effect even though
+     the `.cm-editor` rule below uses `!important` (which would otherwise
+     prevent inline font-size styles from applying). */
+  --cm-font-size: 14px;
+  /* Output cell font size, defaults to the editor font size unless the
+     "Use Different Font Size for Outputs" toggle is enabled. */
+  --output-font-size: 13px;
+}
+
+/* ─── Light mode, only non-variable overrides remain ─── */
+html[data-playground-theme="light"] .pyodide-loading {
+  background: var(--bg);
+}
+
+/* (box-sizing: border-box is set globally on every element by
+   app/globals.css, which the root layout imports on every route, no
+   playground-scoped re-declaration is needed.) */
+
+/* ─── Consistent scrollbar styling ───────────────────────────────────────
+   Apply across every playground (Python, R, SQL, Java, C#, …) so any
+   scrollable surface, output cells, sidebars, dialog/drawer bodies,
+   tab strips, dataframes, etc., uses the same thin, low-contrast
+   scrollbar that blends with the dark UI chrome instead of the
+   bright OS default.
+
+   Implemented twice for cross-browser support:
+   – `scrollbar-width` / `scrollbar-color` for Firefox & modern Chromium.
+   – `::-webkit-scrollbar*` pseudo-elements for WebKit / Chromium.
+
+   Scoped under `.playground-root` so the marketing pages (and the Fumadocs
+   `/learn` route) keep their own native scrollbars. */
+.playground-root,
+.playground-root * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* The sitewide default body letter-spacing (app/globals.css: -0.015em, for
+   Inter/sans text) would also tighten every monospace surface in this IDE, the
+   editor, terminal, output cells and gutters, whose columns should keep their
+   natural spacing. Default the whole playground back to `normal`; the chrome's
+   own explicit letter-spacing rules still win via the cascade. */
+.playground-root {
+  letter-spacing: normal;
+}
+.playground-root ::-webkit-scrollbar,
+.playground-root::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.playground-root ::-webkit-scrollbar-track,
+.playground-root::-webkit-scrollbar-track {
+  background: transparent;
+}
+.playground-root ::-webkit-scrollbar-thumb,
+.playground-root::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+  /* Slightly inset so the thumb doesn't run flush against the gutter
+     edges, gives the same airy look as the bespoke styles already
+     used for the output / package list scrollbars. */
+  background-clip: padding-box;
+  border: 1px solid transparent;
+}
+.playground-root ::-webkit-scrollbar-thumb:hover,
+.playground-root::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+  background-clip: padding-box;
+  border: 1px solid transparent;
+}
+.playground-root ::-webkit-scrollbar-corner,
+.playground-root::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+body.playground-active {
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  overflow: hidden;
+}
+
+/* ─── Layout ─── */
+.playground-app {
+  display: grid;
+  grid-template-rows: 40px 1fr;
+  /* Cap the single column at the container width (min 0, not the
+     children's min-content). Without this the implicit `auto` column
+     grew to the header's min-content (~486px on a phone: wordmark +
+     language switcher + workspace badge + menu), forcing a horizontal
+     overflow. `minmax(0, 1fr)` lets the rows/header shrink to fit. */
+  grid-template-columns: minmax(0, 1fr);
+  /* Use the dynamic viewport height on mobile browsers so that the
+     bottom of the layout (e.g. the last output cell on the Output tab)
+     remains reachable when the URL bar is visible. `100vh` falls back
+     for browsers that don't support `dvh`. */
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* Visually-hidden page title inside each playground's main landmark. The
+   playground shells render no visible heading (the header is all controls),
+   but screen readers and the skip-to-content link (globals.css /
+   SkipToContent.tsx) need an <h1>/main target. Standard sr-only recipe. */
+.playground-sr-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ─── Header ─── */
+.playground-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  position: relative;
+  z-index: 10;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+/* The mark is the one thing in the header that must never give: the group
+   is allowed to shrink on a phone (see the `min-width: 0` in the mobile
+   block), and without this its link would be the flex item that absorbs
+   the squeeze, collapsing the image to nothing. The switcher beside it
+   shrinks instead — it has already dropped its label by then. */
+.logo > a {
+  flex: none;
+}
+
+.brand-logo {
+  height: 11px;
+  width: auto;
+  display: block;
+  flex: none;
+}
+
+.header-sep {
+  flex: 1;
+}
+
+/* Dropdown that lets the user switch between playgrounds (sits where the
+   plain-text title used to be in the header). Styled to look like a
+   subtle button rather than a default <select>. The triangle is painted
+   in `currentColor` so it always matches the dropdown's text color. */
+.playground-switcher {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg3);
+  border: 1px solid transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+.playground-switcher:hover {
+  background-color: var(--border);
+}
+.playground-switcher:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+}
+.playground-switcher-icon {
+  color: var(--text-dim);
+  display: inline-flex;
+}
+.playground-switcher-lang-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+/* On a phone the header runs out of room and the Dataslope mark is the
+   first thing to get squeezed out. The language icon already says which
+   playground this is, so drop the word and keep the mark. The dropdown
+   still lists every language by name. */
+@media (max-width: 768px) {
+  .playground-switcher-label {
+    display: none;
+  }
+  .playground-switcher {
+    padding: 4px 7px;
+    gap: 5px;
+  }
+}
+
+/* Base UI Select popup (used by the playground switcher). */
+.bui-select-popup {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 32px #0008;
+  min-width: 180px;
+  padding: 4px;
+  outline: none;
+  z-index: 200;
+  transform-origin: var(--transform-origin, top);
+  transition:
+    opacity 0.15s,
+    transform 0.15s;
+}
+
+/* Language-switcher popup must render above other in-page selects (e.g.
+   the SQL playground's database picker, whose wrapper uses
+   `position: relative; z-index: 2` and so creates a stacking context
+   that previously clipped the top of this popup). The z-index is set
+   on both the Floating UI positioner and the popup so it wins
+   regardless of which element Base UI uses as the stacking-context
+   anchor across versions. */
+.playground-lang-switcher-positioner {
+  z-index: 500;
+}
+.playground-lang-switcher-popup {
+  z-index: 500;
+}
+/* All header-level dropdowns/popovers/menus (workspace, examples, export,
+   runtime info) need a high z-index so they paint above the playground-header
+   stacking context (z-index: 10) and the settings tab overlay (z-index: 10).
+   The Positioner element creates its own stacking context; giving it an
+   explicit z-index ensures it wins in the root stacking order. */
+.playground-header-positioner {
+  z-index: 500;
+}
+/* Icon sidebar hover-popovers must render above in-page elements that
+   create stacking contexts (e.g. .sql-schema-selector-wrap with
+   position: relative; z-index: 1, and .playground-icon-sidebar with z-index: 5). */
+.playground-icon-sidebar-popover-positioner {
+  z-index: 600;
+}
+.bui-select-popup[data-starting-style],
+.bui-select-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+.bui-select-item {
+  padding: 7px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+}
+.bui-select-item[data-highlighted],
+.bui-select-item:hover {
+  background: var(--menu-item-hover);
+}
+.bui-select-item[data-selected] {
+  color: var(--primary);
+}
+.bui-select-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 8px;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+/* Icons inside the language-switcher dropdown default to --text; only
+   the currently-selected (active) item's icon uses --primary. */
+.playground-lang-switcher-popup .bui-select-item-icon {
+  color: var(--text);
+}
+.playground-lang-switcher-popup .bui-select-item[data-selected] .bui-select-item-icon {
+  color: var(--primary);
+}
+
+/* Status pill removed, runtime state is now communicated by the Run
+   button (idle / running / loading) plus the loading overlay. */
+
+/* ─── Header action group ─────────────────────────────────────────────── */
+/* Examples / Export / Packages / Info / Settings live in a single segmented
+   group on the right so they read as a related cluster of actions.
+   `overflow: visible` is important, the header dropdowns/popovers are
+   portalled by Base UI so this isn't strictly needed for them, but the
+   border-radius is still respected via `clip-path` so segments look
+   joined. */
+.header-actions {
+  display: flex;
+  align-items: stretch;
+  background: transparent;
+  /* No outer border, buttons are separated by subtle vertical
+     dividers between siblings instead. */
+}
+
+.header-actions > * + *,
+.header-actions > .header-btn + .header-btn {
+  border-left: 1px solid var(--border);
+}
+
+.header-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+/* Re-assert border-left after the .header-btn { border:none } reset. Using
+   a two-class selector gives specificity (0,2,0), which beats .header-btn's
+   (0,1,0) and therefore survives the border:none override. The universal `*`
+   before `+` means this fires regardless of what the preceding sibling is,
+   including the visually-hidden FocusGuard <span>s that Base UI injects next
+   to Menu/Popover triggers when a popup is open, which previously broke the
+   more specific `.header-btn + .header-btn` sibling selector. */
+.header-actions > * + .header-btn {
+  border-left: 1px solid var(--border);
+}
+.header-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg3) 50%, var(--bg2));
+}
+/* Wash out disabled header buttons and suppress interaction cues. */
+.header-btn:disabled {
+  color: var(--text-dim);
+  cursor: not-allowed;
+}
+.header-btn:focus-visible {
+  outline: none;
+  background: var(--bg3);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text-muted);
+}
+.header-btn[data-popup-open] {
+  background: var(--bg3);
+  color: var(--text);
+}
+.header-btn.icon-only {
+  padding: 4px 10px;
+}
+/* (No global fill/stroke rule for icon-only SVGs: the settings-cog draws
+   via stroke and sets fill="none" inline, and forcing fill:none here would
+   blank out filled glyphs like react-icons' FaInfo.) */
+
+/* No outer border on the action group, so first/last buttons don't
+   need rounded corners, they remain flush with the header. */
+
+/* Visibility helpers, desktop / mobile. */
+.mobile-only {
+  display: none;
+}
+@media (max-width: 768px) {
+  .desktop-only {
+    display: none !important;
+  }
+  .mobile-only {
+    display: inline-flex;
+  }
+}
+
+.examples-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 32px #0008;
+  width: 220px;
+  z-index: 100;
+  overflow: hidden;
+}
+
+.example-item {
+  padding: 10px 14px;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+  transition: all 0.1s;
+  border-bottom: 1px solid var(--border);
+}
+.example-item:last-child {
+  border-bottom: none;
+}
+.example-item:hover {
+  background: var(--menu-item-hover);
+  color: var(--text);
+}
+/* A menu item's title row. Flex so a trailing extension badge (or any other
+   trailing marker) sits against the right edge of the panel instead of
+   hugging the end of the title text, which is how the export menus have
+   always read; the import menus used to leave theirs attached to the title.
+   A title with no trailing element is unaffected: one flex item, still
+   left-aligned. */
+.example-item .ex-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+.example-item .ex-desc {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* ─── Icon sidebar wrapper, wraps icon sidebar + panes on desktop ─── */
+.playground-body {
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+  min-height: 0;
+  height: 100%;
+}
+
+/* ─── Thin vertical icon sidebar (activity bar) ─── */
+.playground-icon-sidebar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 40px;
+  padding: 6px 0;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+  z-index: 5;
+}
+
+/* Top group: regular panel buttons. */
+.playground-icon-sidebar-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+}
+
+.playground-icon-sidebar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+
+.playground-icon-sidebar-btn:hover {
+  color: var(--text);
+  background: var(--bg3);
+}
+
+/* Active (selected) is accent-tinted so it reads as "this panel is
+   selected" rather than just "hovered" (hover uses the neutral --bg3). */
+.playground-icon-sidebar-btn.active {
+  color: var(--primary);
+  background: var(--primary-glow);
+}
+
+.playground-icon-sidebar-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* ─── Content area next to the icon sidebar ─── */
+.playground-body-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* ─── Files sidebar panel (between icon sidebar and body content) ─── */
+.playground-files-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  flex-shrink: 0;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+  min-height: 0;
+}
+
+.playground-files-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.playground-files-sidebar-title {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.playground-files-sidebar-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.15s, background 0.15s;
+}
+
+.playground-files-sidebar-close:hover {
+  color: var(--text);
+  background: var(--bg3);
+}
+
+/* ─── Shared files panel component (playground-files-*) ─── */
+.playground-files {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.playground-files-dragging {
+  outline: 2px dashed var(--primary);
+  outline-offset: -4px;
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+}
+
+.playground-files-toolbar {
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+.playground-files-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.playground-files-toolbar-btn:hover {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.playground-files-hidden-input {
+  display: none;
+}
+
+.playground-files-target-hint {
+  padding: 6px 10px;
+  background: var(--bg2);
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playground-files-target-hint strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.playground-files-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.playground-files-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 4px 4px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  position: relative;
+}
+
+.playground-files-row:hover {
+  background: var(--bg3);
+}
+
+.playground-files-row-selected {
+  background: color-mix(in srgb, var(--primary) 15%, transparent);
+}
+
+.playground-files-row-drop-target {
+  background: color-mix(in srgb, var(--primary) 24%, transparent);
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
+}
+
+.playground-files-chevron {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.playground-files-chevron-spacer {
+  display: inline-block;
+  width: 11px;
+  flex-shrink: 0;
+}
+
+.playground-files-icon {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.playground-files-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playground-files-size {
+  color: var(--text-dim);
+  font-size: 10px;
+  font-family: var(--font-mono);
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
+/* Context menu styling matches the Base UI menus used elsewhere
+   (examples-dropdown). Items already get the common .example-item
+   treatment; only file-tree-specific tweaks live here. */
+.playground-files-ctx-menu {
+  min-width: 160px;
+}
+
+/* Lay icons and labels on the same line. */
+.playground-files-ctx-menu .example-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.playground-files-ctx-danger {
+  color: var(--red);
+}
+
+.playground-files-ctx-danger:hover,
+.playground-files-ctx-danger[data-highlighted] {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: var(--red);
+}
+
+/* Info dialog (compact) */
+.playground-files-info-popup {
+  min-width: 360px;
+}
+
+.playground-files-info-grid {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 6px 14px;
+  padding: 4px 0 8px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.playground-files-info-label {
+  color: var(--text-dim);
+}
+
+.playground-files-info-value {
+  color: var(--text);
+  word-break: break-all;
+}
+
+.playground-files-info-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.playground-files-rename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  background: var(--bg3);
+  color: var(--text);
+  border: 1px solid var(--primary);
+  border-radius: 3px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  outline: none;
+}
+
+.playground-files-empty {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.playground-files-empty-hint {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--text-muted, var(--text-dim));
+  font-size: 11px;
+}
+
+@media (max-width: 768px) {
+  .playground-icon-sidebar {
+    display: none;
+  }
+  .playground-files-sidebar {
+    display: none;
+  }
+}
+
+/* ─── Main panes ─── */
+.panes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  /* Pin the single grid row to the container height. Without this the
+     implicit `auto` row tracks its tallest item's content, so a tall
+     Settings pane (e.g. the Themes grid) silently stretched the editor
+     past the viewport, and a short one didn't fill it. */
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* While the Settings tab is active, pin the output pane to the cell the
+   settings panel overlays (row 1, column 2). Without this, the settings
+   pane's explicit placement claims that cell first and grid
+   auto-placement spills the output pane into an implicit second row,
+   which both shrank row 1 (the editor) and let the settings panel's
+   content height drive the editor's height. */
+.panes[data-settings-active] .output-pane {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+/* On desktop the settings tab sits in the output column only (so the
+   editor stays visible and re-themes live), so the editor keeps its
+   pane bar. The output pane bar is covered by the settings panel. On
+   mobile the settings panel covers the whole pane area, so hide the bar
+   underneath it there. */
+@media (max-width: 768px) {
+  /* The mobile panes area is a single tab-switched column and the
+     settings panel covers it absolutely, so undo the desktop pinning,
+     an explicit column 2 would otherwise open an implicit track. */
+  .panes[data-settings-active] .output-pane {
+    grid-row: auto;
+    grid-column: auto;
+  }
+  .panes[data-settings-active] .pane-bar {
+    display: none;
+  }
+}
+
+/* ─── Editor pane ─── */
+.editor-pane {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+  position: relative;
+}
+
+.pane-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  height: 36px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.pane-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.pane-bar-sep {
+  flex: 1;
+}
+
+.kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  /* Match the color of the "Editor" / "Output" pane heading
+     (`--text-dim`) so the keyboard hint reads as part of the same
+     pane-bar caption row instead of competing with it. */
+  color: var(--text-dim);
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.kbd-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.kbd-plus {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+/* On touch devices the user can't press Ctrl/Cmd+Enter, so hide the
+   shortcut hint. Desktop touchscreens with a mouse keep the hint via
+   the pointer-modality query; very narrow viewports also drop it as a
+   defensive fallback for browsers without modality support. */
+@media (hover: none) and (pointer: coarse), (max-width: 540px) {
+  .kbd,
+  .kbd-group,
+  .kbd-plus {
+    display: none;
+  }
+}
+
+.run-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  /* Slightly tighter radius than the rest of the chrome, the Run
+     button is the primary action and reads as more "button-like" with
+     a small-but-deliberate corner. */
+  border-radius: 4px;
+  background: var(--primary);
+  border: none;
+  color: white;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.run-btn:hover {
+  filter: brightness(1.1);
+}
+.run-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: none;
+}
+
+.run-btn svg {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  /* The lucide `Play` icon is stroke-based, so color both the stroke
+     and the fill so the triangle reads as a solid white glyph. */
+  fill: white;
+  stroke: white;
+}
+.run-btn.running {
+  opacity: 0.75;
+  cursor: not-allowed;
+}
+.run-btn-spinner {
+  animation: playground-spin 0.75s linear infinite;
+  fill: none;
+}
+/* Live elapsed time beside "Running…". Tabular figures so the ticking digits
+   don't shift the button's width. */
+.run-btn-elapsed {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+@keyframes playground-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ─── Split run button (shown when editor has a selection) ─── */
+.run-btn-split {
+  display: flex;
+  align-items: stretch;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--primary);
+  transition: all 0.15s;
+}
+.run-btn-split.running {
+  opacity: 0.75;
+}
+.run-btn-split-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: transparent;
+  border: none;
+  color: white;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.run-btn-split-main:hover {
+  filter: brightness(1.1);
+}
+.run-btn-split-main:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  filter: none;
+}
+.run-btn-split-main svg {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  fill: white;
+  stroke: white;
+}
+.run-btn-split-divider {
+  width: 1px;
+  background: rgba(255, 255, 255, 0.3);
+  flex-shrink: 0;
+}
+.run-btn-split-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  background: transparent;
+  border: none;
+  color: white;
+  cursor: pointer;
+}
+.run-btn-split-chevron:hover {
+  filter: brightness(1.1);
+}
+.run-btn-split-chevron:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  filter: none;
+}
+.run-btn-split-chevron svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* ─── Run split dropdown menu ─── */
+.run-split-dropdown {
+  min-width: 200px;
+}
+.run-split-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text);
+  border-radius: 4px;
+}
+.run-split-item[data-highlighted],
+.run-split-item:hover {
+  background: var(--menu-item-hover);
+}
+.run-split-item-label {
+  flex: 1 1 auto;
+}
+.run-split-item-kbd {
+  color: var(--text-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+/* ─── Multi-entry-point split run button (non-SQL playgrounds) ─────
+ *
+ * Visual style copied from `.run-btn-split-main` above (per spec,
+ * deliberately not reusing the class name) so the C / C++ / Java /
+ * C# / Python / R / JS / TS / PHP playgrounds get the same primary
+ * button + chevron + divider treatment as the SQL playground's
+ * "Run Selection / Run All" split control. */
+.playground-run-multi {
+  display: flex;
+  align-items: stretch;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--primary);
+  transition: all 0.15s;
+  /* Cap the overall width so very long labels truncate inside the
+   * primary button instead of pushing the toolbar out of bounds. */
+  max-width: 240px;
+}
+.playground-run-multi.running {
+  opacity: 0.75;
+}
+/* A run that can be stopped isn't a dead control, so it keeps full contrast
+   and switches to the danger color — the button is now the way out of a
+   runaway loop, not a progress indicator. */
+.playground-run-multi.running.stoppable {
+  opacity: 1;
+  background: var(--danger);
+}
+.playground-run-multi-main.stop {
+  cursor: pointer;
+}
+.playground-run-multi-main.stop:disabled {
+  cursor: progress;
+}
+.playground-run-multi-main {
+  /* Override `.run-btn` background to participate in the shared group
+   * background; the parent provides the brand color. */
+  background: transparent !important;
+  border-radius: 0;
+  padding: 5px 12px;
+  min-width: 0;
+}
+.playground-run-multi-main:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.playground-run-multi-main:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  filter: none;
+}
+.playground-run-multi-main.has-chevron {
+  /* Visual divider between primary action and the chevron, same
+   * 1px translucent-white treatment as `.run-btn-split-divider`. */
+  box-shadow: inset -1px 0 0 0 rgba(255, 255, 255, 0.3);
+}
+.playground-run-multi-label {
+  /* Truncate long entry-file labels with an ellipsis. The full label
+   * shows in a Base UI popover on hover. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+/* The entry-file stem inside a Run label, rendered as inline <code>
+ * instead of literal backticks. The chip derives its background from
+ * `currentColor` so it reads naturally in every context the label
+ * appears: white-on-brand inside the primary button, and dark-on-light
+ * (or light-on-dark) inside the hover popover and chevron dropdown.
+ * `em`-based sizing keeps the chip proportional to each context's font
+ * size (13px button / 11px popover). */
+.playground-run-entry {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 3px;
+  padding: 0.05em 0.35em;
+  /* Breathing room between the "Run" verb and the entry-file chip so
+     the two don't read as one crammed token (e.g. Run · index). */
+  margin-left: 0.25em;
+}
+.playground-run-multi-chevron {
+  background: transparent !important;
+  border-radius: 0;
+  padding: 5px 8px;
+  flex-shrink: 0;
+}
+.playground-run-multi-chevron:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.playground-run-multi-chevron:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  filter: none;
+}
+.playground-run-multi-chevron svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  fill: white;
+  stroke: white;
+}
+
+.playground-run-multi-dropdown {
+  min-width: 200px;
+}
+.playground-run-multi-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text);
+  border-radius: 4px;
+}
+.playground-run-multi-item[data-highlighted],
+.playground-run-multi-item:hover {
+  background: var(--menu-item-hover);
+}
+/* An entry whose file is blank: `runCode` has nothing to execute, so the row
+   stays visible (it still says which file is empty) but reads as inert. */
+.playground-run-multi-item[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.playground-run-multi-item[data-disabled]:hover {
+  background: transparent;
+}
+.playground-run-multi-item-label {
+  flex: 1 1 auto;
+}
+/* Right-aligned, muted keyboard-shortcut hint inside a Run dropdown
+   row, mirrors the SQL playground's `.run-split-item-kbd`. */
+.playground-run-multi-item-kbd {
+  color: var(--text-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.editor-wrap {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+
+/* All CodeMirror overrides below are scoped under `.playground-root` so they
+   only apply inside a playground page. Without this scoping, the
+   `!important` background/font rules leak globally and override the
+   embedded CodeBlock editors on `/learn` pages whenever the playground
+   stylesheet has been loaded (e.g. after an SPA navigation
+   /playground → /learn), making the learn-page editors render with the
+   playground's `--bg` / palette tokens instead of their own. */
+.playground-root .cm-editor {
+  height: 100% !important;
+  font-family: var(--font-mono) !important;
+  font-size: var(--cm-font-size, 14px) !important;
+  line-height: 1.7 !important;
+  background: var(--bg) !important;
+  font-variant-ligatures: none !important;
+  font-feature-settings:
+    "calt" 0,
+    "liga" 0,
+    "clig" 0,
+    "dlig" 0 !important;
+}
+.playground-root .cm-editor .cm-scroller,
+.playground-root .cm-editor .cm-content {
+  font-variant-ligatures: inherit !important;
+  font-feature-settings: inherit !important;
+  font-family: inherit !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+}
+.playground-root .cm-editor .cm-scroller {
+  height: 100%;
+}
+.playground-root .cm-gutters {
+  background: var(--bg) !important;
+  border-right: 1px solid var(--border) !important;
+}
+.playground-root .cm-lineNumbers .cm-gutterElement {
+  color: var(--text-dim) !important;
+}
+
+/* ─── Subtle selection background for all themes ─── */
+/* Overrides each theme's native selection color with a low-opacity
+   accent tint so the highlight is visible but never distracting.
+   Two selectors are needed: the non-focused layer (.cm-selectionBackground
+   directly on the element) and the focused selection layer rendered by
+   CodeMirror's drawSelection() plugin. */
+.playground-root .cm-selectionBackground {
+  background: color-mix(in srgb, var(--primary) 22%, transparent) !important;
+}
+.playground-root
+  .cm-focused
+  > .cm-scroller
+  > .cm-selectionLayer
+  .cm-selectionBackground {
+  background: color-mix(in srgb, var(--primary) 30%, transparent) !important;
+}
+/* Native ::selection (shown when the editor loses focus or the
+   browser falls back from the CM layer). */
+.playground-root .cm-line::selection,
+.playground-root .cm-line > span::selection,
+.playground-root .cm-line > span > span::selection {
+  background: color-mix(in srgb, var(--primary) 30%, transparent) !important;
+}
+.playground-root .cm-line::-moz-selection,
+.playground-root .cm-line > span::-moz-selection,
+.playground-root .cm-line > span > span::-moz-selection {
+  background: color-mix(in srgb, var(--primary) 30%, transparent) !important;
+}
+
+/* ─── Tomorrow Night Eighties, selection override ─── */
+/* The theme sets selection to #2D2D2D which is identical to the editor
+   background after the playground palette override, making selected text
+   invisible. The global subtle rule above already fixes this, but we keep
+   the TN80s entry to ensure the non-focused layer also uses the accent
+   tint rather than the invisible theme default. */
+.playground-root .cm-s-tomorrow-night-eighties .cm-selectionBackground,
+.playground-root
+  .cm-s-tomorrow-night-eighties.cm-focused
+  > .cm-scroller
+  > .cm-selectionLayer
+  .cm-selectionBackground {
+  background: color-mix(in srgb, var(--primary) 30%, transparent) !important;
+}
+.playground-root .cm-s-tomorrow-night-eighties .cm-line::selection,
+.playground-root .cm-s-tomorrow-night-eighties .cm-line > span::selection,
+.playground-root .cm-s-tomorrow-night-eighties .cm-line > span > span::selection {
+  background: color-mix(in srgb, var(--primary) 30%, transparent) !important;
+}
+.playground-root .cm-s-tomorrow-night-eighties .cm-line::-moz-selection,
+.playground-root .cm-s-tomorrow-night-eighties .cm-line > span::-moz-selection,
+.playground-root .cm-s-tomorrow-night-eighties .cm-line > span > span::-moz-selection {
+  background: color-mix(in srgb, var(--primary) 30%, transparent) !important;
+}
+
+/* ─── Output pane ─── */
+.output-pane {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+
+.output-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* Modest bottom padding, the auto-scroll places the most recent output
+     near the top of the viewport, so users no longer need huge slack
+     below the last cell. */
+  padding: 16px 16px 32px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.output-body::-webkit-scrollbar {
+  width: 6px;
+}
+.output-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.output-body::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+/* Welcome state */
+.welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 6px;
+  color: var(--text);
+  /* Pin the empty-state text to Inter. Without this the heading/body simply
+     inherit the document font, which is fine on the standalone playground but
+     lets a host's typography leak in wherever the playground is mounted inside
+     another styled context (the heading especially, see `.welcome h3`). */
+  font-family: var(--font-ui);
+  text-align: center;
+  padding: 32px;
+}
+.welcome-icon {
+  /* Tints the static DiamondMark brand SVG (it draws with currentColor). */
+  color: var(--primary);
+  line-height: 0;
+  margin-bottom: 4px;
+}
+.welcome-icon svg {
+  display: block;
+}
+.welcome h3 {
+  /* "Run a query to see results" is an <h3>. A bare `h3` selector (e.g. the
+     /learn docs' `h1–h6 { font-family: var(--font-sans) }`) would otherwise
+     win over the inherited value above, so pin Inter directly here, the
+     `.welcome h3` selector outranks a lone element selector. */
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 500;
+  margin: 0;
+}
+.welcome p {
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.6;
+  max-width: 240px;
+  margin-top: 8px;
+}
+
+@keyframes playground-fadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ─── Output segments ───
+   One run renders as a single OUTPUT cell whose body stacks segments in
+   chronological order: text, dataframes, figures, charts, notebook
+   style. Visually heavy segments are height-capped so a giant figure /
+   frame stays in the page flow but remains reachable via its own
+   scrollbar. */
+.out-seg-stderr {
+  color: var(--red);
+}
+/* A program writing to stderr deliberately (PHP's error_log, fwrite to
+   STDERR) is not reporting a failure; dimmed keeps it distinct from both
+   the program's own output and a real diagnostic. */
+.out-seg-log {
+  color: var(--text-dim);
+}
+.out-seg-image {
+  text-align: center;
+  white-space: normal;
+  max-height: 600px;
+  overflow: auto;
+}
+.out-seg-image img {
+  max-width: 100%;
+  border-radius: 4px;
+}
+/* Kept in lockstep with `.outCellPlot` in ChallengeCard.module.css: no
+   scroller of its own, because the output panel around it already scrolls
+   and nesting the two gives one figure two scrollbars. */
+.out-seg-plot {
+  white-space: normal;
+}
+.plotly-chart {
+  width: 100%;
+  max-width: 100%;
+  height: clamp(240px, 42vw, 400px);
+}
+
+/* DataFrame tables, kept in lockstep with `.outCellHtml table` in
+   ChallengeCard.module.css (same declarations, --ch-* tokens instead):
+   the Jupyter-notebook default look (600-weight header row and index
+   column, very subtle row striping, right-aligned cells, no cell
+   borders) in slightly tightened Inter (--font-sans) at a compact size.
+   Content-width like Jupyter, never stretched; the wrapper scrolls both
+   axes for big frames. */
+.dataframe-wrap {
+  /* Horizontal only, and no height cap. `.output-body` is the pane that
+     scrolls; a second scroller nested inside it gives one frame two
+     scrollbars, and because `.output-body` is a column flex container the
+     cells also shrink to fit before it ever scrolls, so several frames in one
+     run came out as several separately-scrolling stubs. Kept in lockstep with
+     `.outCellHtml` in ChallengeCard.module.css, where the same bug was
+     reported.
+
+     `overflow-y: hidden` rather than `visible` because CSS refuses to mix
+     them: set one axis to anything but `visible` and the other computes to
+     `auto`, which puts the inner scrollbar straight back. Nothing is clipped,
+     since without a height cap there is no vertical overflow. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 0;
+  /* The merged output body renders text with pre-wrap, the newlines
+     between the tags of pandas' HTML must not become blank lines. */
+  white-space: normal;
+}
+
+.dataframe-wrap table {
+  border-collapse: collapse;
+  border: none;
+  font-family: var(--font-sans, Inter, system-ui, sans-serif);
+  letter-spacing: -0.011em;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  width: auto;
+  margin: 0;
+}
+.dataframe-wrap th {
+  padding: 3px 10px;
+  background: transparent;
+  border: none;
+  text-align: right;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.dataframe-wrap thead th {
+  border-bottom: 1px solid var(--border);
+}
+.dataframe-wrap td {
+  padding: 3px 10px;
+  border: none;
+  text-align: right;
+  white-space: nowrap;
+  /* One enormous value shouldn't blow out its column. */
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Very subtle striping on alternate body rows, like Jupyter. The index
+   <th> cells stripe with their row. */
+.dataframe-wrap tbody tr:nth-child(even) td,
+.dataframe-wrap tbody tr:nth-child(even) th {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.dataframe-wrap tbody tr:hover td,
+.dataframe-wrap tbody tr:hover th {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+/* Middle-truncation marker cells/columns (R runtime), pandas renders
+   its own "..." cells which inherit the same muted color. */
+.dataframe-wrap .dataframe-ellipsis-row td,
+.dataframe-wrap .dataframe-ellipsis-col {
+  text-align: center;
+  color: var(--text-dim);
+}
+/* `NA` rendered as a value (R runtime): muted, so it reads as "missing"
+   rather than as text the program printed, and never as an empty cell. */
+.dataframe-wrap .dataframe-na {
+  color: var(--text-dim);
+  font-style: italic;
+}
+/* Footer row that states the full row/column count for truncated frames. */
+.dataframe-wrap .dataframe-rows-footer {
+  padding: 4px 10px;
+  font-family: var(--font-sans, Inter, system-ui, sans-serif);
+  font-size: 14px;
+  color: var(--text-dim);
+  text-align: right;
+  border-top: 1px solid var(--border);
+}
+/* Dimensions line pandas appends below a truncated frame. */
+.dataframe-wrap p {
+  margin: 6px 0 0;
+  font-family: var(--font-sans, Inter, system-ui, sans-serif);
+  font-size: 14px;
+  color: var(--text-dim);
+}
+
+/* Clear button, uses a subtle border that blends with the pane bar
+   while keeping the label readable across editor themes. The label
+   color matches the "Editor"/"Output" pane heading so the two
+   captions read as part of the same row. */
+.clear-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 12px;
+  font-family: var(--font-ui);
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.clear-btn svg {
+  flex-shrink: 0;
+}
+.clear-btn:hover {
+  border-color: var(--text-muted);
+  color: var(--text);
+  background: var(--bg);
+}
+
+/* Icon-only buttons (e.g. the "copy to clipboard" affordance in the
+   editor pane bar and each output cell header). Sized to match the
+   surrounding pane-bar text controls without dominating them. */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background 0.15s;
+}
+.icon-btn:hover {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--bg3);
+}
+.icon-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+/* Toggled-on state for pane-bar icon toggles (e.g. auto-run): accent
+   tint so on/off reads at a glance, on top of the paired on/off icons
+   (Zap vs ZapOff). */
+.icon-btn.active {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.icon-btn.active:hover {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+.icon-btn svg {
+  display: block;
+}
+
+/* Tight group wrapping Copy + Format icon buttons so they sit closer
+   together than the surrounding pane-bar gap. */
+.pane-editor-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* ─── Info popover ─── */
+.info-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 32px #0008;
+  width: 240px;
+  z-index: 100;
+  overflow: hidden;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: playground-fadeSlide 0.18s ease;
+}
+/* Label above value, both on the same left edge.
+   The old layout put the label left and the value hard right, which at
+   this width left long values ("almostnode (browser-native Node.js)")
+   wrapping into a ragged right-aligned block that read as unrelated to
+   its own label. Stacking gives every value the full panel width and one
+   shared left edge, so the rows line up down the panel. */
+.info-popover-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.info-popover-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.info-popover-val {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  font-family: var(--font-mono);
+  /* Long engine strings must wrap inside the panel rather than widen it. */
+  overflow-wrap: anywhere;
+}
+.info-popover-val a {
+  color: var(--primary);
+  text-decoration: none;
+}
+.info-popover-val a:hover {
+  text-decoration: underline;
+}
+.info-github-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.info-popover-notes {
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.55;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.settings-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bg3);
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  transition: all 0.12s;
+}
+.settings-close:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+/* Tabs layout: horizontal text+icon tabs above the panel body on
+   desktop, vertical icon-only tabs along the left side on mobile. The
+   shared structure means the same Tabs.Root can drive both. */
+.settings-tabs {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.settings-tabs-list {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 0 10px;
+  flex-shrink: 0;
+  background: var(--bg2);
+}
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 18px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  /* Use the primary text color (white in dark themes, near-black in
+     light themes) so the tab labels read clearly even when the tab is
+     not selected. */
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background-color 0.15s;
+  border-radius: 4px 4px 0 0;
+}
+.settings-tab:hover {
+  background: color-mix(in srgb, var(--bg2) 97%, var(--text) 3%);
+}
+.settings-tab[data-active] {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--bg2) 97%, var(--text) 3%);
+  border-bottom-color: var(--primary);
+  font-weight: 500;
+}
+.settings-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--text-muted);
+}
+.settings-tab svg {
+  flex-shrink: 0;
+}
+
+/* ✕ button pinned to the far right of the settings tab bar, closes the
+   Settings tab and returns to the previously-active surface. */
+.settings-tabs-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.settings-tabs-close:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+.settings-tabs-close:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--text-muted);
+}
+
+.settings-panel-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* The settings panel renders in a Dialog portal at body level, so it
+     falls outside .playground-root and doesn't inherit the global scrollbar
+     theme. Re-apply it explicitly here. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.settings-panel-pane::-webkit-scrollbar {
+  width: 6px;
+}
+.settings-panel-pane::-webkit-scrollbar-track {
+  background: transparent;
+}
+.settings-panel-pane::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+.settings-panel-pane::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
+.settings-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+/* Restore-defaults / clear-localStorage actions. Sit at the bottom of
+   the General tab, separated from the rest by a divider so they don't
+   read as just-another-toggle. The buttons are grouped into rounded
+   cards, neutral maintenance actions in one, destructive actions in a
+   red-tinted "danger" one, with each row carrying a soft tinted icon
+   chip, so the section reads as deliberate UI rather than a raw button
+   stack. */
+.settings-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.settings-actions-group {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.settings-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+/* Hairline divider between stacked rows inside a group. */
+.settings-action-btn + .settings-action-btn {
+  border-top: 1px solid var(--border);
+}
+.settings-action-btn:hover {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+.settings-action-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+/* Soft tinted chip behind each row's icon, brand blue for neutral
+   actions, red for destructive ones. */
+.settings-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+.settings-action-icon svg {
+  flex-shrink: 0;
+}
+.settings-action-label {
+  min-width: 0;
+}
+/* Destructive rows: red text + red-tinted chip, with the group border
+   warmed toward red so the danger card reads at a glance. */
+.settings-actions-group-danger {
+  border-color: color-mix(in srgb, var(--red) 35%, var(--border));
+}
+.settings-actions-group-danger .settings-action-btn + .settings-action-btn {
+  border-top-color: color-mix(in srgb, var(--red) 20%, var(--border));
+}
+.settings-action-danger {
+  color: var(--red);
+}
+.settings-action-danger .settings-action-icon {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: var(--red);
+}
+.settings-action-danger:hover {
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+  color: var(--red);
+}
+
+/* On narrow viewports the settings panel takes (almost) the full screen
+   and the tabs collapse to a horizontal row of icon-only pills across
+   the top, so the body keeps its vertical room. The labels are visually
+   hidden but kept in the DOM for screen readers. */
+@media (max-width: 768px) {
+  .settings-tabs-list {
+    gap: 6px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .settings-tab {
+    flex: 1;
+    padding: 9px 10px;
+    margin-bottom: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    justify-content: center;
+  }
+  .settings-tab svg {
+    width: 18px;
+    height: 18px;
+  }
+  .settings-tab[data-active] {
+    /* No border around the active pill on mobile, the filled background
+       and primary text color already mark it as selected. */
+    background: var(--bg3);
+    color: var(--primary);
+  }
+  .settings-tab-label {
+    /* Visually hidden, keep available to assistive tech via aria. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  /* The ✕ keeps its intrinsic size at the end of the pill row. */
+  .settings-tabs-close {
+    margin-left: 4px;
+  }
+}
+
+/* Setting row */
+.setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Set like the switch rows under it (Word Wrap, Code Suggestions,
+   Appearance). It was an 11px uppercase caption, so the one slider row
+   read as a section heading over the rest. */
+.setting-label {
+  font-size: 13px;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.setting-label svg {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+/* Native <select> for the few enumerated settings (Code Suggestions),
+   drawn as a quiet pill so it sits beside the switches without shouting.
+   The chevron is a lucide icon laid over the select (a <select> takes no
+   pseudo-elements), in `currentColor` like every other icon here. */
+.setting-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+.setting-select {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 28px 4px 10px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.setting-select-chevron {
+  position: absolute;
+  right: 8px;
+  pointer-events: none;
+  color: var(--text-dim);
+}
+.setting-select:hover {
+  background-color: var(--bg3);
+}
+.setting-select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.setting-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+/* Font size slider */
+.font-size-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.font-size-val {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--primary);
+  min-width: 30px;
+  text-align: right;
+}
+input[type="range"].fs-slider {
+  flex: 1;
+  height: 4px;
+  appearance: none;
+  background: var(--bg3);
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"].fs-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+}
+input[type="range"].fs-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--primary);
+  margin-top: -6px;
+  box-shadow: 0 0 0 3px var(--primary-glow);
+  transition: box-shadow 0.15s;
+}
+input[type="range"].fs-slider:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 5px var(--primary-glow);
+}
+input[type="range"].fs-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.font-size-row.disabled .font-size-val {
+  opacity: 0.5;
+}
+
+/* Setting row checkbox (e.g. "Use Different Font Size for Outputs") */
+.setting-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+.setting-checkbox-row input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  cursor: pointer;
+  border: none;
+  border-radius: 4px;
+  background: var(--bg3);
+  box-shadow: none;
+  outline: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.12s;
+}
+.setting-checkbox-row input[type="checkbox"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+.setting-checkbox-row input[type="checkbox"]:checked {
+  background: color-mix(in srgb, var(--primary) 80%, var(--bg3));
+}
+.setting-checkbox-row input[type="checkbox"]:checked::after {
+  content: "";
+  display: block;
+  width: 4px;
+  height: 7px;
+  border: 1.5px solid var(--bg);
+  border-top: none;
+  border-left: none;
+  transform: rotate(40deg) translate(-1px, -1px);
+}
+
+/* Setting row using a Base UI Switch (e.g. Word Wrap, Clear Output). The
+   label and the switch sit on opposite ends of the row so the affordance
+   reads as a toggle rather than a checkbox group. */
+.setting-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+/* Icon + text label inside a switch row. Mirrors the flex+gap of
+   `.setting-label` so icons align with those on slider rows. */
+.setting-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.setting-switch-label svg {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+.bui-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--bg3);
+  border: none;
+  cursor: pointer;
+  outline: none;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background-color 0.15s;
+}
+.bui-switch[data-checked] {
+  background: var(--primary);
+}
+.bui-switch:focus-visible {
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+.bui-switch-thumb {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  /* Recessive while off: a filled, full-contrast knob on a grey track reads
+     as the *enabled* one when it sits next to a real on switch. */
+  background: var(--text-dim);
+  transform: translateX(4px);
+  transition:
+    transform 0.15s,
+    background-color 0.15s;
+}
+.bui-switch[data-checked] .bui-switch-thumb {
+  transform: translateX(16px);
+  background: white;
+}
+.bui-switch[data-disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ─── Appearance (light/dark) toggle ─── */
+/* ─── Packages drawer ─── */
+.pkg-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: #0005;
+  backdrop-filter: blur(2px);
+}
+
+.pkg-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 301;
+  width: 380px;
+  max-width: 100vw;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 32px #0006;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+  /* The Base UI Drawer.Viewport ancestor has `pointer-events: none`
+     so nested drawers can share the same bottom-anchored stack; the
+     popup itself needs to opt back in to receive clicks. */
+  pointer-events: auto;
+}
+
+.pkg-drawer-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The drag handle is only meaningful for the bottom-sheet (mobile)
+   presentation; hide it for the right-anchored desktop side panel.
+   Uses a descendant (not direct-child) selector so it still matches when
+   a drawer nests the handle inside `.pkg-drawer-content` (e.g. the
+   workspace manager), which previously leaked the handle onto desktop. */
+.pkg-drawer .mobile-menu-handle {
+  display: none;
+}
+@media (max-width: 768px) {
+  .pkg-drawer .mobile-menu-handle {
+    display: block;
+  }
+}
+
+.pkg-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  flex-shrink: 0;
+}
+.pkg-drawer-title {
+  /* Same heading-leak guard as .mobile-menu-drawer-title, this Drawer.Title
+     heading is portalled to body and would otherwise pick up the /learn
+     docs' `h1–h6` rule (Inter with tightened display tracking). */
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pkg-drawer-hint {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.pkg-count-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  background: var(--primary-glow);
+  color: var(--primary);
+  border-radius: 10px;
+}
+
+.pkg-search-wrap {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  position: relative;
+}
+.pkg-search {
+  width: 100%;
+  padding: 7px 10px 7px 32px;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.pkg-search:focus {
+  border-color: var(--primary);
+}
+.pkg-search-icon {
+  position: absolute;
+  left: 26px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-dim);
+  pointer-events: none;
+}
+.pkg-search-icon svg {
+  width: 13px;
+  height: 13px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+}
+
+.pkg-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+.pkg-body::-webkit-scrollbar {
+  width: 5px;
+}
+.pkg-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.pkg-body::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.pkg-category-label {
+  padding: 10px 16px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.pkg-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 16px;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.1s;
+  border-radius: 0;
+}
+.pkg-item:hover {
+  background: var(--menu-item-hover);
+}
+.pkg-item:focus-visible {
+  outline: none;
+  background: var(--bg3);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+/* Wraps the import-on-click button and the optional Example button
+   side-by-side so the row gets a unified hover state. */
+.pkg-item-row {
+  display: flex;
+  align-items: stretch;
+}
+.pkg-item-row:hover {
+  background: var(--bg3);
+}
+.pkg-item-row:hover .pkg-item {
+  background: transparent;
+}
+.pkg-item-row .pkg-item {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Per-package "Example" affordance. Sits flush against the right of
+   the package row and reuses the playground's accent palette so it's
+   visually distinct from the default import-on-click action. */
+.pkg-example-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  margin: 8px 12px 8px 0;
+  flex-shrink: 0;
+  align-self: center;
+  transition:
+    background-color 0.12s,
+    color 0.12s,
+    border-color 0.12s;
+}
+.pkg-example-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--bg2);
+}
+.pkg-example-btn svg {
+  flex-shrink: 0;
+}
+
+.pkg-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.pkg-info {
+  flex: 1;
+  min-width: 0;
+}
+.pkg-name {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pkg-version {
+  font-size: 10px;
+  color: var(--text-dim);
+  font-weight: 400;
+  font-family: var(--font-ui);
+}
+.pkg-desc {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.pkg-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  line-height: 1.5;
+}
+.pkg-footer a {
+  color: var(--primary);
+  text-decoration: none;
+}
+.pkg-footer a:hover {
+  text-decoration: underline;
+}
+
+/* ─── Toast ─── */
+/* Toast styles live further down (near the toast-viewport rule). */
+
+/* Loading overlay, full-screen splash shown until the runtime finishes
+   booting. Layout: huge horizontally-scrolling title text fills the
+   middle of the viewport (faded out at the left/right edges via a CSS
+   mask), and a witty status line + full-width indeterminate progress
+   bar are pinned to the bottom. */
+.pyodide-loading {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  z-index: 999;
+  transition: opacity 0.4s;
+  overflow: hidden;
+}
+.pyodide-loading.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── Shared boot overlay: the brand diamond + status + progress bar,
+   matching the embedded code-block / challenge-card boot notice. ── */
+.pyodide-loading.playground-boot-overlay {
+  align-items: center;
+}
+.playground-boot-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 40px;
+  padding: 32px;
+  width: min(620px, calc(100vw - 48px));
+  text-align: center;
+  /* Fade in the card on mount — the CARD, never the overlay root. The
+     playground pages are ssr:false with no loading fallback (see
+     app/playground/<id>/page.tsx), so easing the loader in makes the blank →
+     loading-screen hop read as a transition rather than a pop. The root must
+     stay opaque from its first frame: its `background: var(--bg)` is what
+     hides the mounting playground UI (and the inline results-pane boot
+     notice) underneath, and animating opacity there let all of it bleed
+     through for 400ms — two loading screens at once. 0.4s mirrors the
+     overlay's fade-OUT (`transition: opacity 0.4s` + `.hidden`), so entry
+     and exit feel like one motion. */
+  animation: playground-boot-fade-in 0.4s ease-out;
+}
+@keyframes playground-boot-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .playground-boot-card {
+    animation: none;
+  }
+}
+.playground-boot-loader {
+  display: inline-flex;
+}
+.playground-boot-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+}
+.playground-boot-title {
+  font-family: var(--font-ui);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+/* Animated trailing ellipsis on the boot status: cycles 1 → 2 → 3 dots.
+   All three dots are always laid out and only their opacity animates, so
+   the centred title never shifts as they appear and disappear. */
+.playground-boot-ellipsis span {
+  opacity: 0;
+}
+.playground-boot-ellipsis span:nth-child(1) {
+  opacity: 1;
+}
+.playground-boot-ellipsis span:nth-child(2) {
+  animation: boot-ellipsis-2 1.5s infinite;
+}
+.playground-boot-ellipsis span:nth-child(3) {
+  animation: boot-ellipsis-3 1.5s infinite;
+}
+@keyframes boot-ellipsis-2 {
+  0%, 33% {
+    opacity: 0;
+  }
+  34%, 100% {
+    opacity: 1;
+  }
+}
+@keyframes boot-ellipsis-3 {
+  0%, 66% {
+    opacity: 0;
+  }
+  67%, 100% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .playground-boot-ellipsis span {
+    opacity: 1;
+    animation: none;
+  }
+}
+
+/* Explanatory line under a boot-overlay title. The loading screen itself is
+   just diamond + status + bar; this is what the workspace-conflict overlay
+   uses to explain itself, since it asks the user to choose rather than to
+   wait. */
+.playground-boot-hints {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.playground-boot-hint {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  color: var(--text-muted, #9aa4b2);
+  line-height: 1.6;
+  /* Slightly tighter than the playground's `normal`, which `.playground-root`
+     sets so monospace surfaces keep their natural spacing. This is UI prose in
+     the sans face, where that reset leaves it looser than the rest of the site
+     (globals.css runs body text at -0.015em, which this now matches). */
+  letter-spacing: -0.015em;
+}
+/* Workspace-conflict overlay, reuses the boot-overlay chrome but offers
+   actions instead of a progress bar (shown when the workspace is already
+   open in another browser tab). */
+.playground-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.playground-conflict-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  padding: 9px 16px;
+  /* 6px rather than the playground-wide --radius (8px): without a border the
+     fill reads a touch rounder than it measures, and these sit under a card
+     whose other corners are the larger radius. */
+  border-radius: 6px;
+  border: none;
+  background: var(--bg3);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+/* The secondary fill *is* --bg3, so hover can't be --bg3 as it was when these
+   had borders and sat on --bg2. Mixing the text color in shifts the surface
+   away from the card in whichever direction the palette runs: darker on
+   light, lighter on dark. Same move as `--menu-item-hover`. */
+.playground-conflict-btn:hover {
+  background: color-mix(in srgb, var(--text) 8%, var(--bg3));
+}
+/* The icon rides at the label's weight rather than competing with it. */
+.playground-conflict-btn svg {
+  flex: none;
+  opacity: 0.85;
+}
+.playground-conflict-btn-primary {
+  background: var(--primary);
+  color: #fff;
+}
+.playground-conflict-btn-primary:hover {
+  background: color-mix(in srgb, var(--primary) 88%, #000);
+}
+/* Copying a large database takes a moment, and the other two actions would
+   throw the copy away mid-flight, so all three go quiet while it runs. */
+.playground-conflict-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.playground-conflict-btn:disabled:hover {
+  background: var(--bg3);
+}
+.playground-conflict-btn-primary:disabled:hover {
+  background: var(--primary);
+}
+.playground-conflict-error {
+  color: var(--danger, #e35a5a);
+}
+/* The conflict illustration. Width-constrained with height auto so the
+   promoted art keeps its own aspect ratio (a cut-out is trimmed to its
+   subject, so it is not square even when generated square). */
+.playground-conflict-mark {
+  /* Wider than the 160px the home bento icons use, because this illustration
+     has to carry an expression: the bear stands side-on, so its head is about
+     a quarter of the frame, and at 160px the surprise on its face is simply
+     too small to read. Measured at both sizes on the rendered overlay. */
+  width: 240px;
+  height: auto;
+}
+.playground-boot-progress {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  margin-top: 12px;
+}
+.playground-boot-bar {
+  flex: 1;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg3);
+  overflow: hidden;
+}
+.playground-boot-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+.playground-boot-pct {
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted, #9aa4b2);
+  min-width: 48px;
+  text-align: right;
+}
+
+@media (max-width: 560px) {
+  .playground-boot-title {
+    font-size: 16px;
+  }
+}
+.pyodide-loading.playground-boot-overlay.has-error .playground-boot-title {
+  color: var(--red, #e57373);
+}
+
+/* Recovery affordance shown only in the error state, so a failed runtime
+   download isn't a dead end that requires a manual browser reload. */
+.playground-boot-retry {
+  margin-top: 16px;
+  padding: 8px 18px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border, currentColor);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.playground-boot-retry:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+/* Resizer, draggable divider between editor and output panes. A persistent
+   grip indicator makes it discoverable without requiring the user to hover to
+   find the hit area. */
+.resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  width: 8px;
+  z-index: 10;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  transition: background 0.15s;
+}
+.resizer::before {
+  content: "";
+  width: 2px;
+  height: 36px;
+  background: var(--text-dim);
+  opacity: 0.55;
+  border-radius: 1px;
+  transition: all 0.15s;
+}
+.resizer:hover::before,
+.resizer.dragging::before {
+  background: var(--primary);
+  opacity: 1;
+  height: 64px;
+  width: 3px;
+}
+.resizer:hover,
+.resizer.dragging {
+  background: var(--primary-glow);
+}
+
+/* Export dropdown reuses the examples-dropdown layout but anchors below
+   its own trigger button (which sits to the right of "Examples"). */
+.export-dropdown {
+  right: auto;
+  left: 0;
+  top: calc(100% + 6px);
+  width: 220px;
+}
+
+.export-item-text {
+  min-width: 0;
+}
+
+.export-item .ex-desc {
+  margin-top: 4px;
+}
+
+/* Group of several extension badges beside one item title (the unified
+   database-import entry). The title text keeps to one line; the badges
+   right-align and wrap to extra rows instead of squeezing it. */
+.ex-title-text {
+  white-space: nowrap;
+}
+.ext-badge-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 0;
+  margin-left: 8px;
+}
+
+/* File-extension badge, compact inline badge rendered beside the item title. */
+.ext-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--accent1);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+}
+
+/* ─── Mobile tab bar (hidden on desktop) ─────────────────────────────────
+   On narrow viewports the editor and output share the screen via this
+   tab switcher. On desktop the tab bar is hidden and both panes show
+   side-by-side as before. */
+.mobile-tabs {
+  display: none;
+}
+
+.mobile-tab {
+  flex: 1;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition:
+    color 0.12s,
+    border-color 0.12s;
+}
+.mobile-tab:hover {
+  color: var(--text);
+}
+.mobile-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--primary);
+}
+
+@media (max-width: 768px) {
+  .playground-app {
+    grid-template-rows: 48px 1fr;
+  }
+
+  /* Header on mobile is compact, the playground switcher stays on the
+     left and a single hamburger menu replaces all individual action
+     buttons. */
+  .playground-header {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .mobile-tabs {
+    display: flex;
+    align-items: stretch;
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+  }
+  /* The Settings tab fills the whole pane, so its own Editor/Output pane
+     switcher is meaningless while it's open, hide it. */
+  .mobile-tabs[data-settings-active] {
+    display: none;
+  }
+
+  /* The workspace badge + save menu move into the hamburger menu on mobile
+     so the header keeps just the logo, language switcher, and menu button. */
+  .workspace-badge,
+  .workspace-save-btn {
+    display: none;
+  }
+
+  .panes {
+    grid-template-columns: 1fr;
+  }
+
+  /* Show only the active pane on narrow viewports. Each pane fills the
+     remaining viewport so the editor / output area gets the entire
+     screen below the header + tab bar. */
+  .panes .editor-pane,
+  .panes .output-pane {
+    display: none;
+  }
+  .panes[data-mobile-tab="editor"] .editor-pane {
+    display: flex;
+    border-right: none;
+  }
+  .panes[data-mobile-tab="output"] .output-pane {
+    display: flex;
+  }
+
+  /* The drag-to-resize divider doesn't make sense in a tabbed layout. */
+  .resizer {
+    display: none;
+  }
+
+  /* Let the editor/output column shrink to the viewport. The flex chain
+     defaults to min-width:auto, so it was held open at the editor pane
+     bar's min-content width, which forced a ~96px horizontal overflow
+     at 390px. Relax min-width down the chain and drop the keyboard-only
+     run hint (no Ctrl/Cmd+Enter on touch) so the pane bar fits; the Run
+     label already truncates with an ellipsis. */
+  .playground-body,
+  .playground-body-content,
+  .panes,
+  .editor-pane,
+  .output-pane {
+    min-width: 0;
+  }
+  .editor-pane .kbd-group {
+    display: none;
+  }
+
+  /* Let the header fit a phone: let the logo group + workspace badge
+     shrink/truncate so the language switcher, badge, and menu button all
+     stay on one row without forcing the layout wider than the viewport. */
+  .playground-header,
+  .logo,
+  .ph-name-group,
+  .ph-name-wrap,
+  .workspace-badge {
+    min-width: 0;
+  }
+
+  /* The workspace name is the one elastic thing in the row, so it is what
+     gives when the name is long: it truncates instead of pushing the
+     Dataslope mark off the left edge. The two icon buttons beside it
+     never shrink.
+
+     Its width ceiling is *not* here, it sits beside the desktop `.ph-name`
+     rule further down the sheet. `.ph-name` here is no more specific than
+     the base rule, so a cap written at this point loses to it — which is
+     how the mobile ceiling ended up dead and a long name kept its 220px
+     desktop width on a phone. */
+  .ph-name-wrap > button,
+  .ph-name-group > button {
+    flex-shrink: 0;
+  }
+
+  /* Hide the CodeMirror line-number gutter on mobile so the code takes
+     the full width, and add a slight horizontal inset on each line so
+     tapping near the edge to position the caret / start a selection is
+     easier (without the inset the very first character sits flush
+     against the screen edge). */
+  .playground-root .cm-gutters {
+    display: none !important;
+  }
+  .playground-root .cm-line {
+    padding-left: 10px !important;
+    padding-right: 10px !important;
+  }
+}
+
+/* ─── Base UI popups (shared positioner -> popup styling) ──────────────
+   Base UI sets `data-starting-style` and `data-ending-style` on popups
+   during enter/exit, and `data-side` / `--transform-origin` on the
+   positioner, we use these to drive natural enter/exit animations. */
+.bui-popup {
+  outline: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 32px #0008;
+  overflow: hidden;
+  z-index: 9999;
+  color: var(--text);
+  transform-origin: var(--transform-origin, top center);
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.bui-popup[data-starting-style],
+.bui-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96) translateY(-4px);
+}
+
+/* The legacy .examples-dropdown rule used `position: absolute` because
+   it was anchored against `.header-action-wrap`. With Base UI's Menu it
+   is portalled and positioned via the Positioner element, so we strip
+   the absolute positioning when used inside `.bui-popup`. */
+.bui-popup.examples-dropdown {
+  position: static;
+  top: auto;
+  left: auto;
+  right: auto;
+}
+.bui-popup.export-dropdown {
+  width: 240px;
+}
+.bui-popup.info-popover {
+  position: static;
+  top: auto;
+  right: auto;
+  width: 260px;
+}
+.bui-popup.pane-btn-popover {
+  padding: 4px 8px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Menu items keep the same example-item / export-item presentation but
+   need keyboard-highlight states from Base UI's `data-highlighted`. */
+.example-item[data-highlighted] {
+  background: var(--menu-item-hover);
+  color: var(--text);
+  outline: none;
+}
+
+/* ─── Mobile consolidated menu (bottom-sheet drawer) ───
+    On narrow viewports the header collapses into a single hamburger
+    button that opens this Drawer. Examples / Export / Information are
+    nested bottom drawers so expanded content doesn't distort the menu. */
+.mobile-menu-btn {
+  color: var(--text);
+}
+
+.mobile-menu-backdrop {
+  /* Inherits position/color from .pkg-overlay; keep it opaque enough
+     that the editor underneath fades away on the small mobile screen. */
+  z-index: 320;
+  /* The playground's scrolling lives in inner panes (schema tree, results,
+     editor), not on `body`, so Base UI's modal body-scroll-lock has nothing
+     to lock and a drag over the dimmed area used to scroll the playground
+     behind the open sheet. Swallow the gesture here instead, the same guard
+     `.sql-db-backdrop` uses for the database dropdown. */
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+
+.mobile-drawer-viewport {
+  position: fixed;
+  inset: 0;
+  /* All mobile Drawer popups inherit layering from the viewport so
+     nested sheets can share one bottom-anchored stacking model. */
+  z-index: 321;
+  pointer-events: none;
+}
+
+.mobile-menu-drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+  box-shadow: 0 -8px 32px #0008;
+  display: flex;
+  flex-direction: column;
+  /* Cap the drawer at the dynamic viewport height so it always fits
+     within the visible area even when the mobile browser's URL bar
+     is showing. `vh` falls back for browsers without `dvh` support. */
+  max-height: 85vh;
+  max-height: 85dvh;
+  /* Required so the inner `.mobile-menu-drawer-body` can actually
+     overflow-scroll when accordion sections expand past the cap. */
+  min-height: 0;
+  outline: none;
+  /* Slide up from the bottom; Base UI flips data-starting-style /
+     data-ending-style during open/close. */
+  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  pointer-events: auto;
+}
+.mobile-menu-drawer[data-starting-style],
+.mobile-menu-drawer[data-ending-style] {
+  transform: translateY(100%);
+}
+/* Base UI marks parent drawers with `data-nested-drawer-open` and exposes
+   `--nested-drawers` as the number of child drawers currently in front.
+   Each stacked parent peeks upward by 10px and scales down by 3.5% per
+   nested level, keeping all mobile sheets anchored to the bottom. */
+.mobile-menu-drawer[data-nested-drawer-open] {
+  transform: translateY(calc(var(--nested-drawers, 0) * -10px))
+    scale(calc(1 - (var(--nested-drawers, 0) * 0.035)));
+  opacity: 0.72;
+}
+
+.mobile-menu-nested-drawer {
+  max-height: 78vh;
+  max-height: 78dvh;
+}
+
+.mobile-menu-handle {
+  width: 36px;
+  height: 4px;
+  background: var(--border);
+  border-radius: 2px;
+  margin: 8px auto 0;
+}
+
+.mobile-menu-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px 8px;
+}
+.mobile-menu-drawer-title {
+  /* Drawer.Title renders as a heading; pin the UI font so the docs'
+     `h1–h6 { font-family: var(--font-sans) }` rule (active when the
+     playground is embedded in /learn) can't override the portalled bottom
+     sheet's title with the docs' heading tracking. */
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+/* `Drawer.Content` is the sheet's only child, so it has to relay the
+   popup's height cap to the scrolling body — exactly what
+   `.pkg-drawer-content` does for the packages/workspaces drawers. Without
+   it the body sizes to its content and the popup's `max-height` just
+   clips: a menu longer than 85dvh (a signed-in Postgres one, say) left
+   its last rows below the fold with no way to scroll to them. */
+.mobile-menu-drawer-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.mobile-menu-drawer-body {
+  flex: 1;
+  /* Allow the flex item to shrink below its content size so
+     `overflow-y: auto` can actually take effect when accordion
+     sections (Examples / Export) expand past the drawer cap. */
+  min-height: 0;
+  overflow-y: auto;
+  /* Keep a flick that runs past the end of the menu inside the sheet
+     instead of chaining it to the playground underneath. */
+  overscroll-behavior: contain;
+  padding: 4px 8px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mobile-menu-drawer-body::-webkit-scrollbar {
+  width: 5px;
+}
+.mobile-menu-drawer-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.mobile-menu-drawer-body::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+/* The Files bottom-sheet hosts the full FilesPanel (toolbar + tree),
+   which expects to fill its container, so give it a definite, usable
+   height and let the panel scroll internally instead of the menu body. */
+.mobile-files-drawer-body {
+  padding: 0;
+  height: 60vh;
+  height: 60dvh;
+  overflow: hidden;
+}
+.mobile-files-drawer-body .playground-files {
+  height: 100%;
+}
+
+.mobile-menu-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: var(--font-ui);
+  color: var(--text);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  text-align: left;
+  width: 100%;
+  /* The row is an <a> when it navigates (the save panel's "Sign in to back
+     up"), so it must not pick up link underline/color. */
+  text-decoration: none;
+}
+.mobile-menu-action:hover,
+.mobile-menu-action:focus-visible {
+  background: var(--bg3);
+}
+
+.mobile-menu-chev {
+  color: var(--text-dim);
+  font-size: 16px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+/* Sectioned drawer rows mirroring the desktop ⋯ menu: uppercase group
+   labels, dim leading icons and mono count chips (MobileMoreSections). */
+.mobile-menu-label {
+  padding: 12px 12px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--menu-label, var(--text-dim));
+  user-select: none;
+}
+.mobile-menu-label:first-child {
+  padding-top: 6px;
+}
+.mobile-menu-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.mobile-menu-main > svg {
+  color: var(--menu-icon, var(--text-dim));
+  flex: none;
+}
+/* Two-line rows (the save sub-sheet mirrors the desktop menu's title +
+   subtitle), so the icon stays with the title rather than centring
+   against both lines. */
+.mobile-menu-main:has(.mobile-menu-sub) {
+  align-items: flex-start;
+}
+.mobile-menu-main:has(.mobile-menu-sub) > svg {
+  margin-top: 2px;
+}
+.mobile-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mobile-menu-sub {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-dim);
+  text-wrap: pretty;
+}
+/* Non-interactive note strip at the top of a sub-sheet (the save panel's
+   "Auto-saves in this browser as you work"). */
+.mobile-menu-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.mobile-menu-note > svg {
+  color: var(--green);
+  flex: none;
+}
+.mobile-menu-trailing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mobile-menu-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.mobile-menu-action:disabled {
+  cursor: default;
+}
+.mobile-menu-action:disabled:hover {
+  background: transparent;
+}
+
+/* Database selector surfaced at the top of the SQL playgrounds' mobile
+   drawer menu (an experiment alongside the sidebar copy). The trigger is
+   borderless by default and the drawer is now var(--bg), so give it a
+   visible outline and a divider to read as a distinct control. */
+.mobile-menu-db-selector {
+  padding: 2px 2px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.mobile-menu-db-selector .sql-database-selector {
+  border-color: var(--border);
+}
+
+/* Transparent layer over the parent menu while a sub-sheet is open, so a
+   tap anywhere on the parent dismisses the sub-sheet (acting as a
+   backdrop) instead of activating the row underneath. It sits above the
+   menu rows but below the sub-sheet, which renders in its own later
+   portal/viewport. */
+.mobile-menu-dismiss-catch {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+
+.mobile-menu-drawer-body > button.example-item {
+  background: transparent;
+  border: none;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--text-muted);
+}
+.mobile-menu-drawer-body.info-popover {
+  position: static;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  width: auto;
+  max-width: none;
+  padding: 8px 12px 4px;
+}
+
+/* ─── Packages drawer animation (Base UI Dialog) ─── */
+.pkg-overlay {
+  transition: opacity 0.2s ease;
+}
+.pkg-overlay[data-starting-style],
+.pkg-overlay[data-ending-style] {
+  opacity: 0;
+}
+.pkg-drawer {
+  /* Base UI handles open/close via data attributes; we drive a slide-in
+     transform off them so the panel feels native. */
+  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.pkg-drawer[data-starting-style],
+.pkg-drawer[data-ending-style] {
+  transform: translateX(100%);
+}
+
+@media (max-width: 768px) {
+  .pkg-drawer {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-width: none;
+    max-height: 85vh;
+    max-height: 85dvh;
+    border-left: none;
+    border-top: 1px solid var(--border);
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
+    box-shadow: 0 -8px 32px #0008;
+  }
+  .pkg-drawer[data-starting-style],
+  .pkg-drawer[data-ending-style] {
+    transform: translateY(100%);
+  }
+}
+
+/* ─── Dataslope running overlay ───
+   A bottom-anchored band that signals "code is running". The band uses
+   a vertical alpha mask so it fades completely to transparent at the
+   top (no hard horizontal seam against the output panel) and uses the
+   theme accent so it always matches the active editor theme. Inside the
+   band, two overlapping sine-wave SVG paths scroll horizontally to
+   evoke a smoothly flowing data stream, paired with an accent glow and
+   a bright "packet" line that streaks across the middle. */
+.dataslope-run-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+  z-index: 4;
+  /* Vertical alpha mask: fully opaque at the bottom, fully transparent
+     at the top so the band blends into whatever sits above it. */
+  -webkit-mask-image: linear-gradient(to top, #000 35%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 35%, transparent 100%);
+}
+.dataslope-run-overlay.active {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Smooth sine-wave SVG layer, replaces the previous diagonal stripe
+   pattern so the motion reads as a flowing curve rather than a stack
+   of hard "spikes". The path is wider than the viewBox so a simple
+   translateX loop produces a seamless scroll. */
+.dataslope-waves {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+.dataslope-wave {
+  fill: color-mix(in oklab, var(--primary) 40%, transparent);
+  transform: translateX(0);
+  will-change: transform;
+}
+.dataslope-wave--back {
+  fill: color-mix(in oklab, var(--primary) 22%, transparent);
+  animation: ds-run-wave-back 2.4s linear infinite;
+}
+.dataslope-wave--front {
+  fill: color-mix(in oklab, var(--primary) 45%, transparent);
+  animation: ds-run-wave-front 1.4s linear infinite;
+}
+
+/* Soft accent glow that tints the bottom edge of the band so the
+   waves sit on a colored base rather than the raw panel background. */
+.dataslope-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    120% 80% at 50% 110%,
+    color-mix(in oklab, var(--primary) 40%, transparent) 0%,
+    transparent 70%
+  );
+  animation: ds-run-glow-pulse 0.9s ease-in-out infinite alternate;
+}
+
+/* A bright, narrow data-flow line that streaks across the band.
+   This is the "data" half of the metaphor, a packet flying through. */
+.dataslope-stream {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--primary) 80%, white 20%) 50%,
+    transparent 100%
+  );
+  filter: blur(0.5px);
+  transform: translateX(-100%);
+  animation: ds-run-stream 1.1s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+
+/* Default: the dedicated mobile-variant overlay is hidden. The media
+   query below re-enables it on narrow viewports and hides the
+   in-output-pane instance, so only one overlay is ever painted at a
+   time. This rule MUST come before the @media block so the media-query
+   `display: block` wins on mobile (later same-specificity rules win). */
+.dataslope-run-overlay.dataslope-run-overlay--mobile {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* On mobile the overlay anchors to the visible viewport edge so it
+     remains visible while code is running, even if the user is on the
+     Editor tab. The `.mobile` variant is rendered as a sibling of the
+     panes (outside the tab-switched panes), while the desktop instance
+     stays inside `.output-pane` and is hidden on narrow viewports. */
+  .dataslope-run-overlay {
+    height: 38px;
+  }
+  .output-pane > .dataslope-run-overlay {
+    display: none;
+  }
+  .dataslope-run-overlay.dataslope-run-overlay--mobile {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 330;
+  }
+}
+
+/* ─── Confirm dialog (Base UI AlertDialog) ─── */
+/* The dimmed sheet behind every confirmation in the playgrounds.
+ *
+ * Clicking it closes the dialog, which is worth writing down because it did
+ * not always. These were Base UI *alert* dialogs, and an alert dialog
+ * hard-codes `disablePointerDismissal` — it deliberately ignores a click on
+ * its own backdrop so that a destructive choice has to be made explicitly.
+ * The effect in practice was a backdrop that dimmed the page, invited a
+ * click, and swallowed it; Escape and Cancel worked, so it read as a stuck
+ * dialog rather than a deliberate one.
+ *
+ * All twenty are ordinary `Dialog`s now, which dismiss on an outside press,
+ * and each popup carries `role="alertdialog"` so assistive technology still
+ * announces them as the interruptions they are. `DialogPopup` merges the
+ * caller's props last, which is what lets that role win over its own.
+ *
+ * If you add a confirmation here, use `Dialog` and give it that role. Reach
+ * for `AlertDialog` only when a stray click genuinely must not resolve the
+ * question, and expect to explain why. */
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  background: #000a;
+  backdrop-filter: blur(2px);
+  z-index: 400;
+  transition: opacity 0.18s ease;
+}
+.confirm-backdrop[data-starting-style],
+.confirm-backdrop[data-ending-style] {
+  opacity: 0;
+}
+/* A dismissed dialog is still mounted while it fades out, and until it
+   unmounts it eats the click that follows — the first click on Run after
+   closing an Example confirmation went nowhere. Once it's on the way out
+   it has no business receiving input, so let clicks through immediately.
+   (Also the honest fix for a background tab, where the transition may
+   never run and the exit state can persist indefinitely.) */
+.confirm-backdrop[data-ending-style],
+.confirm-popup[data-ending-style] {
+  pointer-events: none;
+}
+.confirm-popup {
+  /* Anchor the whole dialog to the UI font so a styled host (the
+     /learn docs, where these playgrounds embed) can't leak in via the
+     portal. The title still needs its own rule below to beat `h1–h6`. */
+  font-family: var(--font-ui);
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px #000c;
+  padding: 22px 22px 18px;
+  width: min(420px, calc(100vw - 32px));
+  z-index: 401;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  outline: none;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.confirm-popup[data-starting-style],
+.confirm-popup[data-ending-style] {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.94);
+}
+.confirm-title {
+  /* Base UI renders Dialog.Title as an <h2>. This dialog is portalled to
+     document.body, so when a playground is embedded in /learn the docs'
+     `h1–h6 { font-family: var(--font-sans) }` rule lands on it; pin the
+     UI font so the title keeps its intended weight and tracking. */
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  margin: 0;
+}
+.confirm-desc {
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.55;
+  margin: 0;
+}
+.confirm-desc strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.confirm-desc-note {
+  font-size: 12px;
+  color: var(--text-muted, #9aa4b2);
+  line-height: 1.5;
+  margin: 8px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--warn, #d9a531);
+}
+.confirm-desc-note strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+.confirm-btn {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 7px 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+.confirm-btn-secondary {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text);
+}
+.confirm-btn-secondary:hover:not(:disabled) {
+  background: var(--bg3);
+  color: var(--text);
+}
+.confirm-btn-primary {
+  background: var(--primary);
+  color: white;
+}
+.confirm-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.confirm-btn-danger {
+  background: var(--red);
+  color: white;
+}
+.confirm-btn-danger:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.confirm-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.confirm-btn:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--bg2),
+    0 0 0 4px var(--text-muted);
+}
+/* The workspace-choice buttons ("Open in new workspace", "Overwrite this
+   workspace", "Cancel") do not fit a row even at the dialog's full 420px:
+   the labels wrap to two lines and the buttons stretch to uneven heights.
+   Stack them full-width at every size, each label on one line beside its
+   icon, with Cancel last in the markup so it sits at the bottom. Opt-in via
+   .confirm-actions-stack so two-button confirms keep their compact row.
+
+   The stack is one control, not three: no gap between the buttons, one
+   shared 1px rule between neighbours, and only the outer corners rounded.
+   The destructive choice is marked by red text rather than a red fill, so
+   it doesn't outweigh the two safe choices it sits between. */
+.confirm-actions-stack {
+  flex-direction: column;
+  gap: 0;
+}
+.confirm-actions-stack .confirm-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-block: 9px;
+  border-color: var(--border);
+  border-radius: 0;
+}
+.confirm-actions-stack .confirm-btn + .confirm-btn {
+  border-top-width: 0;
+}
+.confirm-actions-stack .confirm-btn:first-child {
+  border-top-left-radius: 6px;
+  border-top-right-radius: 6px;
+}
+.confirm-actions-stack .confirm-btn:last-child {
+  border-bottom-left-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+/* Lift the focused button so its ring isn't cut by the neighbour below. */
+.confirm-actions-stack .confirm-btn:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+.confirm-actions-stack .confirm-btn svg {
+  flex-shrink: 0;
+}
+.confirm-actions-stack .confirm-btn-danger {
+  background: transparent;
+  color: var(--red);
+}
+/* The brand 500 is ~3:1 on a light theme's near-white; use the AA ink. */
+html[data-playground-theme="light"] .confirm-actions-stack .confirm-btn-danger {
+  color: var(--ds-red-ink);
+}
+.confirm-actions-stack .confirm-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  filter: none;
+}
+
+/* ─── Tab rename dialog (used by the generic TabBar across every
+       playground; SQL bar relies on these too, so they live here in
+       the shared stylesheet rather than `sqlPlayground.css`). ─── */
+.sql-rename-popup {
+  width: 360px;
+}
+
+.sql-rename-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sql-rename-input {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--bg3);
+  border: none;
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  outline: none;
+  box-shadow: none;
+}
+
+.sql-rename-input:focus {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+
+.sql-rename-input::placeholder {
+  color: color-mix(in srgb, var(--text-dim) 60%, transparent);
+}
+
+/* ─── Toast viewport (Base UI Toast, stacked / hover-to-expand) ───
+   Modeled on Base UI's docs hero demo so multiple toasts stack into
+   a single card with the older ones peeking from behind, and expand
+   into a vertical column when the viewport is hovered or focused. */
+.toast-viewport {
+  position: fixed;
+  z-index: 500;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+}
+
+.toast {
+  --gap: 0.75rem;
+  --peek: 0.65rem;
+  --scale: calc(max(0, 1 - (var(--toast-index) * 0.1)));
+  --shrink: calc(1 - var(--scale));
+  --height: var(--toast-frontmost-height, var(--toast-height));
+  --offset-y: calc(
+    var(--toast-offset-y) * -1 + (var(--toast-index) * var(--gap) * -1) +
+      var(--toast-swipe-movement-y)
+  );
+
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  margin: 0;
+  width: 100%;
+  height: var(--height);
+  box-sizing: border-box;
+  padding: 0.75rem 2.25rem 0.75rem 0.875rem;
+  border-radius: 8px;
+  background: var(--bg2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow:
+    0 4px 16px rgb(0 0 0 / 0.18),
+    0 1px 4px rgb(0 0 0 / 0.08);
+  background-clip: padding-box;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.4;
+  transform-origin: bottom center;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: calc(1000 - var(--toast-index));
+  transform: translateX(var(--toast-swipe-movement-x))
+    translateY(
+      calc(
+        var(--toast-swipe-movement-y) - (var(--toast-index) * var(--peek)) -
+          (var(--shrink) * var(--height))
+      )
+    )
+    scale(var(--scale));
+  transition:
+    transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.5s,
+    height 0.15s;
+}
+
+html[data-playground-theme="light"] .toast {
+  box-shadow:
+    0 4px 16px rgb(0 0 0 / 0.1),
+    0 1px 4px rgb(0 0 0 / 0.06);
+}
+
+.toast[data-expanded] {
+  transform: translateX(var(--toast-swipe-movement-x))
+    translateY(var(--offset-y));
+  height: var(--toast-height);
+}
+
+.toast[data-starting-style],
+.toast[data-ending-style] {
+  transform: translateY(-150%);
+}
+
+.toast[data-limited] {
+  opacity: 0;
+}
+
+.toast[data-ending-style] {
+  opacity: 0;
+}
+.toast[data-ending-style][data-swipe-direction="up"] {
+  transform: translateY(calc(var(--toast-swipe-movement-y) - 150%));
+}
+.toast[data-ending-style][data-swipe-direction="left"] {
+  transform: translateX(calc(var(--toast-swipe-movement-x) - 150%))
+    translateY(var(--offset-y));
+}
+.toast[data-ending-style][data-swipe-direction="right"] {
+  transform: translateX(calc(var(--toast-swipe-movement-x) + 150%))
+    translateY(var(--offset-y));
+}
+.toast[data-ending-style][data-swipe-direction="down"] {
+  transform: translateY(calc(var(--toast-swipe-movement-y) + 150%));
+}
+
+/* Bridge above each stacked toast so the swipe-to-dismiss hit area
+   is continuous with the next toast in the stack. */
+.toast::after {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: 100%;
+  height: calc(var(--gap) + 1px);
+}
+
+/* `Toast.Content` hides overflow from taller toasts while the stack
+   is collapsed, and fades out the older toasts so only the front
+   one is visible. */
+.toast-content {
+  overflow: hidden;
+  transition: opacity 0.25s;
+}
+.toast-content[data-behind] {
+  opacity: 0;
+}
+.toast-content[data-expanded] {
+  opacity: 1;
+}
+
+.toast-title {
+  /* `Toast.Title` renders an <h2>. Pin Inter directly (rather than relying on
+     the `.toast` parent's font-family) so a bare `h1–h6` rule from a styled
+     host context can't override the inherited value. */
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text);
+  margin: 0;
+}
+.toast-desc {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+/* "warn" toasts get a red stripe to signal failed operations. */
+.toast-warn {
+  border-left: 3px solid var(--red);
+}
+
+.toast-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.toast-close:hover {
+  color: var(--text);
+  background: var(--bg3);
+}
+
+.toast-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 1;
+}
+.toast-copy:hover {
+  color: var(--text);
+  background: var(--bg3);
+}
+
+/* ─── Dark editor themes, force white text on top-bar controls and
+   the empty-output welcome heading so they remain legible against the
+   editor-themed background (which can use a colored "muted" hue that
+   doesn't read as a UI label). Light themes keep the existing palette. */
+html[data-playground-theme="dark"] .header-btn {
+  color: var(--text);
+}
+html[data-playground-theme="dark"] .header-btn:disabled {
+  color: color-mix(in srgb, var(--text) 45%, transparent);
+}
+html[data-playground-theme="dark"] .header-btn:hover:not(:disabled),
+html[data-playground-theme="dark"] .header-btn:focus-visible,
+html[data-playground-theme="dark"] .header-btn[data-popup-open] {
+  color: var(--text);
+}
+html[data-playground-theme="dark"] .welcome h3 {
+  color: var(--text);
+}
+
+/* ─── Pragma settings tab ─────────────────────────────────────────────────
+   Styles for each pragma row (label + info button + control) and the
+   bottom save / reset actions. Scoped to `.pragma-*` classes so there is
+   no risk of colliding with the General or Themes tab styles. */
+
+/* The Pragmas tab body gets a bit less top gap than `.settings-body` so
+   it doesn't feel sparse with only six rows. */
+.pragma-settings-body {
+  gap: 14px !important;
+}
+
+/* One row: label-wrap on the left, control on the right. */
+.pragma-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Label + info-popover-trigger side. */
+.pragma-label-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pragma-label {
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* Small circular info button that opens a Popover explaining the pragma. */
+.pragma-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    color 0.12s,
+    background-color 0.12s;
+}
+.pragma-info-btn:hover {
+  color: var(--text);
+  background: var(--bg3);
+}
+.pragma-info-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+
+/* Popover body for pragma descriptions. */
+.pragma-info-positioner {
+  z-index: 600;
+}
+.pragma-info-popup {
+  max-width: 280px;
+  padding: 10px 12px;
+  z-index: 600;
+}
+.pragma-info-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text);
+}
+
+/* Native <select> for journal_mode / synchronous / page_size. Inherits
+   the same visual language as the General tab's theme selector. */
+.pragma-select-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+.pragma-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 6px 28px 6px 10px;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  cursor: pointer;
+  outline: none;
+  min-width: 110px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  transition: border-color 0.12s;
+}
+.pragma-select:hover {
+  border-color: var(--text-dim);
+}
+.pragma-select:focus {
+  border-color: var(--primary);
+}
+
+/* Checkbox rows inside the pragma tab use the same base class but also
+   need the "Enabled / Disabled" text label to the right. */
+.pragma-checkbox-row {
+  gap: 8px;
+}
+.pragma-checkbox-label {
+  font-size: 13px;
+  color: var(--text);
+  min-width: 54px;
+}
+
+/* Bottom action bar: "Reset to defaults" (left) + "Save" (right). */
+.pragma-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+/* Secondary reset button in the pragma actions bar. */
+.pragma-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+.pragma-reset-btn:hover {
+  border-color: color-mix(in srgb, var(--text) 40%, var(--border) 60%);
+  background: var(--bg3);
+}
+.pragma-reset-btn svg {
+  flex-shrink: 0;
+}
+
+/* Primary save button. Disabled state makes it muted and non-interactive. */
+.pragma-save-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 18px;
+  background: var(--primary);
+  border: none;
+  border-radius: var(--radius);
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    opacity 0.15s,
+    filter 0.15s;
+}
+.pragma-save-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.pragma-save-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* ───────────────────────────────────────────────────────────────────────
+   Generic playground tab bar (used for file tabs in non-SQL playgrounds).
+   Visually mirrors the SQL playground's existing tab bar so language and
+   SQL playgrounds feel uniform.
+   ─────────────────────────────────────────────────────────────────────── */
+
+.playground-tabbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  min-height: 34px;
+  padding-top: 4px;
+  padding-left: 6px;
+  padding-right: 6px;
+  min-width: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.playground-tabs {
+  display: flex;
+  align-items: stretch;
+  flex: 0 1 auto;
+  min-width: 0;
+  /* Scroll horizontally when there are more tabs than fit, rather than
+     shrinking every tab into an unreadable sliver. A thin, unobtrusive
+     scrollbar hints that more tabs are off-screen; touch devices get
+     native momentum scrolling. The active tab is scrolled into view from
+     TabBar.tsx. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  -webkit-overflow-scrolling: touch;
+  gap: 2px;
+}
+.playground-tabs::-webkit-scrollbar {
+  height: 6px;
+}
+.playground-tabs::-webkit-scrollbar-track {
+  background: transparent;
+}
+.playground-tabs::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.playground-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 6px 12px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 0;
+  border-radius: 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  cursor: pointer;
+  position: relative;
+  /* Don't shrink, keep each tab readable and let the strip scroll. */
+  flex: 0 0 auto;
+  min-width: 60px;
+  max-width: 240px;
+  overflow: hidden;
+  margin-bottom: -1px;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+  animation: playground-tab-appear 0.15s ease backwards;
+}
+
+@keyframes playground-tab-appear {
+  from { opacity: 0; max-width: 0; }
+  to   { opacity: 1; max-width: 240px; }
+}
+
+.playground-tab--closing {
+  animation: playground-tab-close 0.15s ease both;
+  pointer-events: none;
+}
+
+@keyframes playground-tab-close {
+  from { opacity: 1; transform: scaleX(1); max-width: 240px; }
+  to   { opacity: 0; transform: scaleX(0.7); max-width: 0; }
+}
+
+.playground-tab:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
+}
+
+.playground-tab.active {
+  background: var(--bg);
+  color: var(--text);
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
+  box-shadow: inset 0 2px 0 0 var(--primary);
+}
+
+.playground-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.playground-tab.active .playground-tab-icon {
+  color: var(--text);
+}
+
+.playground-tab-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.playground-tab-close {
+  background: transparent;
+  border: 0;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  cursor: pointer;
+  padding: 0;
+  color: inherit;
+  flex-shrink: 0;
+}
+
+.playground-tab-close:hover {
+  /* A tint rather than the solid --border chip this used to be: at 16px the
+     border color read as a filled button sitting inside the tab. Close to
+     --menu-item-hover (6%), a little stronger because this is a small target
+     that has to show it is hoverable, where a menu row has its whole width to
+     do that. Most of the feedback is the ✕ itself darkening to --text. */
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+.playground-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  width: 28px;
+  height: 28px;
+  /* No left margin: the strip's own 2px gap is enough to separate it, and a
+     wider gap made the button read as detached from the tabs it adds to.
+     The bottom margin lifts it clear of the strip's horizontal scrollbar,
+     which TabBar.tsx measures (0 until the tabs overflow), so it stays
+     level with the tabs rather than with the scrollbar under them. */
+  margin: auto 4px calc(var(--playground-tab-scrollbar, 0px) - 1px) 0;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.playground-tab-add:hover {
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+}
+
+/* A plus is symmetric under a quarter turn, so the rotation reads purely as
+   motion: the glyph spins on hover and lands exactly where it started. */
+.playground-tab-add svg {
+  transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.playground-tab-add:hover svg {
+  transform: rotate(90deg);
+}
+
+/* Optical compensation, not a different icon: the glyph is one SVG at one
+   stroke width, but dark-on-light ink reads heavier than light-on-dark, so
+   the plus looked chunky in light mode and right in dark. Light mode takes
+   the stroke down a notch to land in the same place. */
+html[data-playground-theme="light"] .playground-tab-add svg {
+  stroke-width: 2.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playground-tab-add svg {
+    transition: none;
+  }
+  .playground-tab-add:hover svg {
+    transform: none;
+  }
+}
+
+/* ───────────────────────────────────────────────────────────────────────
+   Workspace badge + popover + manager drawer (Phase 6).
+   ─────────────────────────────────────────────────────────────────────── */
+
+.workspace-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: color-mix(in srgb, var(--bg) 75%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  max-width: 220px;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+
+.workspace-badge:hover {
+  background: var(--bg);
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+}
+
+.workspace-badge-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Backup state of the active workspace, shown as a dot on the pill for
+   signed-in users: gray = in this browser only, green = backed up, amber =
+   opened since its last backup. Guests get no dot (nothing to report). */
+.workspace-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.workspace-badge-dot.local {
+  background: var(--text-dim);
+  opacity: 0.55;
+}
+.workspace-badge-dot.fresh {
+  background: var(--green);
+}
+
+/* Save menu trigger, sits next to the badge on every playground. Accent-
+   filled while the active workspace is an unsaved draft with changes (the
+   call to action: it isn't in the saved list yet); otherwise the `quiet`
+   variant matches the badge pill. */
+.workspace-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  padding: 4px 10px;
+  background: var(--primary);
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+
+.workspace-save-btn:hover {
+  background: color-mix(in srgb, var(--primary) 88%, #000);
+}
+
+.workspace-save-btn.quiet {
+  background: color-mix(in srgb, var(--bg) 75%, transparent);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.workspace-save-btn.quiet:hover {
+  background: var(--bg);
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+}
+
+/* Passive cloud auto-sync status. For signed-in users this sits where the
+   manual Save/Back-up control used to; there is no button to press. Quiet by
+   default, `warn` when offline or a sync is paused. */
+.workspace-sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  padding: 4px 8px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.workspace-sync-status svg {
+  flex: none;
+  opacity: 0.8;
+}
+.workspace-sync-status.warn {
+  color: var(--yellow);
+}
+.workspace-sync-status.in-popover {
+  margin-left: 0;
+  padding: 0;
+  font-size: 11.5px;
+}
+
+/* Save destination menu (local / cloud / both). Items reuse the shared
+   .example-item title + description treatment. */
+.workspace-save-menu {
+  min-width: 260px;
+}
+.workspace-save-menu .example-item[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.workspace-save-menu .example-item[data-disabled]:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+.workspace-save-menu .example-item {
+  display: block;
+  text-decoration: none;
+}
+
+.workspace-popover {
+  min-width: 260px;
+  max-width: 320px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.workspace-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 8px 9px 12px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Toggles the inline explainer below the header. */
+.workspace-popover-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.workspace-popover-info-btn:hover,
+.workspace-popover-info-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+/* Inline explainer: how local workspaces and cloud backups relate. */
+.workspace-popover-info {
+  padding: 10px 12px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-dim);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-popover-body {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.workspace-popover-empty {
+  padding: 16px 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.workspace-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+  width: 100%;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.workspace-popover-item:hover {
+  background: var(--menu-item-hover);
+}
+
+.workspace-popover-item.active {
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.workspace-popover-item-check {
+  width: 14px;
+  flex-shrink: 0;
+  color: var(--primary);
+}
+
+.workspace-popover-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.workspace-popover-item-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-popover-item-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* Section label separating cloud-only rows ("Cloud, not on this device")
+   from the local recents above them. */
+.workspace-popover-subheader {
+  margin-top: 4px;
+  padding: 10px 12px 6px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border-top: 1px solid var(--border);
+}
+
+/* Inline "backed up Xm ago" marker on a workspace row's meta line. */
+.workspace-cloud-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-dim);
+}
+/* "Opened since" is informational, not a warning: the registry tracks opens,
+   not edits, so coloring it amber false-alarmed on every reopen. The .stale
+   class stays on the markup as a semantic hook. */
+
+/* Backup strip between the workspace list and the New/Manage footer:
+   one "Back up" action for the active workspace plus its status, the
+   usage line, and inline errors. */
+.workspace-popover-cloud {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.workspace-popover-cloud-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.workspace-popover-backup-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+.workspace-popover-backup-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+}
+.workspace-popover-backup-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.workspace-popover-backup-status {
+  font-size: 11px;
+  color: var(--text-dim);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-popover-usage {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.workspace-popover-cloud-error {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--err-accent);
+}
+
+/* Guest variant of the backup strip: a single sign-in row. */
+.workspace-popover-signin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.workspace-popover-signin:hover {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.workspace-popover-footer {
+  display: flex;
+  border-top: 1px solid var(--border);
+}
+
+.workspace-popover-action {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.workspace-popover-action + .workspace-popover-action {
+  border-left: 1px solid var(--border);
+}
+
+.workspace-popover-action:hover {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+/* Manager drawer ──────────────────────────────────────────────────────── */
+
+.workspace-manager-drawer {
+  /* The drawer reuses the packages-drawer base styles; this just gives
+     it a sensible minimum height on tall screens. */
+  min-height: 60vh;
+}
+
+.workspace-manager-body {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  /* `.pkg-body` ships 0 horizontal padding; add it back here so the
+     buttons and workspace cards line up with the 16px-inset header
+     instead of sitting flush against (and touching) the panel walls. */
+  padding-inline: 16px;
+}
+
+.workspace-manager-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border: none;
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  /* Share the row evenly instead of content-sizing with a ragged right
+     edge. No `margin-bottom`, the parent's flex `gap` owns the spacing
+     (the stray margin compounded with the gap and the column gap). */
+  flex: 1 1 auto;
+}
+
+.workspace-manager-new:hover {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.workspace-manager-item {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+}
+
+.workspace-manager-item-main {
+  display: flex;
+  flex-direction: column;
+  /* Spacing below the workspace title before its meta line. */
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-manager-item-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--text);
+  text-align: left;
+  min-width: 0;
+}
+
+.workspace-manager-item-name {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-manager-active-pill {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  background: color-mix(in srgb, var(--primary) 25%, transparent);
+  color: var(--text);
+  font-size: 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: 2px;
+}
+
+.workspace-manager-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+}
+
+.workspace-manager-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  /* Chip buttons carry their own borders, so wrapping onto a second line
+     reads as an intentional grid (the old borderless buttons with
+     border-left dividers looked broken when they wrapped). */
+  gap: 6px;
+  /* Spacing above the row of actions. */
+  margin-top: 10px;
+}
+
+.workspace-manager-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 999px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+
+.workspace-manager-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-color: var(--border);
+}
+
+.workspace-manager-action.danger {
+  color: var(--danger, #e57373);
+  border-color: color-mix(in srgb, var(--danger, #e57373) 30%, transparent);
+}
+
+.workspace-manager-action.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger, #e57373) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger, #e57373) 50%, transparent);
+}
+
+.workspace-manager-action:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Cloud rows in the manager: a labelled section for backups that exist only
+   on the account, plus the footer note linking to full management. */
+.workspace-manager-cloud-header {
+  margin-top: 18px;
+  padding-bottom: 6px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-manager-cloud-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-manager-cloud-note {
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.workspace-manager-cloud-note a {
+  color: var(--primary);
+  text-decoration: none;
+}
+.workspace-manager-cloud-note a:hover {
+  text-decoration: underline;
+}
+
+/* ───────────────────────────────────────────────────────────────────────
+   Settings rendered inline inside a tab pane (instead of the legacy
+   dialog). Reuses the `.settings-tabs` / `.settings-body` styling but
+   stretches to cover both `.editor-pane` and `.output-pane` via absolute
+   positioning anchored to the `.panes` container.
+   ─────────────────────────────────────────────────────────────────────── */
+.playground-settings-tab-pane {
+  /* Desktop: occupy the *output* column (grid column 2) only, stacked on
+     top of the output pane. This keeps the editor (column 1) visible so
+     theme changes preview live on the user's real code instead of being
+     hidden behind a full-bleed overlay. Respects the editor/output
+     resizer automatically since column 2 width follows the grid. */
+  grid-column: 2;
+  grid-row: 1;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+/* Mobile: the panes are a single tab-switched column, so cover the whole
+   pane area as before. */
+@media (max-width: 768px) {
+  .playground-settings-tab-pane {
+    position: absolute;
+    inset: 0;
+    grid-column: auto;
+    grid-row: auto;
+  }
+}
+.playground-settings-tab-pane .settings-tabs {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.playground-settings-tab-pane .settings-panel-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+/* Limit the inner content width so labels and switches don't spread too
+   far apart on wide screens. Left-aligned (no auto-centering) so the
+   content sits flush to the left with its own built-in padding. */
+.playground-settings-tab-pane .settings-body,
+.playground-settings-tab-pane .settings-actions {
+  max-width: 720px;
+}
+
+/* ── Share dialog (app/_components/cloud/ShareControls.tsx) ───────────────
+   Composed from the confirm-* dialog primitives above; these classes only
+   add the link/status layout the share dialog needs. (`.cloud-spin` is also
+   reused by the workspace menu's backup spinners.) */
+.cloud-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+.cloud-share-result {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  align-items: stretch;
+}
+.cloud-share-result .sql-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.cloud-note {
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+.cloud-note a {
+  color: inherit;
+  text-decoration: underline;
+}
+.cloud-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--error-bg, rgba(220, 38, 38, 0.08));
+  color: var(--error-fg, #b91c1c);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.cloud-spin {
+  animation: cloud-spin 0.9s linear infinite;
+}
+@keyframes cloud-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ─── Live page preview (web / react adapters) ───────────────────────────
+   The panel is always mounted for preview-capable adapters so the slot
+   element exists before the first run; the runtime swaps a sandboxed
+   iframe into `.web-preview-slot` on every run. While the slot is still
+   empty, a placeholder message renders in its stead. */
+.web-preview-panel {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg2);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.web-preview-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.web-preview-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.web-preview-slot {
+  /* User-resizable height; pages get a white canvas like a real tab. */
+  resize: vertical;
+  overflow: auto;
+  height: 320px;
+  min-height: 120px;
+  background: #ffffff;
+}
+.web-preview-slot:empty {
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  resize: none;
+  height: 160px;
+}
+.web-preview-slot:empty::after {
+  content: "Run your code to render the page preview.";
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.web-preview-slot > iframe.ds-web-preview-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #ffffff;
+}
+
+/* An open menu closes when you click outside it, which works everywhere
+   except over the preview: a click inside a cross-origin iframe is
+   delivered to that document and never reaches ours, so the
+   outside-press listener does not fire and the menu stays open.
+   Every playground surface behaves correctly here; only the one with an
+   iframe over it did not.
+
+   While any popup is open, take the frame out of hit-testing so the
+   click lands on the slot behind it and dismisses the menu the same way
+   a click on the editor would. Base UI portals its popups to
+   `body > div` and marks the open positioner with `data-open`, and the
+   popup itself carries a menu/listbox/dialog role, so `:has()` can see
+   the open state without any component needing to publish it.
+
+   The click is swallowed rather than passed through to the page, which
+   is the normal first-click-dismisses behaviour of a menu. */
+body:has([data-open][role="menu"]) .ds-web-preview-frame,
+body:has([data-open][role="listbox"]) .ds-web-preview-frame,
+body:has([data-open][role="dialog"]) .ds-web-preview-frame {
+  pointer-events: none;
+}
+
+/* ─── CodePen-style split editors (web playground) ───────────────────────
+   One always-visible editor per workspace file, stacked vertically in
+   the editor pane. Pane headers carry an uppercase language chip and
+   the filename; the focused pane gets the accent border. */
+.split-editor-stack {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Panes wrapper: vertical stack by default; the editors-top arrangement
+   flips it to CodePen-style side-by-side columns (see below). Scrolling
+   lives here so the add-file footer stays pinned. */
+.split-editor-panes {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.split-editor-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 88px;
+  border-bottom: 1px solid var(--border);
+}
+.split-editor-section:last-child {
+  border-bottom: none;
+}
+/* ─── Editors top: CodePen-style columns over the preview ────────────────
+   With the editor pane spanning the full width above the output, the
+   stacked panes waste vertical space, lay them out side by side
+   instead, one column per file. */
+.panes[data-editor-position="top"]:not([data-settings-active])
+  .split-editor-panes {
+  flex-direction: row;
+  overflow-y: hidden;
+  overflow-x: auto;
+}
+.panes[data-editor-position="top"]:not([data-settings-active])
+  .split-editor-section {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 200px;
+  border-bottom: none;
+  border-right: 1px solid var(--border);
+}
+.panes[data-editor-position="top"]:not([data-settings-active])
+  .split-editor-section:last-child {
+  border-right: none;
+}
+.split-editor-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  user-select: none;
+}
+.split-editor-lang {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+.split-editor-section-active .split-editor-lang {
+  background: var(--primary);
+  color: #fff;
+}
+.split-editor-filename {
+  font-size: 11.5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--text-dim);
+  /* Narrow columns (editors-top side-by-side) truncate gracefully. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Per-pane Copy/Format buttons at the right end of each header, so
+   it's unambiguous which file the action targets. */
+.split-editor-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.split-editor-actions .icon-btn {
+  width: 21px;
+  height: 21px;
+}
+.split-editor-section-active .split-editor-filename {
+  color: var(--text);
+}
+.split-editor-host {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.split-editor-host .cm-editor {
+  height: 100%;
+}
+.split-editor-host .cm-scroller {
+  overflow: auto;
+}
+
+/* ─── Change View: editor position (preview playgrounds) ─────────────────
+   CodePen-style arrangements. "left" is the default grid; "right"
+   mirrors the columns (the resizer flips its math off the data
+   attribute); "top" stacks editor over output with a fixed split and no
+   drag handle. Settings mode keeps its own layout rules. */
+.panes[data-editor-position="right"]:not([data-settings-active]) .editor-pane {
+  grid-column: 2;
+  grid-row: 1;
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+.panes[data-editor-position="right"]:not([data-settings-active]) .output-pane {
+  grid-column: 1;
+  grid-row: 1;
+}
+.panes[data-editor-position="right"]:not([data-settings-active]) .resizer {
+  right: auto;
+  left: -4px;
+}
+
+.panes[data-editor-position="top"]:not([data-settings-active]) {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 55%) minmax(0, 1fr);
+}
+.panes[data-editor-position="top"]:not([data-settings-active]) .editor-pane {
+  grid-column: 1;
+  grid-row: 1;
+  border-right: none;
+  border-bottom: 1px solid var(--border);
+}
+.panes[data-editor-position="top"]:not([data-settings-active]) .output-pane {
+  grid-column: 1;
+  grid-row: 2;
+}
+.panes[data-editor-position="top"]:not([data-settings-active]) .resizer {
+  display: none;
+}
+
+.change-view-menu {
+  padding: 6px;
+  min-width: 160px;
+}
+.change-view-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding: 4px 8px 6px;
+}
+.change-view-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.change-view-item:hover,
+.change-view-item[data-highlighted] {
+  background: var(--menu-item-hover);
+}
+.change-view-item.selected {
+  color: var(--primary);
+  font-weight: 600;
+}
+.change-view-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.change-view-item:disabled:hover {
+  background: transparent;
+}
+.change-view-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 6px 4px;
+}
+.change-view-hint {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  padding: 2px 8px 4px;
+  max-width: 190px;
+}
+
+/* Split-stack footer: add-file affordance + file-management hint. */
+.split-editor-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg2);
+  flex-shrink: 0;
+}
+.split-editor-add {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.split-editor-add:hover {
+  background: var(--menu-item-hover);
+}
+.split-editor-footer-hint {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Simplified header + stacked run history — "Playground Header Redesign"
+   handoff (option 1a). Everything below is new chrome: the ph-* header
+   controls (name + rename, Save split, ghost buttons, ⋯ menu) and the
+   run-cell output history that replaces the old OUTPUT-framed cells.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Menu palette from the handoff (slate-tinted neutrals for the ⋯ menu's
+   labels, icon boxes and separators), themed off the playground palette
+   attribute the theme bootstrap stamps on <html>. */
+:root {
+  --menu-sep: #f1f5f9;
+  --menu-label: #94a3b8;
+  --menu-icon-bg: #f1f5f9;
+  --menu-icon: #64748b;
+  --menu-chev: #94a3b8;
+}
+html[data-playground-theme="dark"] {
+  --menu-sep: rgba(148, 163, 184, 0.1);
+  --menu-label: #64748b;
+  --menu-icon-bg: rgba(148, 163, 184, 0.08);
+  --menu-icon: #94a3b8;
+  --menu-chev: #64748b;
+}
+
+/* ─── Header: divider · workspace name · inline rename ─── */
+.ph-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  flex: none;
+}
+/* The name, its rename pencil and the new-workspace button read as one
+   cluster, so they share a wrapper: sitting directly in the header they'd
+   be spread apart by its 12px inter-control gap, which put the
+   new-workspace button closer to the Save group than to the name it
+   belongs to.
+
+   The two icon buttons butt up against each other (no gap) so they read
+   as one pair of actions on the name; their 20px boxes already hold the
+   glyphs apart. The gap that does exist sits between the name and the
+   pencil, in `.ph-name-wrap` below. */
+.ph-name-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+.ph-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ph-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+/* The small ghost icon buttons docked after the workspace name: rename
+   (pencil) and new workspace. Named for the group they belong to, since they
+   share nothing but their shape, and calling the new-workspace button
+   `.ph-rename-btn` read as a second rename control. */
+.ph-name-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  padding: 0;
+}
+/* New-workspace dialog: an optional name field above the usual
+   confirm-popup action row. */
+.ph-new-ws-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+}
+.ph-new-ws-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.ph-new-ws-optional {
+  font-weight: 400;
+  color: var(--text-dim);
+}
+.ph-new-ws-form .confirm-actions {
+  margin-top: 14px;
+}
+.ph-name-action:hover {
+  background: var(--menu-item-hover);
+}
+.ph-rename-input {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  padding: 3px 8px;
+  width: 200px;
+  outline: none;
+}
+
+/* Mobile ceilings for the two rules above. They have to sit *after* those
+   rules (same specificity, last one wins) — the copies in the big mobile
+   block higher up in this file were losing to the desktop widths, which is
+   what let a long name run to 220px on a phone and squeeze the Dataslope
+   mark out of the header. Truncating a good deal earlier than the row
+   strictly needs leaves the mark room to breathe on the narrowest phones. */
+@media (max-width: 768px) {
+  /* `min(…)` so the desktop ceiling still applies on the wide end of the
+     range — a plain 36vw would be *looser* than 220px above ~610px. */
+  .ph-name {
+    max-width: min(36vw, 220px);
+  }
+  /* The rename input needs the same ceiling or editing a long name
+     reflows the header mid-type. */
+  .ph-rename-input {
+    max-width: 40vw;
+  }
+}
+
+/* ─── Header: quiet ghost buttons (Save · Share) ─── */
+.ph-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ph-ghost-btn:hover {
+  background: var(--menu-item-hover);
+}
+.ph-save-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  position: relative;
+}
+.ph-save-main {
+  gap: 5px;
+  padding: 4px 4px 4px 8px;
+}
+/* The "Saved" state has no action of its own, so the whole control — cloud,
+   label and chevron — is one menu trigger with one hover/click region,
+   matching Share beside it. (The "Save" state stays a split button: its left
+   half saves, so only `.ph-save-chev` opens the menu.) */
+.ph-save-trigger {
+  gap: 5px;
+  padding: 4px 6px 4px 8px;
+}
+.ph-save-trigger[data-popup-open] {
+  background: var(--menu-item-hover);
+}
+.ph-save-trigger-chev {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-dim);
+}
+.ph-save-trigger:hover .ph-save-trigger-chev,
+.ph-save-trigger[data-popup-open] .ph-save-trigger-chev {
+  color: var(--text);
+}
+.ph-saved-cloud {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.ph-saved-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--green);
+  border: 1px solid var(--bg);
+}
+.ph-save-chev {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 5px 4px 2px;
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.ph-save-chev:hover,
+.ph-save-chev[data-popup-open] {
+  background: var(--menu-item-hover);
+  color: var(--text);
+}
+
+/* Save dropdown */
+.ph-save-menu {
+  width: 272px;
+  border-radius: 8px;
+  overflow: hidden;
+  padding: 0;
+}
+.ph-save-menu-note {
+  padding: 9px 12px;
+  font-size: 11px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ph-save-menu-note svg {
+  color: var(--green);
+  flex: none;
+}
+.ph-save-menu-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  color: var(--text);
+  text-decoration: none;
+}
+.ph-save-menu-item + .ph-save-menu-item {
+  border-top: 1px solid var(--border);
+}
+.ph-save-menu-item:hover,
+.ph-save-menu-item[data-highlighted] {
+  background: var(--menu-item-hover);
+}
+.ph-save-menu-item[data-disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+.ph-save-menu-item > svg {
+  color: var(--text-dim);
+  margin-top: 1px;
+  flex: none;
+}
+.ph-save-menu-text {
+  min-width: 0;
+}
+.ph-save-menu-title {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+.ph-save-menu-sub {
+  display: block;
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+/* ─── Header: ⋯ menu ─── */
+.ph-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  padding: 0;
+}
+.ph-more-btn:hover,
+.ph-more-btn[data-popup-open] {
+  background: var(--menu-item-hover);
+}
+.ph-more-menu {
+  width: 276px;
+  border-radius: 10px;
+  padding: 0;
+  overflow: hidden;
+}
+/* Scroll only when the menu genuinely runs out of room. Base UI publishes the
+   space between the trigger and the viewport edge on the positioner as
+   --available-height; a flat 360px cap was putting a scrollbar on menus with
+   several hundred pixels to spare. The subtraction leaves the popup's border
+   and a little air at the bottom; the fallback keeps the old cap if the
+   variable is ever missing. */
+.ph-more-root {
+  padding: 6px;
+  max-height: calc(var(--available-height, 372px) - 12px);
+  overflow-y: auto;
+}
+.ph-more-sep {
+  height: 1px;
+  background: var(--menu-sep);
+  margin: 6px -6px;
+}
+.ph-more-label {
+  padding: 6px 10px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--menu-label);
+}
+.ph-more-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px 5px 6px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.ph-more-item:hover {
+  background: var(--menu-item-hover);
+}
+.ph-more-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--menu-icon-bg);
+  color: var(--menu-icon);
+  flex: none;
+}
+.ph-more-item-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+.ph-more-item-hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--menu-icon);
+  background: var(--menu-icon-bg);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+.ph-more-item-chev {
+  color: var(--menu-chev);
+  flex: none;
+}
+.ph-more-back {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.ph-more-back:hover {
+  background: var(--menu-item-hover);
+}
+.ph-more-back > span:first-child {
+  color: var(--text-dim);
+}
+.ph-more-panel-body {
+  /* Same available-height budget as the root list, less the sticky back
+     header above it, so a sub-panel only scrolls once it truly runs out of
+     room. (The old flat 380px was itself a fix for a 280px cap that cut the
+     Runtime info notes mid-sentence.) */
+  max-height: calc(var(--available-height, 428px) - 48px);
+  overflow-y: auto;
+}
+/* Sub-panel list rows reuse the examples-dropdown metrics from the mock:
+   9px 14px rows separated by hairlines, 12.5px/500 titles, 11px dim descs. */
+.ph-more-panel-body .example-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 14px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+.ph-more-panel-body .example-item:last-child {
+  border-bottom: none;
+}
+.ph-more-panel-body .example-item:hover {
+  background: var(--menu-item-hover);
+}
+.ph-more-panel-body .example-item .ex-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+.ph-more-panel-body .example-item .ex-desc {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+/* The ⋯ menu's Runtime info sub-panel. `gap` is what separates the
+   stacked label/value groups from each other; the 3px inside a group
+   comes from `.info-popover-row`, so the two nest without either one
+   needing a margin. */
+.ph-more-info {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ph-more-info-notes {
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.55;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* The ⋯ menu's "Sign out" sub-panel: a line of reassurance above the
+   confirm row. Same box metrics as the Runtime info panel, so the two
+   sub-panels sit at the same inset on both the desktop menu and the
+   mobile sheet. */
+.ph-signout-panel {
+  padding: 14px 16px 16px;
+}
+.ph-signout-note {
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.55;
+  margin: 0;
+  text-wrap: pretty;
+}
+.ph-signout-note strong {
+  color: var(--text);
+  font-weight: 600;
+  word-break: break-all;
+}
+.ph-signout-panel .confirm-actions {
+  margin-top: 14px;
+}
+
+/* ─── Output pane: stacked run history ─── */
+.output-body.run-history {
+  padding: 0;
+  gap: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Run cells keep their natural height. `.output-body` is a column flex
+   container with `flex: 1 1 0`, so its children default to `flex-shrink: 1`
+   and are squashed to fit before the pane will scroll. See the note on
+   `.dataframe-wrap` above: squashing plus a cell that scrolls is what turns
+   one tall output into a column of stubs. */
+.run-cell {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+  animation: playground-fadeSlide 0.2s ease;
+}
+.run-cell-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px 0 14px;
+  height: 28px;
+  flex: none;
+}
+.run-cell-bar {
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  flex: none;
+  background: var(--primary);
+}
+.run-cell.error .run-cell-bar {
+  background: var(--red);
+}
+.run-cell.old .run-cell-bar {
+  opacity: 0.45;
+}
+.run-cell-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+.run-cell.error .run-cell-label {
+  color: var(--red);
+}
+.run-cell.old .run-cell-label {
+  color: var(--text-dim);
+}
+.run-cell-time,
+.run-cell-ms {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.run-cell-ms {
+  margin-left: auto;
+}
+.run-cell-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+}
+.run-cell-action:hover {
+  background: var(--menu-item-hover);
+  color: var(--text);
+}
+.run-cell-content {
+  padding: 2px 14px 10px;
+  font-family: var(--font-mono);
+  font-size: var(--output-font-size, 13px);
+  line-height: 1.7;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.run-cell.error .run-cell-content {
+  color: var(--red);
+}
+.run-cell.old .run-cell-content {
+  color: var(--text-dim);
+}
+.run-cell-content .out-seg-stderr {
+  color: var(--red);
+}
+.run-cell-content .out-seg-log {
+  color: var(--text-dim);
+}
+/* Mid-run wait notice (e.g. "Installing data packages, first run only…"),
+   pinned above the run blocks while a run is blocked on something that
+   isn't the user's code. */
+.run-status-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.run-status-note::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  animation: playground-spin 0.75s linear infinite;
+}
+
+/* Right-side header cluster (Save ▾ · Share · ⋯). */
+.ph-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ─── Preview-first output pane (web / react adapters, handoff 2a) ───
+   The preview fills the pane with its own slim control bar (auto-run ⚡ +
+   view menu moved off the editor bar); a quiet console strip pins to the
+   bottom — accent bar + OUTPUT + duration, red in the error state. */
+.output-body.web-preview-body {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.web-preview-body .web-preview-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  background: var(--bg);
+}
+.web-preview-body .web-preview-header {
+  height: 32px;
+  padding: 0 10px 0 12px;
+  gap: 8px;
+  flex: none;
+  background: var(--bg);
+}
+.web-preview-body .web-preview-slot {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  resize: none;
+}
+.web-preview-body .web-preview-slot:empty {
+  height: auto;
+}
+.pv-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+}
+.pv-icon-btn:hover {
+  background: var(--menu-item-hover);
+  color: var(--text);
+}
+.pv-icon-btn.active {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 15%, transparent);
+}
+.web-console {
+  flex: none;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  /* The strip stays content-driven: a run that printed one line should not
+     cost the preview a fixed slab of height. The drag handle sets how far
+     the content may grow before it scrolls, not how tall the strip is. */
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+/* Drag handle straddling the border, in the gap between preview and
+   console. Double-click restores the default height. */
+.web-console-resizer {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 7px;
+  cursor: ns-resize;
+  touch-action: none;
+  z-index: 2;
+}
+.web-console-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+.web-console-resizer:hover::after,
+.web-console-resizer:active::after {
+  background: var(--primary);
+}
+/* While the console is being dragged, the preview must not take the
+   pointer: an iframe under the cursor captures the move events and the
+   drag stops halfway. */
+body.ds-resizing iframe {
+  pointer-events: none;
+}
+body.ds-resizing {
+  cursor: ns-resize;
+  user-select: none;
+}
+.web-console-time {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.web-console-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 12px;
+}
+.web-console-accent {
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--primary);
+  flex: none;
+}
+.web-console.error .web-console-accent {
+  background: var(--red);
+}
+.web-console-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.web-console.error .web-console-label {
+  color: var(--red);
+}
+.web-console-ms {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.web-console-content {
+  padding: 2px 12px 9px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 0;
+  overflow-y: auto;
+}
+.web-console.error .web-console-content {
+  color: var(--red);
+}
+.web-console-ready {
+  color: var(--text-dim);
+}

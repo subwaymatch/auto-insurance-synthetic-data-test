@@ -1,0 +1,112 @@
+name: Web app
+
+# Checks, builds and deploys the React site in web/ (React Router on Cloudflare Workers, with the SQL viewer on D1).
+# The GitHub Pages site (site/, pages.yml) is separate and keeps publishing as before.
+#
+#   * On a pull request, and on every push to main, that changes web/ or the content it is built from: typecheck,
+#     tests and a production build.
+#   * Deploys to Cloudflare from main (or from the Actions tab, "Run workflow") only once the repository variable
+#     CLOUDFLARE_DEPLOY is "true", and with these repository secrets:
+#       CLOUDFLARE_API_TOKEN    a token with "Workers Scripts: Edit" and "D1: Edit" on the account
+#       CLOUDFLARE_ACCOUNT_ID   the account's id
+#     Set the D1 database's id in web/wrangler.jsonc first (see web/README.md).
+#
+# Loading data into D1 is not done here: it is a deliberate step, described in web/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "site/**"
+      - "samples/**"
+      - "autoins/schema.py"
+      - "brand/logo/**"
+      - ".github/workflows/web.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "site/**"
+      - "samples/**"
+      - "autoins/schema.py"
+      - "brand/logo/**"
+      - ".github/workflows/web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: web
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: site/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          pip install -r ../site/requirements.txt
+          npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CLOUDFLARE_DEPLOY == 'true'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: site/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          pip install -r ../site/requirements.txt
+          npm ci
+
+      - name: Build and deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm run deploy
