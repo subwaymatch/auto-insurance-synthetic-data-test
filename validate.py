@@ -107,8 +107,10 @@ NONPAY_NOTICE_DAYS = 10                             # a notice of cancellation f
 # age of the cars in force (calendar year less model year) and the share ten or more years old stay in the range of
 # Chicago's crash fleet 2021-25 (City of Chicago Traffic Crashes - Vehicles: 8.9 to 9.8 years, 41% to 48%). A
 # household handing back a lease takes a new car at least four times in five, and leases it about half the time
-# (config.LEASE_RETURN_REPLACEMENT); the share of car-years on a lease moves by at most 0.3 points from the extract's
-# first full year to its last. A telematics trip gets longer as a car is driven more (the correlation of log trip
+# (config.LEASE_RETURN_REPLACEMENT); the share of car-years on a lease falls by at most half a point, or rises by at
+# most 0.3, from the extract's first full year to its last (it drifts down a little across seeds, as leasing did:
+# leases fell from about three in ten new-vehicle financings before 2020 to about two in ten in 2023, Experian's State
+# of the Automotive Finance Market). A telematics trip gets longer as a car is driven more (the correlation of log trip
 # length with log annualized miles over scored periods), and few periods average more than 8 trips a day.
 DELIVERY_MILES_MOST = 150
 NEW_PURCHASE_SHARE_BAND = (0.20, 0.35)
@@ -116,7 +118,7 @@ LATEST_MODEL_YEAR_SHARE_BAND = (0.04, 0.07)
 FLEET_MEAN_AGE_BAND = (8.9, 9.8)
 FLEET_TEN_PLUS_BAND = (0.41, 0.48)
 LESSEE_NEW_BAND, LESSEE_LEASED_BAND = (0.80, 1.00), (0.40, 0.70)
-LEASE_SHARE_DRIFT_BAND = (-0.3, 0.3)
+LEASE_SHARE_DRIFT_BAND = (-0.5, 0.3)
 TRIP_LENGTH_CORR_BAND = (0.40, 1.00)
 TRIPS_PER_DAY_P99_BAND = (2.0, 8.0)
 
