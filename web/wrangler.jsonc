@@ -2,12 +2,13 @@
  * The Lakefront website on Cloudflare Workers, with the student data in D1.
  * https://developers.cloudflare.com/workers/wrangler/configuration/
  *
- * Before the first deploy, create the database and put its id below (see web/README.md):
- *   npx wrangler d1 create lakefront
+ * The D1 database is found by name, so there is no database_id here: each deploy binds the database
+ * named below and creates it, empty, if there is none (Wrangler's automatic provisioning). Loading
+ * the data is a separate step; see web/README.md.
  */
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "lakefront",
+	"name": "lakefront-dataset-docs",
 	"compatibility_date": "2026-12-01",
 	"main": "./workers/app.ts",
 	"observability": {
@@ -18,8 +19,7 @@
 		{
 			// The student tables only. The answer key is never loaded into D1.
 			"binding": "DB",
-			"database_name": "lakefront",
-			"database_id": "00000000-0000-0000-0000-000000000000"
+			"database_name": "lakefront"
 		}
 	],
 	"ratelimits": [

@@ -81,34 +81,43 @@ not deploy. Neither one loads data.
 
 ### One-time setup
 
-With `npx wrangler login` first, from `web/`:
+`wrangler.jsonc` names the D1 database (`lakefront`) but gives no id. Each deploy finds the database by name and
+binds it, and the first deploy creates it, empty, when there is none (Wrangler's automatic provisioning). There is no
+database to create by hand, and no id to commit.
 
-1. Create the database: `npx wrangler d1 create lakefront`. Put the `database_id` it prints into `wrangler.jsonc`
-   (it holds a placeholder until then) and commit it to `main`. A deploy with the placeholder fails.
-2. Load the data, after building `build/d1/lakefront.sql` as in [Run it locally](#run-it-locally):
+1. In the Cloudflare dashboard, under Workers & Pages, create an application by importing this repository, with
+   these settings (later under the Worker's Settings, Build):
+
+   | Setting | Value |
+   | --- | --- |
+   | Worker name | `lakefront-dataset-docs`. It must match `name` in `wrangler.jsonc`. |
+   | Production branch | `main` |
+   | Root directory | `web` |
+   | Build command | `pip install -r ../site/requirements.txt && npm run build` |
+   | Deploy command | `npx wrangler deploy` |
+   | Non-production branch deploy command | `npx wrangler versions upload` |
+   | Build watch paths, include | `web/*`, `site/*`, `samples/*`, `autoins/schema.py`, `brand/logo/*` |
+
+2. Let the build token use D1. The token Workers Builds creates can edit Workers, KV and R2 but not D1, and Wrangler
+   needs D1 to find or create the database. Under My Profile, API Tokens, edit that token and add the permission
+   Account, D1, Edit. If a build already failed without it, retry the build.
+3. Load the data once the first deploy has created the database. With `npx wrangler login` first, from `web/`, and
+   after building `build/d1/lakefront.sql` as in [Run it locally](#run-it-locally):
    `npx wrangler d1 execute lakefront --remote --file build/d1/lakefront.sql --yes`. This takes several minutes.
-3. In the Cloudflare dashboard, under Workers & Pages, create an application by importing this repository, with these
-   settings (later under the Worker's Settings, Build):
-
-| Setting | Value |
-| --- | --- |
-| Worker name | `lakefront`. It must match `name` in `wrangler.jsonc`. |
-| Production branch | `main` |
-| Root directory | `web` |
-| Build command | `pip install -r ../site/requirements.txt && npm run build` |
-| Deploy command | `npx wrangler deploy` |
-| Non-production branch deploy command | `npx wrangler versions upload` |
-| Build watch paths, include | `web/*`, `site/*`, `samples/*`, `autoins/schema.py`, `brand/logo/*` |
+   Until then the site works and the SQL viewer shows no tables.
 
 Workers Builds installs the npm packages from `package-lock.json` before the build command runs. The build command
 installs Markdown and Jinja2 because `npm run build` starts with `scripts/export_content.py`, which renders the site's
 pages from `../site/`. Node is pinned to 22 by `.node-version`; Python is the build image's.
 
-`wrangler deploy` reads the configuration the build writes (`build/server/wrangler.json`, found through
-`.wrangler/deploy/config.json`), so the D1 and rate limiting bindings come from `wrangler.jsonc`. Preview versions
-use the same database, which the API only reads.
+`wrangler deploy` and `wrangler versions upload` read the configuration the build writes (`build/server/wrangler.json`,
+found through `.wrangler/deploy/config.json`), so the D1 and rate limiting bindings come from `wrangler.jsonc`.
+Preview versions use the same database, which the API only reads. Do not use `npx wrangler preview` for other
+branches (the dashboard may offer it): it binds only databases listed with an id under `previews`, so a preview would
+have no database.
 
-To deploy by hand instead: `npm run deploy`.
+To deploy by hand instead: `npm run deploy`. If that deploy creates the database, Wrangler writes its id into
+`wrangler.jsonc`; committing that change and discarding it both work.
 
 ### New data
 
@@ -116,7 +125,8 @@ The SQL file starts by dropping every table, so loading it into the live databas
 until the load finishes. For a new release, load it into a new database and switch over:
 
 1. `npx wrangler d1 create lakefront-v1-2-0`, and load the new file into it with `--remote`.
-2. Put the new `database_id` into `wrangler.jsonc` and merge it to `main`. Workers Builds deploys it.
+2. Change `database_name` in `wrangler.jsonc` to `lakefront-v1-2-0` and merge it to `main`. The deploy finds the new
+   database by name.
 3. Delete the old database once the new one is serving: `npx wrangler d1 delete lakefront`.
 
 ## The SQL viewer
