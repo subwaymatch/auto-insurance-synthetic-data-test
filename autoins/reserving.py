@@ -25,12 +25,19 @@ company's own emerged experience (the Cape Cod method):
   is taken to have had from its years before the extract. An accident year's figure is the premium-weighted
   average of its months'.
 * The a priori loss ratio is one figure for a company, coverage group and month end: the reported losses of
-  the latest EXPERIENCE_YEARS accident years divided by the premium of those years that has been "used up"
+  the latest EXPERIENCE_MONTHS accident months divided by the premium of those months that has been "used up"
   (earned premium x percent reported), credibility-weighted with the plan loss ratio by CREDIBILITY_PREMIUM:
 
-      (sum of reported incurred + K x plan) / (sum of earned premium x percent reported + K)
+      (sum of w x reported incurred + K x plan) / (sum of w x earned premium x percent reported + K)
 
-  A reader can recompute it, and each estimate, from the rows of the month end.
+  The window rolls a month at a time, at the accident year's grain: w is the share of an accident year's months
+  (those in the extract, to the month end) that fall in the window. With a window of 36 months that is 1 for
+  the current accident year and the two before it, (12 - the month end's month) / 12 for the year before those,
+  and 0 for older years: in March the year three back still counts for nine months of its twelve, in December
+  for none. Its rows stand for the months still in the window at their year's average (the year is mature by
+  then). So no accident year leaves the experience all at once, and the a priori does not step each January,
+  when a window of whole calendar years would drop a mature year and take in a month of a new one. A reader can
+  recompute it, and each estimate, from the rows of the month end.
 
 The reserve is for accidents from the day the extract begins. The books open without one (ASSUMED): for the
 months before it the data holds only the claims then still open or reported later, too little to estimate from,
@@ -82,7 +89,8 @@ PLAN_LOSS_RATIO = {"Injury": 0.70, "Property Damage Liability": 0.70, "Physical 
 # Used-up premium, in dollars, at which the company's own experience gets half the weight (ASSUMED; more for
 # injury, whose few large claims make a loss ratio slow to settle).
 CREDIBILITY_PREMIUM = {"Injury": 5_000_000, "Property Damage Liability": 2_000_000, "Physical Damage": 2_000_000}
-EXPERIENCE_YEARS = 3                # accident years behind the a priori loss ratio: the current one and two before (ASSUMED)
+EXPERIENCE_MONTHS = 36             # accident months behind the a priori loss ratio, a rolling window (ASSUMED: three years'
+                                   # experience, as a small company's actuary would weigh it)
 
 
 class Periods:
@@ -320,7 +328,7 @@ def estimate(P: Periods, earned: np.ndarray, known: np.ndarray, m: int) -> list[
     months = np.arange(m + 1)
     age = (m - months) + P.elapsed(m)                                   # months since each accident month began
     years = P.year_of(months)
-    experience = range(int(years[-1]) - EXPERIENCE_YEARS + 1, int(years[-1]) + 1)
+    weight = experience_weights(years, m)
     out = []
     for g, name in enumerate(GROUPS):
         reported = percent_reported(name, age)
@@ -333,16 +341,27 @@ def estimate(P: Periods, earned: np.ndarray, known: np.ndarray, m: int) -> list[
                 pct = round(float(np.clip((ep[of] * reported[of]).sum() / premium, 0.0, 1.0)), 4) if premium > 0 else 1.0
                 rows.append((int(y), premium, int(seen[of].sum()), pct))
             out += [(c, name, y, premium, incurred, prior, pct, int(round(premium * prior * (1 - pct))))
-                    for prior in [a_priori(name, [r for r in rows if r[0] in experience])]
+                    for prior in [a_priori(name, [r for r in rows if weight.get(r[0], 0.0) > 0], weight)]
                     for y, premium, incurred, pct in rows]
     return out
 
 
-def a_priori(group: str, rows: list[tuple]) -> float:
+def experience_weights(years: np.ndarray, m: int) -> dict:
+    """{accident year: weight} of the rows behind the a priori loss ratio at the end of month m, where years is the
+    calendar year of each month of the extract up to m: the share of each year's months to date that are among the
+    latest EXPERIENCE_MONTHS. With a window of 36 months and an extract that begins in January, 1 for the current year
+    and the two before it and (12 - the month end's month) / 12 for the year before those."""
+    inside = np.arange(len(years)) > m - EXPERIENCE_MONTHS
+    return {int(y): float(inside[years == y].mean()) for y in np.unique(years)}
+
+
+def a_priori(group: str, rows: list[tuple], weight: dict | None = None) -> float:
     """The a priori loss ratio from the experience rows (accident year, earned premium in cents, reported incurred in
-    cents, percent reported) of one company and coverage group at one month end."""
-    losses = sum(r[2] for r in rows) / 100
-    used = sum(r[1] / 100 * r[3] for r in rows)
+    cents, percent reported) of one company and coverage group at one month end, each weighted by the share of its
+    accident year in the window (weight: {accident year: weight}; all of every row without one)."""
+    w = [1.0 if weight is None else weight.get(int(r[0]), 0.0) for r in rows]
+    losses = sum(f * r[2] for f, r in zip(w, rows)) / 100
+    used = sum(f * r[1] / 100 * r[3] for f, r in zip(w, rows))
     K = CREDIBILITY_PREMIUM[group]
     return round((losses + K * PLAN_LOSS_RATIO[group]) / (used + K), 4) if used + K > 0 else PLAN_LOSS_RATIO[group]
 

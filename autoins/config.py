@@ -857,9 +857,13 @@ COMPANY_SIZE_AT_FOUNDING = 0.25     # its size in 2000 as a share of its size fr
 # --------------------------------------------------------------------------
 # General ledger (ledger.py). The books open the day before the extract begins with surplus of this share of the
 # annual premium then in force (ASSUMED; US personal auto carriers write roughly two dollars of premium per
-# dollar of surplus), held as cash.
+# dollar of surplus), held as cash. The parent of the group (ledger.PARENT_COMPANY), a mutual with no shareholders to
+# raise capital from, holds the group's capital: it opens with a dollar of surplus of its own for each dollar of its
+# premium (ASSUMED: mutual auto insurers run well under the stock companies' leverage), and besides it its investment
+# in the two companies it owns, carried at their surplus.
 # --------------------------------------------------------------------------
 OPENING_SURPLUS_SHARE = 0.50
+PARENT_OPENING_SURPLUS_SHARE = 1.00
 
 # --------------------------------------------------------------------------
 # Catastrophes: REAL storms in the seven counties, from NOAA's Storm Events Database (scripts/

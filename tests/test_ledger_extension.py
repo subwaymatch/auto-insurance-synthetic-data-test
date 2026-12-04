@@ -158,7 +158,9 @@ class LedgerExtensionTest(unittest.TestCase):
         gl, acct = self.t["gl_journal"], self.t["gl_account"]
         by_journal = gl.groupby("journal_number")[["debit", "credit"]].sum()
         self.assertLess((by_journal["debit"] - by_journal["credit"]).abs().max(), 0.005)
-        self.assertEqual(set(gl["journal_type"]), set(ledger.JOURNALS))
+        # every kind of journal, but a capital contribution only when a quarter end calls for one
+        self.assertLessEqual(set(gl["journal_type"]), set(ledger.JOURNALS))
+        self.assertLessEqual(set(ledger.JOURNALS) - {"Capital contribution"}, set(gl["journal_type"]))
         self.assertEqual(sorted(acct["account_number"]), [a[0] for a in ledger.ACCOUNTS])
         income = acct.loc[acct["financial_statement"] == "Income statement", "account_number"]
         new = [a for a in (4020, 4300, 5220, 5300, 5310, 6110, 6200, 6210) if a in set(income)]
@@ -255,7 +257,10 @@ class LedgerExtensionTest(unittest.TestCase):
 
         # a ledger entry off its rule, kept in balance: both lines of one journal moved by ten dollars
         def off(journal_type: str, debit_account: int, credit_account: int) -> pd.DataFrame:
-            number = gl.loc[(gl["journal_type"] == journal_type) & (gl["accounting_period"] == "2024-05"), "journal_number"].iloc[0]
+            # (May 2024's, or the latest before it: in a book this small the claims department's salaries can leave a
+            # company without cash to earn interest on)
+            rows = gl[(gl["journal_type"] == journal_type) & (gl["accounting_period"] <= "2024-05")]
+            number = rows.sort_values("accounting_period")["journal_number"].iloc[-1]
             out = gl.copy()
             out.loc[(out["journal_number"] == number) & (out["account_number"] == debit_account), "debit"] += 10
             out.loc[(out["journal_number"] == number) & (out["account_number"] == credit_account), "credit"] += 10
@@ -280,10 +285,12 @@ class LedgerExtensionTest(unittest.TestCase):
                  "claim": t["claim"]["report_date"], "claim_feature": t["claim_feature"]["open_date"],
                  "claim_payment": t["claim_payment"]["payment_date"], "claim_reserve_transaction": t["claim_reserve_transaction"]["transaction_date"],
                  "billing_invoice": t["billing_invoice"]["issue_date"], "billing_receipt": t["billing_receipt"]["receipt_date"],
-                 "catastrophe": t["catastrophe"]["event_date"]}
+                 "catastrophe": t["catastrophe"]["event_date"], "claim_status_history": t["claim_status_history"]["status_date"],
+                 "employee": t["employee"]["hire_date"]}
         then = {**t, **{name: t[name][(when <= cut).to_numpy()].reset_index(drop=True) for name, when in dated.items()}}
         then["billing_invoice"] = then["billing_invoice"].assign(
             write_off_date=lambda d: d["write_off_date"].where(d["write_off_date"] <= cut))
+        then["employee"] = then["employee"].assign(termination_date=lambda d: d["termination_date"].where(d["termination_date"] <= cut))
         start = np.datetime64(self.summary["start"])
         day = int((np.datetime64(cut) - start).astype(int))
         cal = Calendar(start=start, valuation_day=day, horizon=day + 1)

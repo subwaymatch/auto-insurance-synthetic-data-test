@@ -2700,6 +2700,183 @@ def integrity_audit_v1117(rep, t: dict, valuation, vehicle_truth=None) -> None:
               f"({int((rv['contact_method'] == 'Phone Call').sum())} by phone)")
 
 
+# ---- the ledger findings of the audit of v1.1.18. These restate autoins/ledger.py: the claims department's annual
+# wages by job title, the benefits load and each year's pay level; the parent and the capital rule.
+CLAIMS_STAFF_COST = {"Claims Adjuster": 61_700, "Senior Claims Adjuster": 79_540, "SIU Investigator": 79_540,
+                     "Claims Supervisor": 110_700, "Claims Manager": 146_600}
+CLAIMS_STAFF_LOAD = 1.30
+CLAIMS_WAGE_LEVEL = {2022: 0.96, 2023: 1.00, 2024: 1.04, 2025: 1.08, 2026: 1.12}
+PARENT_COMPANY = "LFM"
+CAPITAL_THRESHOLD, CAPITAL_TARGET, CAPITAL_UNIT, CAPITAL_PAY_DAY = 3.0, 2.5, 100_000, 10
+
+
+def integrity_audit_v1118_ledger(rep, t: dict, valuation) -> None:
+    """Checks added for the ledger findings of the audit of v1.1.18: the claims department's salaries and benefits are
+    adjusting expenses, booked month by month from `employee` and shared between the companies by the claim features
+    each had open; Lakefront Mutual pays capital into the companies it owns when a quarter end finds one writing more
+    than three dollars of net premium per dollar of surplus, out of surplus it can spare, and carries them at their
+    surplus; and the bulk reserve's experience rolls a month at a time, so it does not step each January. Each is
+    recomputed from the published tables and the ledger's own balances at the date it was decided."""
+    gl, uw, emp = t["gl_journal"], t["underwriting_company"], t["employee"]
+    V = pd.Timestamp(valuation)
+    opening, closing = gl["journal_type"] == "Opening balances", gl["journal_type"] == "Year-end closing"
+    start = pd.Timestamp(gl.loc[opening, "posting_date"].iloc[0]) + pd.Timedelta(days=1)
+    periods = sorted(gl.loc[~opening, "accounting_period"].unique())
+    companies = sorted(uw["company_id"])
+    signed = gl["debit"] - gl["credit"]
+    near = lambda a, b, tol=0.0151: bool((np.abs(np.asarray(a, dtype=float) - np.asarray(b, dtype=float)) <= tol).all())
+
+    def moved(account, journal=None, rows=None) -> pd.DataFrame:
+        """Net debits to the account by period and company: every entry but the closing ones, or one journal's."""
+        on = ~closing & (gl["account_number"] == account) & ((gl["journal_type"] == journal) if journal else True)
+        on &= rows if rows is not None else True
+        return signed[on].groupby([gl.loc[on, "accounting_period"], gl.loc[on, "company_id"]]).sum().unstack() \
+            .reindex(index=periods, columns=companies).fillna(0.0)
+
+    def allocate(total: int, weights) -> np.ndarray:
+        """total cents in proportion to the weights, to the cent: rounded down, the cents left to the largest remainders."""
+        w = np.maximum(np.asarray(weights, dtype=float), 0.0)
+        if total == 0 or w.sum() <= 0:
+            return np.zeros(len(w), dtype=np.int64)
+        exact = total * w / w.sum()
+        out = np.floor(exact).astype(np.int64)
+        out[np.argsort(-(exact - out), kind="stable")[:int(total - out.sum())]] += 1
+        return out
+
+    # ---- 1. the claims department: each month's salaries and benefits, for the days each person was employed, shared
+    # between the companies by the claim features open at some time in the month, paid in the month
+    first = [max(pd.Timestamp(p + "-01"), start) for p in periods]
+    last = [min(pd.Timestamp(p + "-01") + pd.offsets.MonthEnd(0), V) for p in periods]
+    month_days = [(pd.Timestamp(p + "-01") + pd.offsets.MonthEnd(0)).day for p in periods]
+    hired = pd.to_datetime(emp["hire_date"])
+    left = (pd.to_datetime(emp["termination_date"]) - pd.Timedelta(days=1)).fillna(pd.Timestamp("2200-01-01"))
+    annual = emp["job_title"].map(CLAIMS_STAFF_COST).fillna(CLAIMS_STAFF_COST["Claims Adjuster"]).to_numpy(dtype=float)
+    years = sorted(CLAIMS_WAGE_LEVEL)
+    level = lambda y: CLAIMS_WAGE_LEVEL[min(max(y, years[0]), years[-1])]
+    hist = t["claim_status_history"].assign(d=lambda h: pd.to_datetime(h["status_date"])) \
+        .sort_values(["claim_feature_id", "d", "status_id"], kind="stable").reset_index(drop=True)
+    until = hist["d"].shift(-1).where(hist["claim_feature_id"].shift(-1) == hist["claim_feature_id"], pd.Timestamp("2200-01-01"))
+    of_term = t["policy_term"].set_index("policy_term_id")["company_id"]
+    of_claim = of_term.reindex(t["claim"].set_index("claim_id")["policy_term_id"]).set_axis(t["claim"]["claim_id"].to_numpy())
+    spells = hist.assign(until=until, company_id=of_claim.reindex(hist["claim_id"]).to_numpy())
+    spells = spells[spells["status"].isin(["Open", "Reopened"]) & spells["company_id"].notna()]
+    want, workload = pd.DataFrame(0.0, index=periods, columns=companies), {}
+    for p, a, b, n in zip(periods, first, last, month_days):
+        days = ((left.clip(upper=b) - hired.clip(lower=a)).dt.days + 1).clip(lower=0).to_numpy()
+        cost = int(round((annual * days).sum() * CLAIMS_STAFF_LOAD * level(a.year) / 12 / n * 100))
+        on = spells[(spells["d"] <= b) & (spells["until"] >= a)].drop_duplicates("claim_feature_id")
+        count = on.groupby("company_id").size().reindex(companies).fillna(0).to_numpy()
+        workload[p] = count
+        want.loc[p] = allocate(cost, count if count.sum() > 0 else np.ones(len(companies))) / 100
+    staff, paid = moved(5120, "Claims staff expenses"), -moved(1000, "Claims staff expenses")
+    rep.check("the claims department's salaries and benefits are an adjusting expense each month: every employee's wage "
+              "for their job title with benefits, for the days employed, shared between the companies by the claim "
+              "features each had open in the month, and paid in the month",
+              near(staff, want) and near(paid, staff) and near(moved(5120), staff),
+              f"${want.to_numpy().sum():,.0f} in all; {len(emp):,} people; features open in {periods[-1]}: "
+              + ", ".join(f"company {c} {int(n):,}" for c, n in zip(companies, workload[periods[-1]])))
+    # calendar-year adjustment expenses: the claim files' (defense and cost containment, adjusting and other, the change
+    # in the case reserves for them) and the claims department's
+    act = gl[~opening & ~closing]
+    year_net = (act["debit"] - act["credit"]).groupby([act["accounting_period"].str[:4], act["account_number"]]).sum().unstack(fill_value=0.0)
+    for y, r in year_net.iterrows():
+        if pd.Timestamp(f"{y}-12-31") > V or pd.Timestamp(f"{y}-01-01") < start:
+            continue
+        earned = -(r.get(4000, 0.0) + r.get(4010, 0.0))
+        lae = sum(r.get(a, 0.0) for a in (5100, 5110, 5120, 5210))
+        rep.band(f"calendar year {y}: adjustment expenses as a share of earned premium (claims staff "
+                 f"{r.get(5120, 0.0) / max(earned, 1):.1%})", lae / max(earned, 1), (0.09, 0.16), "{:.1%}", key=f"lae_ratio_{y}")
+
+    # ---- 2. capital: the balances at each quarter end, the contributions they call for and the entries that pay them
+    codes = uw.set_index("company_id")["company_code"]
+    parent = int(codes.index[codes == PARENT_COMPANY][0]) if (codes == PARENT_COMPANY).any() else None
+    kind = t["gl_account"].set_index("account_number")["account_type"]
+    in_period = gl["accounting_period"].where(~opening, periods[0])          # (the opening entry counts from the start)
+
+    def balance(rows, sign: int = 1) -> pd.DataFrame:
+        """Each period end's balance of the rows (debit positive, or credit with sign -1), by company."""
+        on = rows & ~closing
+        return (sign * signed[on]).groupby([in_period[on], gl.loc[on, "company_id"]]).sum().unstack() \
+            .reindex(index=periods, columns=companies).fillna(0.0).cumsum()
+
+    surplus = balance(gl["account_number"].isin(kind.index[kind.isin(["Equity", "Revenue", "Expense"])]), -1)
+    cash = balance(gl["account_number"] == 1000)
+    net_written = -(moved(4000) + moved(4020))
+    count = pd.Series(np.arange(1, len(periods) + 1), index=periods)
+    twelve = net_written.rolling(12, min_periods=1).sum().mul(12 / count.clip(upper=12), axis=0)
+    expected = pd.DataFrame(0.0, index=periods, columns=companies)
+    decided, ratios, helds = [], [], []
+    unit = CAPITAL_UNIT
+    for i, q in enumerate(periods):
+        quarter_end = pd.Timestamp(q + "-01") + pd.offsets.MonthEnd(0)
+        if parent is None or int(q[5:]) % 3 or quarter_end > V:
+            continue
+        nxt = quarter_end + pd.Timedelta(days=CAPITAL_PAY_DAY)
+        days = pd.date_range(nxt, periods=10)
+        pay = days[business_day(days)][0]
+        if pay > V:
+            continue
+        nw, s = twelve.loc[q], surplus.loc[q]
+        gap = np.maximum(nw, 0) / CAPITAL_TARGET - s
+        need = np.where(((s <= 0) | (nw > CAPITAL_THRESHOLD * s)) & (gap > 0), np.ceil(gap / unit - 1e-9) * unit, 0.0)
+        need = pd.Series(need, index=companies).where(lambda x: x.index != parent, 0.0)
+        can = max(np.floor(min(s[parent] - max(nw[parent], 0) / CAPITAL_TARGET, cash.loc[q, parent]) / unit) * unit, 0.0)
+        given = need if need.sum() <= can else np.floor(need * (can / need.sum()) / unit) * unit
+        paid_in = pay.strftime("%Y-%m")
+        expected.loc[paid_in] += given
+        expected.loc[paid_in, parent] -= given.sum()
+        decided += [(q, c, v) for c, v in given.items() if v]
+        ratios.append((q, (nw / (s + given)).where(s + given > 0, np.inf)))
+        helds.append((q, s + given))
+    cc = gl["journal_type"] == "Capital contribution"
+    av = gl["journal_type"] == "Change in carrying value of affiliates"
+    rep.check("Lakefront Mutual pays capital into a company it owns when a quarter end finds it writing more than 3.0 "
+              "times its surplus in net premium (the latest twelve months'): what brings it back to 2.5 times, rounded up "
+              "to $100,000, out of the surplus the parent can spare at 2.5 times its own premium and the cash it holds, "
+              "paid on the tenth of the next month or the next business day; cash to the company's paid-in surplus, the "
+              "parent's cash into its investment in affiliates",
+              near(moved(1000, "Capital contribution"), expected, 0.01) and near(-moved(3010, "Capital contribution"), expected.clip(lower=0), 0.01)
+              and near(moved(1400, "Capital contribution"), (-expected).clip(lower=0), 0.01)
+              and set(gl.loc[cc, "account_number"]) <= {1000, 1400, 3010}
+              and near(moved(3010, rows=~cc), 0.0, 0.0) and near(moved(1400, rows=~cc & ~av), 0.0, 0.0),
+              f"{len(decided)} contributions, ${sum(v for _, _, v in decided):,.0f}"
+              + (": " + ", ".join(f"{q} company {c} ${v / 1e6:,.1f}m" for q, c, v in decided[:12]) if decided else "")
+              + (" ..." if len(decided) > 12 else ""))
+    # the parent carries the companies it owns at their surplus (never below zero), month end by month end: the change
+    # beyond the capital it paid in is an unrealized gain or loss, straight to its surplus
+    if parent is not None:
+        owned = [c for c in companies if c != parent]
+        carried = balance(gl["account_number"] == 1400)[parent]
+        worth = surplus[owned].clip(lower=0).sum(axis=1)
+        rep.check("Lakefront Mutual carries the companies it owns at their surplus at every month end (statutory equity, never "
+                  "below zero); the change other than capital paid in is an unrealized gain or loss in its surplus",
+                  near(carried, worth, 0.02) and set(gl.loc[av, "account_number"]) <= {1400, 3020}
+                  and set(gl.loc[av | (cc & (gl["account_number"] == 1400)), "company_id"]) <= {parent}
+                  and near(-moved(3020), moved(1400, "Change in carrying value of affiliates"), 0.0),
+                  f"${worth.iloc[-1]:,.0f} at the valuation date; unrealized ${-moved(3020)[parent].sum():+,.0f} in all")
+        after = pd.DataFrame([r for _, r in ratios], index=[q for q, _ in ratios], columns=companies)
+        held = pd.DataFrame([r for _, r in helds], index=[q for q, _ in helds], columns=companies)
+        rep.check("after the contributions each quarter end calls for, every company writes at most 3.0 times its surplus "
+                  "in net premium and has surplus",
+                  bool((after <= CAPITAL_THRESHOLD + 1e-9).all().all() and (held > 0).all().all()),
+                  "highest " + ", ".join(f"company {c} {after[c].max():.2f}x" for c in companies)
+                  + "; least surplus " + ", ".join(f"${held[c].min() / 1e6:,.2f}m" for c in companies), statistical=True)
+
+    # ---- 3. the bulk reserve's experience rolls a month at a time: no January moves it more than the year's other months
+    est = t["ibnr_estimate"]
+    bulk = est.groupby("accounting_period")["ibnr_estimate"].sum().reindex(periods).fillna(0.0)
+    change = bulk.diff()
+    steps = []
+    for p in periods[12:]:
+        if p.endswith("-01"):
+            before = change.loc[periods[periods.index(p) - 11]:periods[periods.index(p) - 1]]
+            steps.append((p, change[p], before.abs().max()))
+    rep.check("the bulk reserve does not step each January: the a priori loss ratio's experience rolls a month at a time, so "
+              "each January's change is no larger than the largest of the eleven months before it",
+              all(abs(c) <= m for _, c, m in steps),
+              "; ".join(f"{p} {c:+,.0f} (largest before {m:,.0f})" for p, c, m in steps), statistical=True)
+
+
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
     """Reinstatement after a cancellation for non-payment: the reinstatement reverses a non-payment cancellation of the
     same term, effective the same day, within the window; the term runs on; everything past due is paid the day of the
@@ -3724,10 +3901,10 @@ def integrity_ledger_extension(rep, t: dict, valuation) -> None:
               ", ".join(f"{y} {r:.1%}" for y, r in rate.items()) + f"; ${income.to_numpy().sum():,.0f} in all")
 
     # ---- the bulk loss reserve. These restate autoins/reserving.py: the plan loss ratio, the credibility premium and
-    # the number of accident years behind the a priori loss ratio; the coverage codes of each coverage group.
+    # the accident months behind the a priori loss ratio; the coverage codes of each coverage group.
     PLAN = {"Injury": 0.70, "Property Damage Liability": 0.70, "Physical Damage": 0.80}
     CREDIBILITY = {"Injury": 5_000_000, "Property Damage Liability": 2_000_000, "Physical Damage": 2_000_000}
-    EXPERIENCE_YEARS = 3
+    EXPERIENCE_MONTHS = 36
     GROUP = {"BI": "Injury", "UM": "Injury", "MED": "Injury", "PD": "Property Damage Liability",
              "COLL": "Physical Damage", "COMP": "Physical Damage", "RENT": "Physical Damage", "TOW": "Physical Damage",
              "UMPD": "Physical Damage", "GAP": "Physical Damage"}
@@ -3737,13 +3914,21 @@ def integrity_ledger_extension(rep, t: dict, valuation) -> None:
               near(moved(5220), bulk.diff().fillna(bulk.iloc[0]), 0.02) and near(owed(2520), bulk.iloc[-1], 0.02)
               and near(-moved(2520), moved(5220)), f"${bulk.iloc[-1].sum():,.0f} at the valuation date, {len(est):,} estimates")
     key = ["accounting_period", "company_id", "coverage_group"]
-    window = est[est["accident_year"] > est["accounting_period"].str[:4].astype(int) - EXPERIENCE_YEARS]
-    cape = window.assign(used=window["earned_premium"] * window["percent_reported"]).groupby(key)[["reported_incurred", "used"]].sum()
+    # the experience rolls a month at a time: each accident year's row counts for the share of its months (in the
+    # extract, to the month end) among the latest 36 accident months
+    now = est["accounting_period"].str[:4].astype(int) * 12 + est["accounting_period"].str[5:7].astype(int) - 1
+    first_month = np.maximum(est["accident_year"] * 12, start.year * 12 + start.month - 1)
+    last_month = np.minimum(est["accident_year"] * 12 + 11, now)
+    inside = (last_month - np.maximum(first_month, now - EXPERIENCE_MONTHS + 1) + 1).clip(lower=0)
+    window = est.assign(w=inside / (last_month - first_month + 1))
+    cape = window.assign(seen=window["w"] * window["reported_incurred"], used=window["w"] * window["earned_premium"] * window["percent_reported"]) \
+        .groupby(key)[["seen", "used"]].sum()
     K, plan = cape.index.get_level_values("coverage_group").map(CREDIBILITY), cape.index.get_level_values("coverage_group").map(PLAN)
-    prior = ((cape["reported_incurred"] + K * plan) / (cape["used"] + K)).rename("cape_cod")
+    prior = ((cape["seen"] + K * plan) / (cape["used"] + K)).rename("cape_cod")
     e = est.join(prior, on=key)
     rep.check("each IBNR estimate is earned premium x a priori loss ratio x the share not yet reported; the a priori loss "
-              "ratio is the Cape Cod ratio of the same month end's rows (the latest three accident years, weighted with the plan)",
+              "ratio is the Cape Cod ratio of the same month end's rows (the latest 36 accident months, each accident year "
+              "weighted by its months among them, with the plan)",
               near(e["ibnr_estimate"], e["earned_premium"] * e["a_priori_loss_ratio"] * (1 - e["percent_reported"]), 0.0101)
               and near(e["a_priori_loss_ratio"], e["cape_cod"], 0.000101) and e["percent_reported"].between(0, 1).all()
               and not est.duplicated(key + ["accident_year"]).any() and set(est["coverage_group"]) <= set(PLAN)
@@ -4139,6 +4324,7 @@ def main() -> None:
     integrity_audit_v1114(rep, t, valuation, truth)
     integrity_audit_v1115(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
     integrity_audit_v1117(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
+    integrity_audit_v1118_ledger(rep, t, valuation)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)

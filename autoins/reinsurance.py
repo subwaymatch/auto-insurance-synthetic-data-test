@@ -39,7 +39,7 @@ import pandas as pd
 
 from . import config as C
 from . import reserving
-from .ledger import _cents, accounting_day, unearned
+from .ledger import _cents, accounting_day, allocate, unearned
 from .reserving import Periods
 
 # ---- the quota share (ASSUMED terms). Non-standard auto is the group's thinnest and most volatile book, the kind a
@@ -81,20 +81,6 @@ def round_figure(x: float, figures: int = TERM_FIGURES) -> float:
 def layer(loss, retention: int, limit: int) -> np.ndarray:
     """What an excess-of-loss layer pays on a loss: the part above the retention, up to the limit."""
     return np.clip(np.asarray(loss) - retention, 0, limit)
-
-
-def allocate(total: int, weights) -> np.ndarray:
-    """`total` cents split in proportion to the weights, to the cent: each part rounded down, and the cents left
-    over given one each to the largest remainders (the first of equals). Negative weights count as zero."""
-    w = np.maximum(np.asarray(weights, dtype=float), 0.0)
-    out = np.zeros(len(w), dtype=np.int64)
-    if total == 0 or w.sum() <= 0:
-        return out
-    exact = total * w / w.sum()
-    out = np.floor(exact).astype(np.int64)
-    extra = np.argsort(-(exact - out), kind="stable")[:int(total - out.sum())]
-    out[extra] += 1
-    return out
 
 
 def earned_by_month(P: Periods, T: dict) -> np.ndarray:
