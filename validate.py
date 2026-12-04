@@ -2704,7 +2704,7 @@ def integrity_audit_v1117(rep, t: dict, valuation, vehicle_truth=None) -> None:
 # the suburbs; and how a claim moves between them
 CATASTROPHE_OFFICE, INJURY_OFFICE, TOTAL_LOSS_OFFICE, EXPRESS_OFFICE, CITY_OFFICE, SUBURBAN_OFFICE = 6, 3, 5, 4, 1, 2
 TOTAL_LOSS_APPRAISAL_DAYS = 3  # ASSUMED (payments.py): a car is found a total loss this many business days after its feature opens
-ROADSIDE_DISPATCH_DAYS = 1     # ASSUMED (payments.py): a call the company dispatched is on file the day of the call or the next
+ROADSIDE_DISPATCH_DAYS = 1     # ASSUMED (payments.py): a call the company dispatched was notified the day of the call or the next
 
 
 def claim_routing(t: dict, valuation) -> dict:
@@ -2839,19 +2839,29 @@ def integrity_audit_v1118_claims(rep, t: dict, valuation) -> None:
               f"{len(split):,} feature-days paid in more than one check, the largest ${split['total'].max() if len(split) else 0:,.2f}; "
               f"{int((split['authority'] > 25_000).sum()):,} of them approved above an adjuster")
 
-    # ---- C6. a roadside call reported more than a day after it was made was the insured's own tow, reimbursed to them
+    # ---- C6. a roadside call reported after its dispatch window was the insured's own tow, reimbursed to them. The window
+    # is counted in business days: a notice made the day of the call or the next, on file as claims' intake takes it
     road = clm[clm["cause_of_loss"] == "ROADSIDE"]
-    lag = (pd.to_datetime(road["report_date"]) - pd.to_datetime(road["loss_date"])).dt.days
-    late = road.loc[(lag > ROADSIDE_DISPATCH_DAYS).to_numpy(), "claim_id"]
+    called = pd.to_datetime(road["loss_date"])
+    lag = (pd.to_datetime(road["report_date"]) - called).dt.days
+    window = np.full(len(road), "", dtype=object)
+    for k in range(ROADSIDE_DISPATCH_DAYS + 1):
+        by = notice_on_file_by((called + pd.Timedelta(days=k)).dt.strftime("%Y-%m-%d").to_numpy())
+        window = np.where(by > window, by, window)
+    late = road.loc[road["report_date"].astype(str).to_numpy() > window, "claim_id"]
     rp = pay[pay["claim_id"].isin(road["claim_id"]) & (pay["payment_type"] == "Loss")]
     kind = vend.set_index("vendor_id")["vendor_type"].reindex(rp["vendor_id"]).to_numpy()
     towed = rp[(kind == "Towing Company")]
-    prompt = rp[~rp["claim_id"].isin(late) & (rp["transaction_type"] == "Final Payment")]
-    rep.check("a roadside call first reported more than a day after it was made was not dispatched by the company: it is "
-              "reimbursed to the insured, never paid to a towing company",
+    paid = road[road["claim_id"].isin(rp["claim_id"])]
+    to_tow = paid["claim_id"].isin(towed["claim_id"])
+    by_weekday = to_tow.groupby(pd.to_datetime(paid["loss_date"]).dt.dayofweek).mean()
+    rep.check("a roadside call first reported after its dispatch window (the day after the call, or the second business "
+              "day after the call when it or the next day falls on a weekend or a holiday) was not dispatched by the "
+              "company: it is reimbursed to the insured, never paid to a towing company",
               bool(not towed["claim_id"].isin(late).any()),
               f"{len(late):,} of {len(road):,} calls reported later, longest {int(lag.max()) if len(lag) else 0} days; "
-              f"{(prompt['payee_type'] == 'Vendor').mean() if len(prompt) else 0:.0%} of the others paid to the tow operator")
+              f"{to_tow.mean() if len(paid) else 0:.0%} of paid calls paid to the tow operator, "
+              f"{by_weekday.min() if len(paid) else 0:.0%} to {by_weekday.max() if len(paid) else 0:.0%} by the call's weekday")
 
 
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
@@ -3052,6 +3062,15 @@ def business_days_after(dates, k: int) -> np.ndarray:
     for _ in range(k):
         d = next_business_day(d) if len(d) else d
     return d
+
+
+def notice_on_file_by(dates) -> np.ndarray:
+    """The latest day a notice made on each date (YYYY-MM-DD text) is on file, as text: the day itself if it is a
+    business day; a notice at a weekend or on a holiday is taken on the next business day or the one after."""
+    d = pd.Series(np.asarray(dates, dtype=object)).reset_index(drop=True)
+    if d.empty:
+        return np.array([], dtype=object)
+    return np.where(business_day(d), d.to_numpy(), next_business_day(next_business_day(d)))
 
 
 def settlement_amounts(pay: pd.DataFrame) -> np.ndarray:

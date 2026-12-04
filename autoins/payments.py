@@ -86,9 +86,12 @@ VENDOR_SHARE = {"COLL": 0.55, "COMP": 0.50, "GLASS": 0.85, "MED": 0.60, "RENT": 
                 # paid to the tow operator; the rest are insureds who called a tow themselves and are reimbursed
                 # (ASSUMED). Uninsured motorist property damage is paid like a collision repair
                 "ROADSIDE": 0.90, "UMPD": 0.55}
-# ASSUMED: a roadside call the company dispatches is on file the day of the call or the next day (the call is the first
-# notice). A call first reported later was not dispatched by the company: the insured had a tow of their own and
-# claims it back, so it is reimbursed to the insured, whenever the receipt comes in
+# ASSUMED: a roadside call the company dispatches is notified (the call for help is the first notice) the day of the
+# call or within this many days of it. Claims' intake takes a notice made at a weekend or on a holiday on the next
+# business day or the one after (refdata.Calendar.intake_day), so a dispatched call is on file by the day after the
+# call when both are business days, and otherwise by the second business day after the call (a call made Friday,
+# Saturday or Sunday by Tuesday). A call first reported later was not dispatched by the company: the insured had a tow
+# of their own and claims it back, so it is reimbursed to the insured, whenever the receipt comes in
 ROADSIDE_DISPATCH_DAYS = 1
 PD_PAYEE = {"Claimant": 0.45, "Vendor": 0.20, "Other Insurer": 0.35}  # the other party, their body shop, their insurer
 # A single-vehicle crash damages property, not another car (a fence, a guardrail, a pole, a building): its owner is
@@ -325,12 +328,21 @@ def approvals(roster: Roster, legs: pd.DataFrame, claim, feature, kind, txn, day
     return roster.approver(legs.desk.to_numpy()[leg], legs.office.to_numpy()[leg], day, np.where(loss, together, amount))
 
 
-def own_tow_reimbursed(cvg, peril, call_day, report_day) -> np.ndarray:
+def own_tow_reimbursed(cal, cvg, peril, call_day, report_day) -> np.ndarray:
     """Which features are a roadside call the company did not dispatch: a roadside assistance call (`TOW` on cause
-    `ROADSIDE`) first reported more than ROADSIDE_DISPATCH_DAYS after the call. A call the company dispatches is on
-    file the day it is made or the next day, so one that reaches the company later was a tow the insured arranged and
-    paid for, and is reimbursed to the insured rather than paid to a towing company."""
-    late = np.asarray(report_day, dtype=np.int64) - np.asarray(call_day, dtype=np.int64) > ROADSIDE_DISPATCH_DAYS
+    `ROADSIDE`) first reported after its dispatch window: the latest day claims' intake takes a notice made the day of
+    the call or up to ROADSIDE_DISPATCH_DAYS after it (a notice on a business day that day; one at a weekend or on a
+    holiday by the second business day after it, Calendar.intake_day). So a Tuesday call is on file by Wednesday, and
+    a call made Friday, Saturday or Sunday by Tuesday; one that reaches the company later was a tow the insured
+    arranged and paid for, and is reimbursed to the insured rather than paid to a towing company. Lateness is counted
+    in business days, so a call at a weekend is no likelier than one in the week to be found late."""
+    call = np.asarray(call_day, dtype=np.int64)
+
+    def taken_by(d) -> np.ndarray:                       # the latest day a notice made on day d is on file
+        return np.where(cal.is_business(d), d, cal._offset(d, 1))
+
+    window = np.max([taken_by(call + k) for k in range(ROADSIDE_DISPATCH_DAYS + 1)], axis=0)
+    late = np.asarray(report_day, dtype=np.int64) > window
     return (np.asarray(cvg, dtype=object) == "TOW") & (np.asarray(peril, dtype=object) == "ROADSIDE") & late
 
 
@@ -514,7 +526,7 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     firm = np.where(m, vendor, -1)                       # the law firm of each represented injury feature
     # a roadside call first reported after the dispatch window was the insured's own tow, reimbursed to them. (Decided
     # after the vendors are drawn, so every draw after them stays as it was; the operator drawn for it is not used.)
-    own_tow = own_tow_reimbursed(cvg, peril, claims.day.to_numpy()[ci], claims.report_day.to_numpy()[ci])
+    own_tow = own_tow_reimbursed(cal, cvg, peril, claims.day.to_numpy()[ci], claims.report_day.to_numpy()[ci])
     kind[own_tow], vendor[own_tow] = "Insured", -1
 
     # claimants are people: the same person for every coverage they claim under on one claim

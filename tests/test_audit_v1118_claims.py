@@ -159,14 +159,31 @@ class SettlementApprovalTest(unittest.TestCase):
 
 
 class RoadsideTest(unittest.TestCase):
-    """payments.own_tow_reimbursed: a roadside call on file by the next day was dispatched; one first reported later was
-    the insured's own tow (C6)."""
+    """payments.own_tow_reimbursed: a roadside call on file by the end of its dispatch window was dispatched; one first
+    reported later was the insured's own tow (C6). The window is counted in business days: a notice made the day of
+    the call or the next, as claims' intake takes it (a weekend's or a holiday's by the second business day after)."""
 
     def test_late_calls_are_the_insureds_own_tows(self) -> None:
-        got = payments.own_tow_reimbursed(["TOW", "TOW", "TOW", "TOW", "TOW"],
-                                          ["ROADSIDE", "ROADSIDE", "ROADSIDE", "ROADSIDE", "AF_MV"],
-                                          [10, 10, 10, 10, 10], [10, 11, 12, 300, 40])
-        self.assertEqual(got.tolist(), [False, False, True, True, False])     # (a tow after a crash is not a call)
+        day = lambda s: int((np.datetime64(s) - np.datetime64("2022-01-01")).astype(int))
+        calls = [("2022-02-01", "2022-02-02", False),      # a Tuesday call on file Wednesday
+                 ("2022-02-01", "2022-02-03", True),       # ... or only on Thursday
+                 ("2022-02-03", "2022-02-04", False),      # a Thursday call on file Friday
+                 ("2022-02-03", "2022-02-07", True),       # ... or only on Monday: notified on Saturday at the earliest
+                 ("2022-02-04", "2022-02-07", False),      # a Friday, Saturday or Sunday call on file Monday or Tuesday
+                 ("2022-02-04", "2022-02-08", False),
+                 ("2022-02-04", "2022-02-09", True),
+                 ("2022-02-05", "2022-02-07", False),
+                 ("2022-02-05", "2022-02-08", False),
+                 ("2022-02-06", "2022-02-08", False),
+                 ("2022-02-19", "2022-02-23", False),      # a Saturday call before Presidents' Day, on file Wednesday
+                 ("2022-02-01", "2022-10-28", True)]       # months later
+        call, report, late = zip(*calls)
+        got = payments.own_tow_reimbursed(CAL, ["TOW"] * len(calls), ["ROADSIDE"] * len(calls), [day(d) for d in call],
+                                          [day(d) for d in report])
+        self.assertEqual(got.tolist(), list(late))
+        self.assertTrue(CAL.is_business(day("2022-02-22")) and not CAL.is_business(day("2022-02-21")))
+        # a tow after a crash is not a roadside call
+        self.assertFalse(payments.own_tow_reimbursed(CAL, ["TOW"], ["AF_MV"], [day("2022-02-01")], [day("2022-10-28")])[0])
 
 
 class ValidatorTest(unittest.TestCase):
@@ -184,16 +201,18 @@ class ValidatorTest(unittest.TestCase):
             "exposure": pd.DataFrame(dict(exposure_id=[1], location_id=[1])),
             "vendor": pd.DataFrame(dict(vendor_id=[1, 2], vendor_type=["Towing Company", "Lienholder"])),
             # a crash whose bodily injury feature opened ten weeks after the report; a total loss settled to the lender
-            # and the owner; a roadside call reported eleven days after it was made, and one the same day
+            # and the owner; a roadside call reported eleven days after it was made, one the same day, and one made on a
+            # Saturday and taken on the Tuesday, the second business day after it (Monday, June 19, being a holiday)
             "claim": pd.DataFrame(
                 [(101, "AF_MV", "2023-03-01", "2023-03-01", "2023-09-29", 3), (102, "AF_SV", "2023-04-03", "2023-04-03", "2023-05-03", 5),
                  (103, "ROADSIDE", "2023-06-09", "2023-06-20", "2023-06-23", 4),
-                 (104, "ROADSIDE", "2023-06-12", "2023-06-12", "2023-06-15", 4)],
+                 (104, "ROADSIDE", "2023-06-12", "2023-06-12", "2023-06-15", 4),
+                 (105, "ROADSIDE", "2023-06-17", "2023-06-20", "2023-06-23", 4)],
                 columns=["claim_id", "cause_of_loss", "loss_date", "report_date", "close_date", "claim_office_id"]).assign(
                 catastrophe_id=nan, exposure_id=1),
             "claim_feature": pd.DataFrame(
                 [(1001, 101, "PD", "2023-03-01", "N"), (1002, 101, "BI", "2023-05-10", "N"), (1003, 102, "COLL", "2023-04-03", "Y"),
-                 (1004, 103, "TOW", "2023-06-20", "N"), (1005, 104, "TOW", "2023-06-12", "N")],
+                 (1004, 103, "TOW", "2023-06-20", "N"), (1005, 104, "TOW", "2023-06-12", "N"), (1006, 105, "TOW", "2023-06-20", "N")],
                 columns=["claim_feature_id", "claim_id", "coverage_code", "open_date", "total_loss"]),
             "claim_payment": pd.DataFrame(
                 [(1, 1001, 101, "2023-03-15", "Loss", "Final Payment", 3_000.0, "Claimant", nan, 1),
@@ -201,13 +220,15 @@ class ValidatorTest(unittest.TestCase):
                  (3, 1003, 102, "2023-05-01", "Loss", "Final Payment", 11_126.09, "Insured", nan, 7),
                  (4, 1004, 103, "2023-06-22", "Loss", "Final Payment", 80.0, "Insured", nan, 8),
                  (5, 1005, 104, "2023-06-14", "Loss", "Final Payment", 95.0, "Vendor", 1, 8),
-                 (6, 1002, 101, "2023-09-29", "Loss", "Final Payment", 5_000.0, "Claimant", nan, 3)],
+                 (6, 1002, 101, "2023-09-29", "Loss", "Final Payment", 5_000.0, "Claimant", nan, 3),
+                 (7, 1006, 105, "2023-06-22", "Loss", "Final Payment", 90.0, "Vendor", 1, 8)],
                 columns=["payment_id", "claim_feature_id", "claim_id", "payment_date", "payment_type", "transaction_type",
                          "amount", "payee_type", "vendor_id", "approved_by_employee_id"]),
             "claim_assignment": pd.DataFrame(
                 [(1, 101, 1, "2023-03-01", "2023-05-10", "New Claim"), (2, 102, 1, "2023-04-03", "2023-04-06", "New Claim"),
                  (3, 102, 6, "2023-04-06", "2023-05-03", "Transferred"), (4, 101, 3, "2023-05-10", "2023-09-29", "Transferred"),
-                 (5, 104, 8, "2023-06-12", "2023-06-15", "New Claim"), (6, 103, 8, "2023-06-20", "2023-06-23", "New Claim")],
+                 (5, 104, 8, "2023-06-12", "2023-06-15", "New Claim"), (6, 103, 8, "2023-06-20", "2023-06-23", "New Claim"),
+                 (7, 105, 8, "2023-06-20", "2023-06-23", "New Claim")],
                 columns=["assignment_id", "claim_id", "employee_id", "assigned_date", "end_date", "reason"]),
         }
 
@@ -248,13 +269,17 @@ class ValidatorTest(unittest.TestCase):
         self.assertEqual(validate.settlement_amounts(pay)[1:3].round(2).tolist(), [30_356.09, 30_356.09])
 
     def test_a_late_roadside_call_paid_to_a_tow_company_fails(self) -> None:
-        """C6: the call reported eleven days later paid to the towing company, as if it had been dispatched."""
+        """C6: the call reported eleven days later paid to the towing company, as if it had been dispatched; and a call
+        paid to the towing company although its report the Tuesday after was late for a Thursday call."""
+        name = ("a roadside call first reported after its dispatch window (the day after the call, or the second business "
+                "day after the call when it or the next day falls on a weekend or a holiday) was not dispatched by the "
+                "company: it is reimbursed to the insured, never paid to a towing company")
         pay = self.t["claim_payment"]
         towed = pay.assign(payee_type=np.where(pay.payment_id == 4, "Vendor", pay.payee_type),
                            vendor_id=np.where(pay.payment_id == 4, 1, pay.vendor_id))
-        self.assertEqual(self.failed(claim_payment=towed),
-                         ["a roadside call first reported more than a day after it was made was not dispatched by the "
-                          "company: it is reimbursed to the insured, never paid to a towing company"])
+        self.assertEqual(self.failed(claim_payment=towed), [name])
+        c = self.t["claim"]
+        self.assertEqual(self.failed(claim=c.assign(loss_date=np.where(c.claim_id == 105, "2023-06-15", c.loss_date))), [name])
 
 
 if __name__ == "__main__":
