@@ -713,7 +713,9 @@ class GeneratorTest(unittest.TestCase):
         self.assertEqual(rep.failures, 0, out.getvalue())
         gl = t["gl_journal"]
         self.assertAlmostEqual(float((gl["debit"] - gl["credit"]).sum()), 0.0, places=2)
-        self.assertEqual(set(gl["journal_type"]), set(ledger.JOURNALS))
+        # every kind of journal, but a capital contribution only when a quarter end calls for one
+        self.assertLessEqual(set(gl["journal_type"]), set(ledger.JOURNALS))
+        self.assertLessEqual(set(ledger.JOURNALS) - {"Capital contribution"}, set(gl["journal_type"]))
         self.assertEqual(sorted(gl["company_id"].unique()), [1, 2, 3])
         # the books open the day before the extract with an entry that balances for each company
         ob = gl[gl["journal_type"] == "Opening balances"]

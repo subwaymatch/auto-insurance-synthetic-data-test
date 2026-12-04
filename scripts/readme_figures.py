@@ -394,7 +394,7 @@ def market_and_ledger(out: Path) -> None:
     for y, r in net.iterrows():
         earned = r[4000] + r[4010]
         incurred = -(r[5000] + r[5010] + r[5020] + r[5200])
-        lae = -(r[5100] + r[5110] + r[5210])
+        lae = -(r[5100] + r[5110] + r[5120] + r[5210])
         p(y, f"written ${r[4000] / 1e6:.1f}M, earned ${earned / 1e6:.1f}M, fees ${r[4200] / 1e6:.2f}M, losses incurred ${incurred / 1e6:.1f}M "
              f"({incurred / earned:.1%}), adjustment expenses ${lae / 1e6:.1f}M ({lae / earned:.1%}), commission ${-r[6100] / 1e6:.1f}M "
              f"({-r[6100] / earned:.1%}), written off ${-r[6300] / 1e6:.2f}M")
