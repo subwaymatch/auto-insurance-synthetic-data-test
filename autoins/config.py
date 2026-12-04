@@ -249,10 +249,10 @@ LIMIT_CHANGE = dict(up=0.03, down=0.01, down_per_increase=0.15)  # liability lim
 # still paid commission on them. None in the last `quiet_days` before the valuation date.
 AGENCY_TERMINATION = dict(rate=0.015, small=2.5, large=0.25, quiet_days=120)
 # What changes about an account as the years pass (ASSUMED throughout).
-# The company orders the insurance score again when it prepares a renewal, about every `every_years`. The score moves
-# around the household's own level: `keep` of its distance from that level persists, with noise of `sd` (in standard
-# deviations of the score scale), and the level rises `per_year` a year as the household ages. A household with no
-# score on file stays without one.
+# The company orders the insurance score again when it prepares a renewal (its pre-renewal review, below), about every
+# `every_years`. The score moves around the household's own level: `keep` of its distance from that level persists,
+# with noise of `sd` (in standard deviations of the score scale), and the level rises `per_year` a year as the
+# household ages. A household with no score on file stays without one.
 SCORE_REFRESH = dict(every_years=2.0, keep=0.85, sd=0.20, per_year=0.015)
 # It also reviews which of its companies the policy belongs in, by the rules it places new business with
 # (population.build): a standard policy with a preferred-level score and a clean record moves to the preferred
@@ -260,6 +260,15 @@ SCORE_REFRESH = dict(every_years=2.0, keep=0.85, sd=0.20, per_year=0.015)
 # below its company's rules moves down a company. Each happens with probability `p` at a renewal where it applies,
 # upward moves only after `min_tenure_years` with the group. The policy keeps its number.
 RETIER = dict(p=0.50, min_tenure_years=1.0, preferred_score=740, standard_score=680, nonstandard_score=560)
+# Both run on the company's pre-renewal review, on a business day this many days before the renewal date, ahead of the
+# renewal offer (RENEWAL_OFFER_LEAD_DAYS), so that a policy moved to another of the group's companies can be told in
+# time. ANCHORED: a transfer between insurers of one group is not a non-renewal, but the named insured must be sent
+# notice of it at least 60 days before the renewal date (215 ILCS 5/143.11b; Illinois Department of Insurance, Review
+# Requirements Checklist - Private Passenger Auto, rev. 08/22/2025). ASSUMED: the review is a batch spread over two
+# weeks, as the offers are, from 65 days ahead, so that a letter mailed that day reaches the insured 60 days ahead:
+# 65 to 79 days ahead.
+TRANSFER_REVIEW_LEAD_DAYS = (65, 79)
+TRANSFER_NOTICE_DAYS = 60            # ANCHORED: the least notice of a transfer, in days before the renewal (as above)
 # The customer's own changes at a renewal, per year: the payment plan (from paid in full to a monthly plan, more often
 # after an increase above 10%; to paid in full; between the two monthly plans) and the multi-policy discount (another
 # policy bought, sooner by homeowners, or dropped). At a move, a renter who becomes an owner insures the home with

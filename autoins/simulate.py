@@ -86,6 +86,10 @@ class Result:
     # the first rows of renewals as written before a write-off was reported (_issued_before_known): not published,
     # superseded on the report day, but what an offer made before then saw
     issued_rows: pd.DataFrame = None
+    # every move to another of the group's companies decided on a pre-renewal review by the valuation date, whether or
+    # not the renewal then took effect (_renewal_review): the policy, the review day, the renewal date, the expiring
+    # term, and the company tier before and after
+    transfers: pd.DataFrame = None
 
 
 def offense(inc: pd.DataFrame) -> np.ndarray:
@@ -207,12 +211,13 @@ class Sim:
     marital: History = field(default_factory=History)   # driver -> married (1) or not
     ni: History = field(default_factory=History)        # policy -> named insured
     home: History = field(default_factory=History)      # policy -> homeowner (1) or renter
-    # the account, in two histories so that a change to one part never rewrites the other: the company's review on the
-    # offer day (insurance score or -1, company tier) and the household's own changes (pay plan, multi-policy), which
-    # a move after the offer can bring before the renewal takes effect
+    # the account, in two histories so that a change to one part never rewrites the other: the company's pre-renewal
+    # review on its review day (insurance score or -1, company tier) and the household's own changes (pay plan,
+    # multi-policy), which a move after the review or the offer can bring before the renewal takes effect
     account_score: History = field(default_factory=History)   # policy -> (insurance score or -1, company tier)
     account_plan: History = field(default_factory=History)    # policy -> (pay plan, multi-policy)
     R_review: np.random.Generator = None    # the account's changes at renewals and moves (_renewal_review, _account_changes)
+    R_review_day: np.random.Generator = None    # the day of each pre-renewal review (config.TRANSFER_REVIEW_LEAD_DAYS)
     n_rows: int = 0
     n_occ: int = 0
     pending: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))      # total-loss cars whose
@@ -358,6 +363,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
     sim.ni.add(np.arange(n), OPENING, p["ni_drv"])
     sim.home.add(np.arange(n), OPENING, p["homeowner"])
     sim.R_review = stream(cfg.seed, "account")
+    sim.R_review_day = stream(cfg.seed, "pre-renewal review day")
     p["score_level"] = p["score_z"].copy()               # the household's own level, which its score moves around
     _record_account(sim, np.arange(n), OPENING)
     R = sim.R
@@ -371,6 +377,10 @@ def run(cfg: C.Config, ref, pop) -> Result:
     void_term = np.zeros(n, dtype=bool)   # the policy's last term was a renewal issued after the policy had ended (voided)
     cancel_seen = np.full(n, -1)          # the day the company knew of the cancellation (a last-car one: the report)
     terms, rows, offers, offer_cars, nonrenew_term, nonrenew_reason, issued_rows = [], [], [], [], [], [], []
+    transfers = []
+    # the expiring term's lapse, if it was cancelled for non-payment (lapse_day) and reinstated (back_day): set by each
+    # pass for its term, read by the next pass's pre-renewal review
+    lapse_day, back_day = np.full(n, -1), np.full(n, -1)
     prev_rows, ending = None, (np.zeros(0, dtype=int), np.zeros(0, dtype=int))
     n_terms = k = 0
 
@@ -396,6 +406,18 @@ def run(cfg: C.Config, ref, pop) -> Result:
             # (a cancellation backdated to a write-off, known only once the claim is reported, does not stop the
             # offer the company sends before then: the offer records the cancellation as its outcome)
             P = np.flatnonzero(offer_due(active, last_cancel, cancel_seen, rate_day) & (last_term >= 0) & (rate_day <= V_DAY))
+            # Before the offer, the company's pre-renewal review (_renewal_review), on a business day 65 to 79 days
+            # before the renewal date (config.TRANSFER_REVIEW_LEAD_DAYS), so a move to another company is notified at
+            # least 60 days ahead. It reviews every policy in force that day as the company knew it, by the rule the
+            # offer uses (offer_due), whose review falls by the valuation date, its offer after it or not: a policy
+            # cancelled after the review is reviewed and not offered. One that stood cancelled for non-payment that day,
+            # reinstated later, is not reviewed: it renews in its company, on its score.
+            review_day = s_all - cal.weighted_lead(s_all, *C.TRANSFER_REVIEW_LEAD_DAYS,
+                                                   lambda d: cal.is_business(d).astype(float), sim.R_review_day.random(n))
+            lapsed = (lapse_day >= 0) & (lapse_day <= review_day) & (back_day > review_day)
+            Q = np.flatnonzero(offer_due(active, last_cancel, cancel_seen, review_day) & (last_term >= 0)
+                               & (review_day <= V_DAY) & ~lapsed)
+            transfers.append(_renewal_review(sim, Q, s_all, review_day, ty, tenure_years, last_term))
         if len(P) == 0:
             break
         change = np.zeros(n)
@@ -403,7 +425,6 @@ def run(cfg: C.Config, ref, pop) -> Result:
         if k == 0:
             _programme_offer(sim, P, k, s_all, rate_day, term_no)
         else:
-            _renewal_review(sim, P, s_all, rate_day, ty, tenure_years)
             P, off, cars = _renewals(sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_term, last_offer,
                                      last_cancel, prev_rows, change, cancel_seen, void_term)
             offers.append(off)
@@ -571,7 +592,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
                   offers=pd.concat(offers, ignore_index=True) if offers else no_offers,
                   offer_cars=pd.concat(offer_cars, ignore_index=True) if offer_cars else no_offers, sim=sim,
                   # (none: an empty table with the rows' own columns and types, so the two can be read together)
-                  issued_rows=pd.concat(issued_rows, ignore_index=True) if issued_rows else rows.iloc[:0].copy())
+                  issued_rows=pd.concat(issued_rows, ignore_index=True) if issued_rows else rows.iloc[:0].copy(),
+                  transfers=pd.concat(transfers, ignore_index=True) if transfers else _renewal_review_none())
 
 
 def revision_day(day, known_from, expires) -> np.ndarray:
@@ -1679,8 +1701,8 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     points, _, acc = sim.recs.for_rows(dr, e_, offer_day[i])
     house = {"drv": dr, **{c: r[c].to_numpy() for c in ("married", "zi", "homeowner", "multi_car", "reported_miles", "use")}}
     house["occasional_youthful"] = _occasional_youthful(sim, i_of, offer_day, eff, i, V, dr)
-    # the account as it stood on the offer day (the score and the company the review just settled, the plan and the
-    # other policies the household then had)
+    # the account as it stood on the offer day (the score and the company the pre-renewal review settled, the plan and
+    # the other policies the household then had)
     score_then, tier_then = sim.account_score.at(pols, offer_day)
     plan_then, multi_then = sim.account_plan.at(pols, offer_day)
     house.update(insurance_score=np.where(score_then < 0, np.nan, score_then)[i], tier=tier_then[i], pay_plan=plan_then[i],
@@ -2634,11 +2656,28 @@ def _record_account(sim: Sim, pols: np.ndarray, day, score: bool = True, plan: b
         sim.account_plan.add(pols, day, p["pay_plan"][pols], p["multi_policy"][pols])
 
 
-def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) -> None:
-    """What the company does before it offers a renewal, on the offer day and with what it knows then: it orders the
-    insurance score again, about every other year (config.SCORE_REFRESH), and reviews which of its companies the
-    policy belongs in (config.RETIER). Both are recorded with the offer day, so the offer is rated on them and can be
-    evaluated again later (evaluate_offers). The draws are the account stream's, one set per policy per term."""
+TRANSFER_COLUMNS = ["pol", "day", "eff", "exp_term", "was", "tier"]
+
+
+def _renewal_review_none() -> pd.DataFrame:
+    """No transfers (the columns _renewal_review returns)."""
+    return pd.DataFrame({c: pd.Series([], dtype=np.int64) for c in TRANSFER_COLUMNS})
+
+
+def _renewal_review(sim: Sim, P: np.ndarray, s_all, review_day, ty, tenure_years, last_term=None) -> pd.DataFrame:
+    """The company's pre-renewal review of each policy in P, on its review day (review_day: 65 to 79 days before the
+    renewal date s_all, config.TRANSFER_REVIEW_LEAD_DAYS) and with what it knows then: it orders the insurance score
+    again, about every other year (config.SCORE_REFRESH), and reviews which of its companies the policy belongs in
+    (config.RETIER), on the drivers on the policy that day and their records known by then. A move takes effect at the
+    renewal. Illinois does not count a transfer between insurers of one group as a non-renewal, but the named insured
+    must be told of it at least 60 days before the renewal date (215 ILCS 5/143.11b): the review runs early enough for
+    a notice of transfer to go out on its day (tables._communications), and stands whatever then happens to the
+    renewal (a cancellation before it, a non-renewal on the offer day, a customer who leaves). Both are recorded with
+    the review day (the score and the company only: sim.account_score), so the offer, 30 to 45 days before the
+    renewal, is rated on them in the new company and can be evaluated again later (evaluate_offers), and a household
+    change after the review (a move, recorded in sim.account_plan) leaves them alone. The draws are the account
+    stream's, one set per policy per term. Returns the moves (TRANSFER_COLUMNS: was and tier are the company tiers
+    before and after; exp_term the expiring term, from last_term)."""
     p, R, drv = sim.st.p, sim.R_review, sim.pop.drv
     n = len(s_all)
     u_pull, eps, u_tier = R.random(n)[P], R.normal(0, 1, n)[P], R.random(n)[P]
@@ -2649,13 +2688,13 @@ def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) 
     z = level + sr["keep"] * (p["score_z"][q] - p["score_level"][q]) + sr["sd"] * eps[pull]
     p["score_level"][q], p["score_z"][q] = level, z
     p["insurance_score"][q] = np.clip(np.round(700 + 75 * z), 350, 900)
-    # the household's record as the company knows it on the offer day: points as at placement (population.build), of
-    # the drivers on the policy that day (the term has been simulated to its end by now: a driver who joins or leaves
-    # after the offer is not yet a change the company knows of)
+    # the household's record as the company knows it on the review day: points as at placement (population.build), of
+    # the drivers on the policy that day (the expiring term has been simulated to its end by now: a driver who joins or
+    # leaves after the review, or an incident that reaches the record after it, is not yet known)
     d_pol = drv.pol.to_numpy()
-    points, majors, acc = sim.recs.as_of(len(drv), s_all[d_pol], rate_day[d_pol])
+    points, majors, acc = sim.recs.as_of(len(drv), s_all[d_pol], review_day[d_pol])
     added, removed = drv.added_day.to_numpy(), drv.removed_day.to_numpy()
-    act = (added <= rate_day[d_pol]) & ((removed < 0) | (removed > rate_day[d_pol]))
+    act = (added <= review_day[d_pol]) & ((removed < 0) | (removed > review_day[d_pol]))
     pts = np.bincount(d_pol[act], (points + majors + 3 * acc)[act], n)[P]
     score, tier = p["insurance_score"][P], p["tier"][P]
     scored, settled = ~np.isnan(score), tenure_years[P] >= rt["min_tenure_years"]
@@ -2666,7 +2705,11 @@ def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) 
     move = (up | down) & (u_tier < rt["p"])
     p["tier"][P[move]] = (tier + np.where(up, -1, 1))[move]
     changed = P[pull | move]
-    _record_account(sim, changed, rate_day[changed], plan=False)
+    _record_account(sim, changed, review_day[changed], plan=False)
+    m = P[move]
+    return pd.DataFrame(dict(pol=m, day=review_day[m], eff=s_all[m],
+                             exp_term=np.full(len(m), -1) if last_term is None else last_term[m],
+                             was=tier[move], tier=p["tier"][m])).astype(np.int64)
 
 
 def _account_changes(sim: Sim, renewing: np.ndarray, s_all, ty, change) -> None:
