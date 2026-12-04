@@ -4,11 +4,13 @@ investigations unit's files, the people who claim against a policy and their att
 Everything here is a record a claims system keeps about claims the simulation has already decided: no claim,
 feature, payment or reserve changes its amount or its dates. Each part draws from its own named random stream.
 
-* Handling history (`claim_assignment`). A claim belongs to an adjuster's desk (payments.details draws it), and
-  payments.Roster says who works a desk's files on each day: its adjuster, the office supervisor while the desk is
-  empty, the claims manager while the supervisor's desk is empty too. The history is that roster read day by day
-  from the claim's report to its close (or the valuation date): a new row whenever the handler changes. So the last
-  row is `claim.adjuster_id`, and the handler on a payment's date is the one whose authority decided who approved it.
+* Handling history (`claim_assignment`). A claim belongs to an adjuster's desk (payments.details draws it) at the
+  office it is routed to on its report day, and moves to a desk of another office when an injury feature opens or the
+  car is found a total loss later (payments.routing). payments.Roster says who works a desk's files on each day: its
+  adjuster, the office supervisor while the desk is empty, the claims manager while the supervisor's desk is empty
+  too. The history is that roster read day by day from the claim's report to its close (or the valuation date), desk
+  after desk: a new row whenever the handler changes or the file is transferred. So the last row is
+  `claim.adjuster_id`, and the handler on a payment's date is the one whose authority decided who approved it.
 * Status history (`claim_status_history`). A feature opens, closes, and sometimes reopens and closes again: one row
   for each of those by the valuation date.
 * Special investigations (`siu_referral`). Each referral (claims._claim_detail draws whether and when) gets an
@@ -36,6 +38,7 @@ INJURY_COVERAGES = ["BI", "UM", "MED"]
 
 # ------------------------------------------------------------------------------------------- handling history
 NEW_CLAIM, DESK_VACANT, DESK_FILLED, SUPERVISOR_CHANGE = "New Claim", "Desk Vacant", "Desk Filled", "Supervisor Change"
+TRANSFERRED = "Transferred"      # the file moved to another office's desk (payments.routing: an injury, a total loss)
 
 # ------------------------------------------------------------------------------------------- claimants
 REPEAT_CLAIMANT_P = 0.015        # ASSUMED: share of people outside the policy who were a claimant of an earlier claim
@@ -302,33 +305,47 @@ def diagnoses(cfg: C.Config, f: pd.DataFrame, person: np.ndarray) -> tuple[np.nd
 
 # ------------------------------------------------------------------------------------------- handling history
 def assignments(cal, roster: payments.Roster, desk: np.ndarray, office: np.ndarray, report_day: np.ndarray,
-                close_day: np.ndarray) -> pd.DataFrame:
+                close_day: np.ndarray, moves: pd.DataFrame = None) -> pd.DataFrame:
     """Who held each claim and when, from the desk roster: columns claim (index), emp, start, end, reason, in the
     order the assignments were made.
 
-    desk, office: each claim's desk and office; report_day: its first notice; close_day: its close, beyond the
-    valuation date while it is open. A claim's file follows its desk from the report to the close (or the valuation
-    date): the first row is whoever works the desk's files on the report day (NEW_CLAIM), and a new row starts on
-    each day the roster names someone else: the supervisor or the claims manager covering once the adjuster has left
-    (DESK_VACANT), the adjuster hired to the desk (DESK_FILLED), or another supervisor or manager covering a desk
-    still empty (SUPERVISOR_CHANGE). A row ends (`end`) the day the next begins; the last ends on the close day, or
-    is still running (NO_DAY) at the valuation date. A claim closed for a time and reopened by a later feature stays
-    with its desk throughout."""
+    desk, office: each claim's desk and office on its report day; report_day: its first notice; close_day: its close,
+    beyond the valuation date while it is open; moves: its transfers to another office (payments.routing), rows of
+    (claim, day, desk, office), none if not given. A claim's file follows its desk from the report to the close (or the
+    valuation date): the first row is whoever works the desk's files on the report day (NEW_CLAIM), and a new row
+    starts on each day the roster names someone else: the supervisor or the claims manager covering once the adjuster
+    has left (DESK_VACANT), the adjuster hired to the desk (DESK_FILLED), or another supervisor or manager covering a
+    desk still empty (SUPERVISOR_CHANGE). On the day of a transfer the file goes to whoever works its new desk's files
+    (TRANSFERRED), and follows that desk from then on. A row ends (`end`) the day the next begins; the last ends on the
+    close day, or is still running (NO_DAY) at the valuation date. A claim closed for a time and reopened by a later
+    feature stays with its desk throughout (unless the feature moves it)."""
     V = cal.valuation_day
-    desk, office = np.asarray(desk, dtype=np.int64), np.asarray(office, dtype=np.int64)
     report, close = np.asarray(report_day, dtype=np.int64), np.asarray(close_day, dtype=np.int64)
-    n = len(desk)
+    n = len(report)
     cols = ["claim", "emp", "start", "end", "reason"]
     if n == 0:
         return pd.DataFrame({c: np.array([], dtype=object if c == "reason" else np.int64) for c in cols})
     last = np.minimum(close, V)
-    lo = int(report.min())
+    # the claim's legs, one per desk it is at: (claim, first day, last day, desk, office, whether it came by transfer)
+    mv = moves if moves is not None and len(moves) else pd.DataFrame(dict(claim=[], day=[], desk=[], office=[]), dtype=np.int64)
+    legs = pd.DataFrame(dict(claim=np.r_[np.arange(n), mv.claim.to_numpy()], a=np.r_[report, mv.day.to_numpy()],
+                             desk=np.r_[np.asarray(desk, dtype=np.int64), mv.desk.to_numpy()],
+                             office=np.r_[np.asarray(office, dtype=np.int64), mv.office.to_numpy()],
+                             moved=np.r_[np.zeros(n, dtype=bool), np.ones(len(mv), dtype=bool)]))
+    legs = legs.astype({"claim": np.int64, "a": np.int64, "desk": np.int64, "office": np.int64})
+    legs = legs.sort_values(["claim", "a"], kind="stable").reset_index(drop=True)
+    lc = legs.claim.to_numpy()
+    more = np.r_[lc[1:] == lc[:-1], False]                              # another leg of the claim follows
+    nxt = np.where(more, np.r_[legs.a.to_numpy()[1:], 0], -1)           # the day it begins
+    b = np.where(more, nxt - 1, last[lc])
+    ld, lo_ = legs.desk.to_numpy(), legs.a.to_numpy()
+    lo = int(lo_.min())
     days = np.arange(lo, V + 1)
     width = len(days) + 1
     # each desk's handlers day by day, as runs: (first day, employee, whether they hold the desk itself)
     s_key, s_start, s_emp, s_own = [], [], [], []
-    used, at = np.unique(desk, return_index=True)                       # (a desk is in one office)
-    for d, o in zip(used.tolist(), office[at].tolist()):
+    used, at = np.unique(ld, return_index=True)                         # (a desk is in one office)
+    for d, o in zip(used.tolist(), legs.office.to_numpy()[at].tolist()):
         h = roster.handler(np.full(len(days), d), np.full(len(days), o), days)
         own = roster.holder(np.full(len(days), d), days) >= 0
         # (a day the roster names nobody, a gap between two claims managers with every desk below empty, changes nothing)
@@ -337,18 +354,20 @@ def assignments(cal, roster: payments.Roster, desk: np.ndarray, office: np.ndarr
         s_key.append(d * width + first)
         s_start.append(days[first]), s_emp.append(h[first]), s_own.append(own[first])
     s_key, s_start, s_emp, s_own = (np.concatenate(x) for x in (s_key, s_start, s_emp, s_own))
-    base = desk * width
-    k0 = np.searchsorted(s_key, base + (report - lo), side="right") - 1
-    k1 = np.searchsorted(s_key, base + (last - lo), side="right") - 1
+    base = ld * width
+    k0 = np.searchsorted(s_key, base + (lo_ - lo), side="right") - 1
+    k1 = np.searchsorted(s_key, base + (b - lo), side="right") - 1
     count = k1 - k0 + 1
-    c = np.repeat(np.arange(n), count)
-    j = np.arange(len(c)) - np.repeat(np.cumsum(count) - count, count)
-    seg = k0[c] + j
-    first_row, last_row = j == 0, j == count[c] - 1
-    start = np.where(first_row, report[c], s_start[seg])
-    end = np.where(last_row, np.where(close[c] <= V, close[c], NO_DAY), s_start[np.minimum(seg + 1, len(s_start) - 1)])
-    reason = np.where(first_row, NEW_CLAIM, np.where(s_own[seg], DESK_FILLED,
-                      np.where(s_own[np.maximum(seg - 1, 0)], DESK_VACANT, SUPERVISOR_CHANGE)))
+    g = np.repeat(np.arange(len(legs)), count)                          # each row's leg
+    j = np.arange(len(g)) - np.repeat(np.cumsum(count) - count, count)
+    seg = k0[g] + j
+    c = lc[g]
+    first_row, last_row = j == 0, j == count[g] - 1
+    start = np.where(first_row, lo_[g], s_start[seg])
+    end = np.where(last_row, np.where(more[g], nxt[g], np.where(close[c] <= V, close[c], NO_DAY)),
+                   s_start[np.minimum(seg + 1, len(s_start) - 1)])
+    reason = np.where(first_row, np.where(legs.moved.to_numpy()[g], TRANSFERRED, NEW_CLAIM),
+                      np.where(s_own[seg], DESK_FILLED, np.where(s_own[np.maximum(seg - 1, 0)], DESK_VACANT, SUPERVISOR_CHANGE)))
     out = pd.DataFrame(dict(claim=c, emp=s_emp[seg], start=start, end=end, reason=reason))
     return out.sort_values(["start", "claim"], kind="stable").reset_index(drop=True)[cols]
 
@@ -513,9 +532,10 @@ def build(cfg: C.Config, cal, ref, feature_table: pd.DataFrame, feats: pd.DataFr
 
     feature_table: the claim_feature table, one row per row of `feats` (the reported features) in the same order;
     claims: the reported claims in claim_id order, with `claim_open`, `claim_close` (the day the claim closed),
-    `office` and `claim_zi` (ZIP index at the loss) aligned to them; emp, desks, vend: payments.employees and
-    payments.vendors; files: what payments.details hands over (each claim's desk, each feature's person and law
-    firm, the people). Identifiers are the tables' own row numbers, as everywhere in tables.build."""
+    `office` (the office it was routed to on its report day: payments.routing) and `claim_zi` (ZIP index at the loss)
+    aligned to them; emp, desks, vend: payments.employees and payments.vendors; files: what payments.details hands
+    over (each claim's desk on its report day and its transfers, each feature's person and law firm, the people).
+    Identifiers are the tables' own row numbers, as everywhere in tables.build."""
     f = feats.reset_index(drop=True)
     V = cal.valuation_day
     person, people = files["person"], files["people"]
@@ -534,7 +554,7 @@ def build(cfg: C.Config, cal, ref, feature_table: pd.DataFrame, feats: pd.DataFr
     T["claim_feature"], T["claimant"] = ft, claimant
 
     a = assignments(cal, payments.Roster(emp, desks), files["desk"], office, claims.report_day.to_numpy(),
-                    np.where(claim_open, V + 1, claim_close))
+                    np.where(claim_open, V + 1, claim_close), files.get("moves"))
     T["claim_assignment"] = pd.DataFrame({
         "assignment_id": np.arange(1, len(a) + 1), "claim_id": claims.claim_id.to_numpy()[a.claim.to_numpy()],
         "employee_id": a.emp.to_numpy() + 1, "assigned_date": _dates(cal, a.start), "end_date": _dates(cal, a.end),
