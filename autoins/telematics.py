@@ -40,6 +40,12 @@ BEHAVIOUR_FACTOR = 0.93                # at-fault crash frequency while a car is
 METRIC_NOISE = 0.35
 BASE_RATES = {"hard_brakes": 1.2, "rapid_accels": 0.7}     # an average driver's events per 100 miles
 CREDIBILITY_MILES = 100                # a score blends a window's event rates with the average over this many miles
+# Trips (ANCHORED level, ASSUMED shape): an average vehicle trip is 10.5 miles, and drivers drive 28.5 miles a day
+# (FHWA, Summary of Travel Trends: 2017 NHTS, table 3b: 2.7 vehicle trips a day per driver). A car driven further a
+# day makes longer trips, not only more of them (commutes and highway trips: 12.8 miles to or from work against 7.9
+# for shopping, table 6b): a trip's length grows with the miles driven a day to the power `exponent` (ASSUMED), and
+# is shorter where it is denser.
+TRIP_LENGTH = dict(miles=10.5, per_day=28.5, exponent=0.5)
 
 
 def _by_year(table: dict, year: np.ndarray) -> np.ndarray:
@@ -76,13 +82,17 @@ def metrics(r: np.random.Generator, propensity, age, true_miles, density, days) 
     propensity relative to an average driver; true_miles: the car's true annual mileage. The device counts whole
     miles and whole events: the driver's underlying rates of hard braking and rapid acceleration (per 100 miles) are
     drawn first, and the events over the miles driven are drawn from them, so a published rate is always a whole
-    number of events over the miles (and a short window can have none)."""
+    number of events over the miles (and a short window can have none). Trips are longer on a car driven further a
+    day (TRIP_LENGTH), so a high-mileage car makes a few more trips a day than an average one, not many times more."""
     n = len(days)
     noise = lambda s=METRIC_NOISE: np.exp(r.normal(-s * s / 2, s, n))
     young = np.interp(age, [16, 21, 25, 30, 70, 85], [1.9, 1.6, 1.3, 1.0, 1.0, 1.15])
     m = np.clip(propensity, 0.1, 8)
     miles = np.round(true_miles * days / 365.25 * noise(0.08))
-    trip_len = 6.5 * np.clip(density / 5000, 0.3, 3) ** -0.15 * noise(0.15)
+    T = TRIP_LENGTH
+    per_day = np.asarray(miles, dtype=float) / np.maximum(np.asarray(days, dtype=float), 1)
+    trip_len = T["miles"] * (np.maximum(per_day, 0.5) / T["per_day"]) ** T["exponent"] \
+        * np.clip(density / 5000, 0.3, 3) ** -0.15 * noise(0.15)
     out = {
         "miles": miles,
         "trips": np.where(miles > 0, np.maximum(np.round(miles / trip_len), 1), 0).astype(int),
@@ -165,6 +175,8 @@ def split_windows(log_veh, log_day, log_drv, veh, ws, we):
     never alters an earlier score. Returns (window index, part start, part end, driver), parts in date order."""
     log_veh, log_day, log_drv = (np.asarray(a, dtype=np.int64) for a in (log_veh, log_day, log_drv))
     veh, ws, we = (np.asarray(a, dtype=np.int64) for a in (veh, ws, we))
+    if not len(veh):                                   # (no window to split: nothing is scored that day)
+        return veh, veh, veh, veh
     off, span = 2 ** 21, 2 ** 22                       # days run from about -10**6 to a few thousand
     key = log_veh * span + log_day + off
     lo = np.searchsorted(log_veh, veh, "left")
