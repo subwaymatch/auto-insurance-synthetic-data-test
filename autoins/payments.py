@@ -32,7 +32,12 @@ from .claims import DEDUCTIBLE_REIMBURSEMENT, NO_DAY, payment_kind_order
 from .refdata import stream
 
 # ------------------------------------------------------------------------------------------- staffing
-CASELOAD = {1: 230, 2: 260, 3: 110, 4: 750, 5: 220, 6: 240}      # new claims a year one adjuster handles, by office
+# New claims a year one adjuster handles, by office (TUNED: a desk adjuster settles a few hundred physical damage
+# claims a year, an injury adjuster about a hundred and some; set so that the claims department's cost (ledger.
+# CLAIMS_STAFF_COST) brings adjustment expenses near private passenger auto's, 8.7% to 10.2% of earned premium in
+# 2022 to 2024 (Texas Department of Insurance, Insurance Expense Exhibit compilations). Six offices, each with a
+# supervisor and at least two adjusters, are more than a book this size would need, so they run somewhat above it.)
+CASELOAD = {1: 520, 2: 560, 3: 130, 4: 1500, 5: 450, 6: 240}
 SENIOR_SHARE = 0.35
 AUTHORITY = {"Claims Adjuster": 10_000, "Senior Claims Adjuster": 25_000, "Claims Supervisor": 75_000,
              "Claims Manager": 1_000_000, "SIU Investigator": 0}
