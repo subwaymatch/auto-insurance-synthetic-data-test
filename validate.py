@@ -2700,6 +2700,136 @@ def integrity_audit_v1117(rep, t: dict, valuation, vehicle_truth=None) -> None:
               f"({int((rv['contact_method'] == 'Phone Call').sum())} by phone)")
 
 
+NOMINAL_INJURY_RESERVE_MOST = 3_500   # the nominal injury reserve (claims.NOMINAL_RESERVE, $2,500, trended) stays under this
+PRESENTATION_PURITY_MOST = 0.95       # neither side of the nominal-reserve split is (almost) all of one outcome
+VALUATION_LEAST_BUSINESS_DAYS = 3     # ASSUMED (autoins/claims.py VALUATION_BUSINESS_DAYS): business days to a valuation, at least
+TOTAL_LOSS_RENTAL_GRACE_DAYS = 5      # ASSUMED (autoins/claims.py): a total loss's rental ends at most this long after settlement
+NEAR_SETTLEMENT_MOST = 0.03           # share of total losses whose first reserve is within $1 of the settlement
+
+
+def integrity_audit_v1118_reserves(rep, t: dict, valuation, feature_truth=None, start=None) -> None:
+    """Checks added after the review of v1.1.18's claim reserves (tests/test_audit_v1118_reserves.py): an injury
+    feature's reserve does not tell, from its opening or at a quarter's end, whether the claimant will be paid; a total
+    loss is settled no sooner than the business day after its valuation, reserved on the company's own estimate (a
+    multiple of $50) until then; a total loss's rental is paid for at most a few days past the car's settlement, and a
+    rental's ultimate in the answer key is what it paid."""
+    from pandas.tseries.holiday import USFederalHolidayCalendar
+    clm, feat, pay, res, ex = t["claim"], t["claim_feature"], t["claim_payment"], t["claim_reserve_transaction"], t["exposure"]
+    V = str(pd.Timestamp(valuation).date())
+    loss = res[res["reserve_type"] == "Loss"].sort_values("reserve_transaction_id", kind="stable")
+    first = loss.groupby("claim_feature_id")["outstanding_reserve"].first()
+    lp = pay[pay["payment_type"] == "Loss"]
+
+    # ---- 1. injury claims on an at-fault crash: a feature on the nominal reserve may yet be paid, and one above it may
+    # never be. By its opening reserve, and among the features open at each quarter's end by whether the reserve has
+    # ever been above the nominal one, both outcomes are on each side, neither side nearly all one
+    bi = feat[feat["coverage_code"] == "BI"].merge(clm[["claim_id", "cause_of_loss", "denial_reason"]], on="claim_id")
+    bi = bi[bi["cause_of_loss"].isin(["AF_MV", "AF_SV"]) & bi["denial_reason"].isna()]
+    if feature_truth is not None:
+        pays = bi["claim_feature_id"].map(feature_truth.set_index("claim_feature_id")["ultimate_paid_loss"]).fillna(0) > 0
+    else:                                   # (without the answer key: the features closed by the valuation date)
+        bi = bi[bi["feature_status"] == "Closed"]
+        pays = bi["claim_feature_id"].map(lp.groupby("claim_feature_id")["amount"].sum()).fillna(0) > 0
+    pays = pays.to_numpy()
+
+    def split(low, among=True):
+        """(nominal and unpaid, nominal and paid, above and unpaid, above and paid) among the features `among`, and the
+        larger purity of a side (the share of its larger outcome: unpaid on the nominal side, paid above it)"""
+        cells = [int((among & low & ~pays).sum()), int((among & low & pays).sum()), int((among & ~low & ~pays).sum()),
+                 int((among & ~low & pays).sum())]
+        return cells, max(cells[0] / max(cells[0] + cells[1], 1), cells[3] / max(cells[2] + cells[3], 1))
+
+    cells, purity = split((bi["claim_feature_id"].map(first) <= NOMINAL_INJURY_RESERVE_MOST).to_numpy())
+    rep.check("an injury feature's opening reserve on an at-fault crash does not tell whether it will be paid: some opened on "
+              "the nominal reserve are paid, some opened above it never are", min(cells) > 0 and purity <= PRESENTATION_PURITY_MOST,
+              f"{len(bi):,} features; opened nominal {cells[0]:,} unpaid and {cells[1]:,} paid, above {cells[2]:,} unpaid and "
+              f"{cells[3]:,} paid", statistical=True)
+    hist = t["claim_status_history"].sort_values("status_id", kind="stable")
+    hist = hist[hist["claim_feature_id"].isin(bi["claim_feature_id"])]
+    lr = loss[loss["claim_feature_id"].isin(bi["claim_feature_id"])]
+    # (the quarters from the extract's start, the first left out: few claims are open then)
+    worst, empty = 0.0, 0
+    quarters = pd.date_range(str(pd.Timestamp(start).date()) if start is not None else str(clm["loss_date"].min()), V, freq="QE")[1:]
+    for d in quarters.strftime("%Y-%m-%d"):
+        status = bi["claim_feature_id"].map(hist[hist["status_date"] <= d].groupby("claim_feature_id")["status"].last())
+        most = bi["claim_feature_id"].map(lr[lr["transaction_date"] <= d].groupby("claim_feature_id")["outstanding_reserve"].max())
+        c, p = split((most <= NOMINAL_INJURY_RESERVE_MOST).to_numpy(), status.isin(["Open", "Reopened"]).to_numpy())
+        empty += min(c) == 0
+        worst = max(worst, p)
+    rep.check("among the injury features on at-fault crashes open at each quarter's end, those whose reserve has never been "
+              "above the nominal one include some that will be paid, and those above it some that never will",
+              empty == 0 and worst <= PRESENTATION_PURITY_MOST,
+              f"{len(quarters)} quarter ends, {empty} with an empty side; largest purity {worst:.1%}", statistical=True)
+
+    # ---- 2. a total loss is valued some business days after its feature opens and settled no sooner than the business
+    # day after: its first settlement payment is at least four business days after it opened (no settlement on the day
+    # of the loss). Until the valuation its reserve is the company's own estimate of the car's value (the exposure
+    # row's, less the deductible, rounded down to $50), so the opening reserve is seldom the settlement to the dollar
+    tl = feat[(feat["total_loss"] == "Y") & feat["coverage_code"].isin(["COLL", "COMP", "UMPD"])].merge(
+        clm[["claim_id", "exposure_id", "loss_date"]], on="claim_id").merge(
+        ex[["exposure_id", "vehicle_value", "collision_deductible", "comprehensive_deductible"]], on="exposure_id")
+    settle = lp[lp["transaction_type"].isin(["Partial Payment", "Final Payment"])]
+    tl = tl.assign(paid_from=tl["claim_feature_id"].map(settle.groupby("claim_feature_id")["payment_date"].min()),
+                   settled=tl["claim_feature_id"].map(settle.groupby("claim_feature_id")["amount"].sum()),
+                   first=tl["claim_feature_id"].map(first))
+    paid = tl.dropna(subset=["paid_from"])
+    if len(paid):
+        lo, hi = pd.Timestamp(paid["open_date"].min()), pd.Timestamp(paid["paid_from"].max())
+        hol = USFederalHolidayCalendar().holidays(lo - pd.Timedelta(days=7), hi + pd.Timedelta(days=7))
+        hol = list(hol) + [h + pd.Timedelta(days=1) for h in hol if h.month == 11 and h.dayofweek == 3 and h.day >= 22]
+        # (business days after the opening day up to and including the payment's)
+        days = np.busday_count((pd.to_datetime(paid["open_date"]) + pd.Timedelta(days=1)).to_numpy().astype("M8[D]"),
+                               (pd.to_datetime(paid["paid_from"]) + pd.Timedelta(days=1)).to_numpy().astype("M8[D]"),
+                               holidays=np.array(hol, dtype="M8[D]"))
+    else:
+        days = np.zeros(0, dtype=int)
+    rep.check("a total loss is settled no sooner than the business day after it is valued, which is at least three business "
+              "days after its feature opens: no settlement payment within three business days of the opening",
+              bool((days >= VALUATION_LEAST_BUSINESS_DAYS + 1).all()),
+              f"{len(paid):,} settled total losses; fewest business days from opening to the first settlement payment "
+              f"{int(days.min()) if len(days) else 0}, on the day of the loss {int((paid['paid_from'] == paid['loss_date']).sum())}")
+    ded = np.where(tl["coverage_code"] == "COMP", tl["comprehensive_deductible"], tl["collision_deductible"]).astype(float)
+    estimate = np.maximum(np.floor((tl["vehicle_value"].to_numpy(dtype=float) - ded) / 50) * 50, 250.0)
+    own = tl[tl["coverage_code"] != "UMPD"]
+    near = (paid["first"] - paid["settled"]).abs() <= 1.0
+    rep.check("a total loss's opening reserve is at most the car's value on its exposure row less the deductible, rounded "
+              "down to $50 (the company's estimate before the valuation)",
+              bool((own["first"].to_numpy() <= estimate[(tl["coverage_code"] != "UMPD").to_numpy()] + 0.005).all()),
+              f"{len(own):,} collision and comprehensive total losses")
+    rep.check("a total loss's opening reserve is seldom its settlement to the dollar",
+              near.mean() <= NEAR_SETTLEMENT_MOST if len(paid) else True,
+              f"{int(near.sum()):,} of {len(paid):,} ({near.mean() if len(paid) else 0:.1%}) within $1", statistical=True)
+    # every opening loss reserve is a multiple of $50 but where a limit not itself one binds: an injury feature sharing
+    # its per-accident limit with others (bodily injury, uninsured motorist), the uninsured motorist limit less what
+    # the other driver's insurer paid, and gap cover's share of the car's value
+    odd = feat.assign(first=feat["claim_feature_id"].map(first)).dropna(subset=["first"])
+    odd = odd[(odd["first"] / 50 - np.round(odd["first"] / 50)).abs() > 1e-6]
+    rep.check("every opening loss reserve is a multiple of $50, except where a bodily injury or uninsured motorist limit "
+              "shared with other features (or less what another insurer paid), or gap cover's limit, binds",
+              bool(odd["coverage_code"].isin(["BI", "UM", "GAP"]).all()),
+              f"{len(first):,} opening reserves, {len(odd):,} not a multiple of $50: {odd['coverage_code'].value_counts().to_dict()}")
+
+    # ---- 3. a total loss's rental: paid for the days to the car's settlement and at most a few more (at its daily limit
+    # at the most: the amount paid over the daily limit is a floor on the days paid for)
+    car = paid.groupby("claim_id")["paid_from"].min()
+    rent = feat[feat["coverage_code"] == "RENT"].merge(clm[["claim_id", "loss_date", "exposure_id"]], on="claim_id").merge(
+        ex[["exposure_id", "rental_reimbursement"]], on="exposure_id")
+    rent = rent.assign(paid=rent["claim_feature_id"].map(lp.groupby("claim_feature_id")["amount"].sum()).fillna(0),
+                       car=rent["claim_id"].map(car))
+    on_total = rent[(rent["paid"] > 0) & rent["car"].notna()]
+    least = on_total["paid"] / on_total["rental_reimbursement"].str.split("/").str[0].astype(float)
+    to_settle = (pd.to_datetime(on_total["car"]) - pd.to_datetime(on_total["loss_date"])).dt.days
+    over = least - to_settle - TOTAL_LOSS_RENTAL_GRACE_DAYS
+    rep.check("a total loss's rental is paid for at most five days past the car's settlement (the amount over the daily "
+              "limit, to the day)", bool((over <= 1 + 1e-6).all()),
+              f"{len(on_total):,} rentals on settled total losses; most days past settlement {max(float((least - to_settle).max()), 0) if len(on_total) else 0:.1f}")
+    if feature_truth is not None:
+        done = rent[rent["feature_status"] == "Closed"]
+        ultimate = done["claim_feature_id"].map(feature_truth.set_index("claim_feature_id")["ultimate_paid_loss"]).fillna(0)
+        rep.check("a closed rental feature's ultimate in the answer key is what it paid", bool(np.isclose(ultimate, done["paid"], atol=0.005).all()),
+                  f"{len(done):,} closed rental features")
+
+
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
     """Reinstatement after a cancellation for non-payment: the reinstatement reverses a non-payment cancellation of the
     same term, effective the same day, within the window; the term runs on; everything past due is paid the day of the
@@ -4139,6 +4269,8 @@ def main() -> None:
     integrity_audit_v1114(rep, t, valuation, truth)
     integrity_audit_v1115(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
     integrity_audit_v1117(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
+    ft = out / "answer_key" / "claim_feature_truth.csv"
+    integrity_audit_v1118_reserves(rep, t, valuation, pd.read_csv(ft) if ft.exists() else None, start)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)

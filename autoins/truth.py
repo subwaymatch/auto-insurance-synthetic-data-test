@@ -301,6 +301,14 @@ def med_paid(z, limit, trend):
     return np.minimum(C.MED_SEV["median"] * trend * np.exp(C.MED_SEV["sigma"] * z), limit)
 
 
+def rated_cap(acv, deductible, limit=np.inf) -> np.ndarray:
+    """What a car's own physical damage cover could pay as the company reckons it before the car is valued: the value
+    on the car's exposure row (`exposure.vehicle_value`: `acv` rounded to $10, as tables.py writes it), up to the
+    cover's limit, less the deductible. The exact value, `acv`, is known only once the car is appraised or valued
+    (claims: a total loss's valuation day); the case reserve keeps within this until then (claims._reserve_history)."""
+    return np.maximum(np.minimum(np.round(np.asarray(acv, dtype=float), -1), limit) - deductible, 0.0)
+
+
 def net_of_deductible(gross, deductible) -> np.ndarray:
     """What a physical damage loss pays: the loss less the deductible, and nothing when that comes to less than
     config.MIN_CLAIM_PAYMENT (a loss barely over its deductible is not pursued)."""
@@ -898,10 +906,12 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         return ids
 
     def add(cov, ids, gross, paid, cwp, claimant=1, total=False, salvage=0.0, subro=0.0, retained=False, nominal=False,
-            um_type="", offset=0.0, cap=np.inf, room=np.inf, rent_days=0, death=False, injured=-1, ded_back=0.0):
+            um_type="", offset=0.0, cap=np.inf, room=np.inf, rent_days=0, death=False, injured=-1, ded_back=0.0,
+            rated=np.nan):
         """cap: the most the feature could pay under the policy (its per-person or per-claim limit, or the car's
-        value less the deductible); room: for injury coverages, what the per-accident limit allows for all the
-        accident's claimants under the coverage together. Case reserves obey both, the second shared among the
+        value less the deductible); rated: for the car's own physical damage covers, that cap as the company reckons
+        it before the car is valued (rated_cap: the value on its exposure row); room: for injury coverages, what the
+        per-accident limit allows for all the accident's claimants under the coverage together. Case reserves obey both, the second shared among the
         claimants from what the adjuster knows at each review (claims._share_accident_limit). rent_days: how long a
         rental car was kept (the rental is paid once it is returned). injured: the policy's listed driver the
         feature is for (its own people's medical payments and uninsured motorist claims), -1 for anyone else. death:
@@ -913,7 +923,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
                                        cwp=cwp, total=total, salvage=salvage, subro=subro, retained=retained,
                                        nominal=nominal, um_type=um_type, offset=offset, cap=cap, room=room,
                                        rent_days=rent_days, death=death, injured=injured, ded_back=ded_back,
-                                       repair_days=0.0)))
+                                       repair_days=0.0, rated=rated)))
 
     def in_shop(slot, keep, paid_now, total, rented, damage=None):
         """Set the repair days of the physical damage features just added as feats[slot] (the losses in mask
@@ -1060,7 +1070,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         ded_back = np.where(subro > 0, share * c["coll_ded"][vi], 0.0)
         add("COLL", ids[keep], gross[keep], paid[keep], cwp[keep], total=paid_total[keep], salvage=salvage[keep],
             subro=subro[keep], retained=retained[keep], cap=np.maximum(c["acv"][vi] - c["coll_ded"][vi], 0.0)[keep],
-            ded_back=ded_back[keep])
+            ded_back=ded_back[keep], rated=rated_cap(c["acv"][vi], c["coll_ded"][vi])[keep])
         slot = len(feats) - 1
         gap(ids, vi, day, keep & paid_total & (paid > 0))
         paid_now = keep & (paid > 0)
@@ -1089,7 +1099,8 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
             whole = total & (pays > 0) & claimed & (c["acv"][vi] <= U["limit"])
             add("UMPD", ids[kept], gross[kept], pays[kept], unpaid_[kept], total=whole[kept],
                 salvage=np.where(whole, np.minimum(salvage_value, pays), 0.0)[kept],
-                cap=np.maximum(np.minimum(c["acv"][vi], U["limit"]) - U["deductible"], 0.0)[kept])
+                cap=np.maximum(np.minimum(c["acv"][vi], U["limit"]) - U["deductible"], 0.0)[kept],
+                rated=rated_cap(c["acv"][vi], U["deductible"], U["limit"])[kept])
             # a repair paid under it keeps the car in the shop, as a collision repair does (it has no rental cover)
             in_shop(len(feats) - 1, kept, kept & (pays > 0), whole, np.zeros(len(vi)), z)
             settled = settled | (kept & whole)
@@ -1178,10 +1189,13 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
             offset=np.round(other[keep], 2), cap=cap[keep], room=np.maximum(room, 0.0)[o][keep], death=death[keep],
             injured=injured[keep])
 
-    def unpaid(cov, ids, p):
-        """Claims opened and closed without payment: liability denied, or an injury claim never pursued."""
-        ids = ids[rng.random(len(ids)) < p]
-        add(cov, ids, np.zeros(len(ids)), np.zeros(len(ids)), np.ones(len(ids), dtype=bool), nominal=True)
+    def unpaid(cov, ids, p, cap, room=np.inf):
+        """Claims opened and closed without payment: liability denied, or an injury claim never pursued. `cap` and
+        `room`, the coverage's limits for each occurrence, bound the case reserve, as any claim's (one never pursued can
+        open on the formula reserve: claims._presentation)."""
+        m = rng.random(len(ids)) < p
+        add(cov, ids[m], np.zeros(m.sum()), np.zeros(m.sum()), np.ones(m.sum(), dtype=bool), nominal=True,
+            cap=np.broadcast_to(cap, m.shape)[m], room=np.broadcast_to(room, m.shape)[m])
 
     def draw(peril, group=None, mask=None):
         """Loss events of one peril: (vehicle row, day). `group` picks the calendar intensity (default the
@@ -1225,7 +1239,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
     m = happens(ids, "INJURY", c["p_bi"][vi])
     injury_features("BI", ids[m], vi[m], day[m], C.BI_SEV, c["bi_pp"][vi[m]], c["bi_pa"][vi[m]], c["bi_factor"][vi[m]],
                     c["p_bi"][vi[m]], owed=owed[m])
-    unpaid("BI", ids[~m], C.P_INJURY_NOT_PURSUED["AF_MV"])
+    unpaid("BI", ids[~m], C.P_INJURY_NOT_PURSUED["AF_MV"], c["bi_pp"][vi[~m]], c["bi_pa"][vi[~m]])
     collision_features("AF_MV", ids, vi, day, C.P_FILE_COLL["AF_MV"], 0.0, no_one_left(vi, dies, pas), fault)
     med_features(ids, vi, day, C.P_MED["AF_MV"], dies, pas, who)
 
@@ -1239,7 +1253,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
     m = happens(ids, "INJURY", C.P_BI_GIVEN_AF_SV)
     injury_features("BI", ids[m], vi[m], day[m], C.BI_SEV, c["bi_pp"][vi[m]], c["bi_pa"][vi[m]], c["bi_factor"][vi[m]],
                     C.P_BI_GIVEN_AF_SV)
-    unpaid("BI", ids[~m], C.P_INJURY_NOT_PURSUED["AF_SV"])
+    unpaid("BI", ids[~m], C.P_INJURY_NOT_PURSUED["AF_SV"], c["bi_pp"][vi[~m]], c["bi_pa"][vi[~m]])
     collision_features("AF_SV", ids, vi, day, C.P_FILE_COLL["AF_SV"], 0.0, no_one_left(vi, dies, pas))
     med_features(ids, vi, day, C.P_MED["AF_SV"], dies, pas, who)
 
@@ -1263,8 +1277,8 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
     collision_features("NAF", ids[~unins], vi[~unins], day[~unins], C.P_FILE_COLL["NAF"], C.P_SUBROGATION["NAF"],
                        alone[~unins], fault[~unins])
     med_features(ids, vi, day, C.P_MED["NAF"], dies, pas, who)
-    unpaid("PD", ids, C.P_LIABILITY_DENIED["PD"])
-    unpaid("BI", ids, C.P_LIABILITY_DENIED["BI"])
+    unpaid("PD", ids, C.P_LIABILITY_DENIED["PD"], c["pd_lim"][vi])
+    unpaid("BI", ids, C.P_LIABILITY_DENIED["BI"], c["bi_pp"][vi], c["bi_pa"][vi])
 
     vi, day = draw("PARKED")
     ids = new_occurrences("PARKED", vi, day, np.full(len(vi), -1))
@@ -1295,7 +1309,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         ids[need] = new_occurrences(peril, vi[need], day[need], who, cat=cat)
         ded = (c["glass_ded"] if peril == "GLASS" else c["comp_ded"])[vi]
         add("COMP", ids[keep], gross[keep], paid[keep], cwp[keep], total=paid_total[keep], salvage=salvage[keep],
-            retained=retained[keep], cap=np.maximum(c["acv"][vi] - ded, 0.0)[keep])
+            retained=retained[keep], cap=np.maximum(c["acv"][vi] - ded, 0.0)[keep], rated=rated_cap(c["acv"][vi], ded)[keep])
         slot = len(feats) - 1
         gap(ids, vi, day, keep & paid_total & (paid > 0))
         paid_now = keep & ~cwp & (paid > 0) & (peril != "GLASS")
@@ -1353,7 +1367,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
             add("PD", ids[m], np.zeros(m.sum()), np.zeros(m.sum()), np.ones(m.sum(), dtype=bool), cap=c["pd_lim"][vi[m]])
             m = c["has_coll"][vi] & (side.random(len(vi)) < C.P_FILE_COLL[peril])
             add("COLL", ids[m], np.zeros(m.sum()), np.zeros(m.sum()), np.ones(m.sum(), dtype=bool),
-                cap=np.maximum(c["acv"][vi] - c["coll_ded"][vi], 0.0)[m])
+                cap=np.maximum(c["acv"][vi] - c["coll_ded"][vi], 0.0)[m], rated=rated_cap(c["acv"][vi], c["coll_ded"][vi])[m])
             hurt = np.flatnonzero(side.random(len(vi)) < p_inj[vi])
             k = 1 + side.choice(4, len(hurt), p=C.BI_CLAIMANTS_P)
             o = np.repeat(hurt, k)

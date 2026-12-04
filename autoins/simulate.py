@@ -326,7 +326,9 @@ def run(cfg: C.Config, ref, pop) -> Result:
     plan = rating.fit(cfg, ref, st, points0, acc0)
 
     sim = Sim(ref=ref, pop=pop, st=st, plan=plan, R=stream(cfg.seed, "simulate"),
-              dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail")), recs=recs,
+              dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail"),
+                                     stream(cfg.seed, "total loss valuation"), stream(cfg.seed, "injury claims presented")),
+              recs=recs,
               R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"),
               R_fault=stream(cfg.seed, "fault share"), R_repair=stream(cfg.seed, "repair days"),
               R_side=stream(cfg.seed, "roadside and excluded drivers"), R_umpd=stream(cfg.seed, "umpd changes"),
@@ -335,7 +337,9 @@ def run(cfg: C.Config, ref, pop) -> Result:
     if off > 0:
         wcal = refdata.load(replace(cfg, start=str(cal.start - np.timedelta64(off, "D")))).cal
         sim.warm = Warm(cal=wcal, off=off, R=stream(cfg.seed, "warm-up losses"),
-                        dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail")),
+                        dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail"),
+                                               stream(cfg.seed, "warm-up total loss valuation"),
+                                               stream(cfg.seed, "warm-up injury claims presented")),
                         R_fault=stream(cfg.seed, "warm-up fault share"), R_repair=stream(cfg.seed, "warm-up repair days"),
                         R_side=stream(cfg.seed, "warm-up roadside and excluded drivers"))
         sim.warm.dev.n_feat = 10 ** 9           # feature numbers apart from the extract's own
