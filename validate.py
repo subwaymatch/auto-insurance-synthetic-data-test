@@ -2376,9 +2376,9 @@ def integrity_audit_v1115(rep, t: dict, valuation, vehicle_truth=None) -> None:
     siu = t["siu_referral"] if "siu_referral" in t else pd.DataFrame(columns=["claim_id"])
     crash = clm[clm["cause_of_loss"].isin(["AF_MV", "AF_SV", "NAF"])]
     rep.check("every crash has the insured's share of fault; one with an excluded driver at the wheel is denied at the desk: "
-              "its features close within about five weeks of opening (on a business day), with a nominal reserve at most, "
+              "its features close within 35 days of opening (on a business day), with a nominal reserve at most, "
               "and it is never referred to special investigations",
-              bool(crash["insured_fault_pct"].notna().all()) and bool((days <= DENIAL_CLOSE_MAX_DAYS + 7).all())
+              bool(crash["insured_fault_pct"].notna().all()) and bool((days <= DENIAL_CLOSE_MAX_DAYS).all())
               and bool((peak <= DENIAL_RESERVE_MOST).all()) and not siu["claim_id"].isin(dc["claim_id"]).any(),
               f"{len(dc):,} denied claims, {len(df):,} features: longest open {int(days.max()) if len(days) else 0} days, "
               f"largest reserve ${peak.max() if len(peak) else 0:,.0f}")
