@@ -636,7 +636,7 @@ dated 2018-04-07.
 or down a company, runs on the renewal offer's rating day ([`simulate.py:2580`][review]), 30 to 45 days before the
 renewal. The move takes effect at that renewal.
 
-**Measure.** About 4,690 renewals per book (2022 on) move company, 3.0% of renewals; from mid-March 2022, when a 60-day notice would fall inside the extract, 4,585 on the default run. Each has 30 to 45 days' notice and none a notice of its own.
+**Measure.** About 4,690 renewals per book (2022 on) move company, 3.0% of renewals; from March 21, 2022, when a notice 60 to 79 days ahead would fall inside the extract, 4,572 on the default run. Each has 30 to 45 days' notice and none a notice of its own.
 
 **Benchmark.** A transfer between insurers of one group is not a non-renewal under Illinois law, but the named insured
 must be told of it at least 60 days before the renewal date: 215 ILCS 5/143.11b, as the Illinois Department of
@@ -773,14 +773,24 @@ def f5_occasional_youthful():
     age = (b.dt.year - a.dt.year) - ((b.dt.month < a.dt.month) | ((b.dt.month == a.dt.month) & (b.dt.day < a.dt.day))).astype(int)
     u25 = (age < 25).groupby(d.renewal_offer_id).any()
     stale = oy[oy].index.difference(u25[u25].index)
-    print(f"5. renewal offers surcharged for an occasional youthful driver with nobody under 25 at the renewal date: {len(stale)}")
+    pt = rd("policy_term").set_index("policy_term_id")
+    z = ro.set_index("renewal_offer_id").loc[stale]
+    z = z[(z.outcome == "Renewed") & z.revised_offer_date.isna()]
+    z = z[pt.rating_date.reindex(z.renewal_policy_term_id).to_numpy() == z.offer_date.to_numpy()]
+    ratio = z.renewal_premium.to_numpy() / pt.written_premium.reindex(z.renewal_policy_term_id).to_numpy()
+    print(f"5. offers on expiring terms surcharged for an occasional youthful driver, nobody under 25 at the renewal date: "
+          f"{len(stale)}; taken as offered: {len(z)}, offer / written premium {ratio.mean():.3f}")
 
 
 def f6_office_from_later_injury():
-    c, f = rd("claim"), rd("claim_feature")
+    c, f, a, e = rd("claim"), rd("claim_feature"), rd("claim_assignment"), rd("employee")
     inj = f[f.coverage_code.isin(["BI", "UM"])].groupby("claim_id").open_date.min()
     o3 = c[c.claim_office_id == 3].assign(lag=lambda d: (d.claim_id.map(inj) - d.report_date).dt.days)
-    print(f"6. claims routed to the injury unit whose first injury feature opened more than 30 days after the report: {int((o3.lag > 30).sum())} of {len(o3):,}")
+    adj = e[e.job_title.str.contains("Adjuster") & (e.claim_office_id == 3)].employee_id
+    early = a[a.employee_id.isin(adj)]
+    early = early[early.assigned_date < early.claim_id.map(inj)]
+    print(f"6. injury-unit claims whose first injury feature opened more than 30 days after the report: {int((o3.lag > 30).sum())} "
+          f"of {len(o3):,}; assignments to injury-unit adjusters dated before the claim's first injury feature: {len(early):,}")
 
 
 def f7_total_loss_first_notice():
@@ -824,7 +834,7 @@ def f10_lae():
     act = gl[~gl.journal_type.isin(["Opening balances", "Year-end closing"])]
     t = act.groupby([act.accounting_period.str[:4], act.account_number]).n.sum().unstack(fill_value=0)
     ep = -(t[4000] + t[4010])
-    lae = t.reindex(columns=[5100, 5110, 5210], fill_value=0).sum(axis=1)
+    lae = t.reindex(columns=[5100, 5110, 5120, 5210], fill_value=0).sum(axis=1)
     print("10. loss adjustment expense / earned premium by year:", {y: f"{lae[y] / ep[y]:.1%}" for y in ep.index})
 
 
@@ -913,13 +923,13 @@ def f19_prior_carrier_label():
 
 def f21_transfer_notice():
     pt, ro, cc = rd("policy_term"), rd("renewal_offer"), rd("customer_contact")
-    r = ro[(ro.outcome == "Renewed") & (ro.renewal_effective_date >= "2022-03-15")]
+    r = ro[(ro.outcome == "Renewed") & (ro.renewal_effective_date >= "2022-03-21")]
     co = pt.set_index("policy_term_id").company_id
     moved = r[co.reindex(r.renewal_policy_term_id).to_numpy() != co.reindex(r.expiring_policy_term_id).to_numpy()]
     k = moved.merge(cc[cc.purpose == "Notice of Transfer"][["policy_id", "contact_date"]], on="policy_id", how="left")
     ok = ((k.renewal_effective_date - k.contact_date).dt.days >= 60).groupby(k.renewal_offer_id).any()
     lead = (moved.renewal_effective_date - moved.offer_date).dt.days
-    print(f"21. renewals from 2022-03-15 written in another company: {len(moved):,}; with a notice of transfer 60+ days "
+    print(f"21. renewals from 2022-03-21 (79 days in) written in another company: {len(moved):,}; with a notice of transfer 60+ days "
           f"ahead: {int(ok.sum())}; offer lead {lead.min()}-{lead.max()} days")
 
 
@@ -939,8 +949,8 @@ On `main` at `30514bc` the script prints, for the default book:
 2. at-fault bodily injury features with an initial reserve <= $3,500: 1997, ever paid 0; above $3,500: 2408, ever paid 1857
 3. cars bought while insured 2022+: 37,806, new (odometer <= 150) 1.7%; Q4 purchases of the next model year 0 of 9,641; in force 2024-07-01: MY2024 0.4%, MY2023 2.2%, MY2017 7.9%
 4. unrevised renewals rated on the offer day: 141711 of 141711; written premium other than offered: 16197 (median gap $75.97)
-5. renewal offers surcharged for an occasional youthful driver with nobody under 25 at the renewal date: 341
-6. claims routed to the injury unit whose first injury feature opened more than 30 days after the report: 151 of 4,575
+5. offers on expiring terms surcharged for an occasional youthful driver, nobody under 25 at the renewal date: 341; taken as offered: 270, offer / written premium 1.184
+6. injury-unit claims whose first injury feature opened more than 30 days after the report: 151 of 4,575; assignments to injury-unit adjusters dated before the claim's first injury feature: 707
 7. settled total losses: 3,870; initial reserve equal to the settlement 471; settled the day the feature opened 131; initial reserves not a multiple of $50 1064
 8. same-day settlements split across payees above the approver's authority: 67; largest excess $15,183.85
 9. trailing-12-month net written premium / surplus, peak and months above 3x: {1: '12.6x, 49/49', 2: '3.2x, 5/49', 3: '2.4x, 0/49'} | lowest month-end surplus: {1: '$1.09m', 2: '$7.40m', 3: '$1.01m'}
@@ -954,7 +964,7 @@ On `main` at `30514bc` the script prints, for the default book:
 17. 72-84 month loans on cars 12+ years old: 196; loans under $3,000: 58; mean term new / 10+ years: 70.3 / 69.2 months
 18. telematics: corr(log trip length, log annual miles) 0.06; periods above 10 trips a day 1,885; 99th percentile 12.9 trips a day
 19. 'Prior Carrier Report' incidents dated on or after the driver joined the policy: 41
-21. renewals from 2022-03-15 written in another company: 4,585; with a notice of transfer 60+ days ahead: 0; offer lead 30-45 days
+21. renewals from 2022-03-21 (79 days in) written in another company: 4,572; with a notice of transfer 60+ days ahead: 0; offer lead 30-45 days
 ```
 
 [tx_processed]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/30514bc0f7e79f3c424ee76e8de0245b27f9fbb2/autoins/tables.py#L793
