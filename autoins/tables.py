@@ -733,8 +733,9 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     """The premium ledger: one row per policy transaction, as a policy system books it. New business and
     renewals write the premium for the vehicles on the policy at the start; each mid-term change is an
     endorsement adding or returning premium pro rata to the end of the term; a cancellation returns the
-    rest. Transactions are booked on a processed (accounting) date, a few days after the change for most
-    endorsements and cancellations; those not yet processed at the valuation date are not in the extract.
+    rest. Transactions are booked on a processed (accounting) date: new business when it is quoted and bound, a
+    renewal on the day it takes effect, most endorsements and cancellations a few days after the change; those not
+    yet processed at the valuation date are not in the extract.
 
     The waiver rule (config.PREMIUM_WAIVER_UNDER): an additional or return premium under that amount on a change or a
     cancellation is waived, so the transaction writes nothing and `waived` holds the amount; `settle` (dollars by
@@ -789,8 +790,13 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     V_ = cal.valuation_day
     endorse["processed"] = np.where((endorse.day.to_numpy() <= V_) & (endorse.processed.to_numpy() > V_),
                                     np.maximum(cal.prev_business(V_), endorse.day.to_numpy()), endorse.processed.to_numpy())
+    # New business is booked when it is rated and bound, before it takes effect. A renewal is written when it takes
+    # effect, as statutory accounting records written premium on the contract's effective date (SSAP No. 53): until
+    # then the customer has not decided whether to take it, so nothing of a renewal is booked before its first day
+    # (and a renewal not taken is never booked at all)
     start = pd.DataFrame({"term": terms.term, "day": terms.s, "amount": terms.written, "reason": "",
-                          "kind": np.where(terms.new_business, "New Business", "Renewal"), "processed": terms.rate_day})
+                          "kind": np.where(terms.new_business, "New Business", "Renewal"),
+                          "processed": np.where(terms.new_business, terms.rate_day, terms.s)})
     c = terms[terms.cancel_day >= 0]
     # a cancellation for non-payment is booked by the billing system on the day it takes effect; the others
     # are keyed by staff, on a business day, usually within days (backdated to the day it took effect), and by
