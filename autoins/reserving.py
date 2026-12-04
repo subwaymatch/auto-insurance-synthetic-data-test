@@ -41,8 +41,9 @@ company's own emerged experience (the Cape Cod method):
 
 The reserve is for accidents from the day the extract begins. The books open without one (ASSUMED): for the
 months before it the data holds only the claims then still open or reported later, too little to estimate from,
-and those claims stay at their case reserves. In the default book that costs little: what was paid on them
-later, late reports included, is within 4% of the case reserves held on the opening day.
+and those claims stay at their case reserves. That costs little: what was paid on them later, late reports
+included, came to 9% more than the case loss reserves held on the opening day in the default book and 53% more in
+seed 101's, about $0.1 million and $0.6 million, under two points of 2022's earned premium.
 
 What is left out (a simple method, on purpose): no separate provision for a storm's late reports (catastrophe
 claims are in the experience like any others), none for unpaid adjustment expenses, no anticipated salvage or

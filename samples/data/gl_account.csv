@@ -3,6 +3,7 @@ account_number,account_name,account_type,normal_balance,financial_statement
 1200,Premiums receivable,Asset,Debit,Balance sheet
 1300,Reinsurance recoverable on paid losses,Asset,Debit,Balance sheet
 1310,Reinsurance recoverable on unpaid losses,Asset,Debit,Balance sheet
+1400,Investments in affiliates,Asset,Debit,Balance sheet
 2100,Unearned premium reserve,Liability,Credit,Balance sheet
 2200,Commissions payable,Liability,Credit,Balance sheet
 2300,General expenses payable,Liability,Credit,Balance sheet
@@ -12,6 +13,8 @@ account_number,account_name,account_type,normal_balance,financial_statement
 2520,Bulk loss reserves (incurred but not reported),Liability,Credit,Balance sheet
 2600,Reinsurance balances payable,Liability,Credit,Balance sheet
 3000,Policyholders' surplus,Equity,Credit,Balance sheet
+3010,Gross paid in and contributed surplus,Equity,Credit,Balance sheet
+3020,Unrealized gains and losses on affiliates,Equity,Credit,Balance sheet
 4000,Premiums written,Revenue,Credit,Income statement
 4010,Change in unearned premium,Revenue,Debit,Income statement
 4020,Premiums ceded to reinsurers,Revenue,Debit,Income statement
@@ -22,6 +25,7 @@ account_number,account_name,account_type,normal_balance,financial_statement
 5020,Subrogation recoveries,Expense,Credit,Income statement
 5100,Defense and cost containment expenses paid,Expense,Debit,Income statement
 5110,Adjusting and other expenses paid,Expense,Debit,Income statement
+5120,Claims staff salaries and benefits,Expense,Debit,Income statement
 5200,Change in case loss reserves,Expense,Debit,Income statement
 5210,Change in case loss adjustment expense reserves,Expense,Debit,Income statement
 5220,Change in bulk loss reserves,Expense,Debit,Income statement
