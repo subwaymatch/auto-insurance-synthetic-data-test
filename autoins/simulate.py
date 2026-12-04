@@ -530,7 +530,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
         T.voided[P[voided]] = True
         T.cancel_known[P[voided]] = cancel_seen[P[voided]]
         if k > 0:
-            _issued_before_known(sim, T, P, _salvage_at_renewal(sim, T, P))
+            _issued_before_known(sim, T, P, _salvage_at_renewal(sim, T, P), prev_rows, last_term)
             # (a renewal voided before any change re-rated it was written exactly as offered: the offer rates the cars
             # as the expiring term's rows had them, a young driver's surcharge included)
             vo = off[np.isin(off.pol.to_numpy(), P[voided]) & (off.revised_day.to_numpy() < 0)]
@@ -644,11 +644,49 @@ def _salvage_at_renewal(sim: Sim, T: Term, P: np.ndarray) -> np.ndarray:
     return cars[(known > T.rate_day[vp[cars]]) & (known <= V_DAY)]
 
 
-def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray = None) -> None:
+def _unbooked_changes(sim: Sim, T: Term, pols: np.ndarray, kept: np.ndarray, lost: np.ndarray, rows: pd.DataFrame = None,
+                      exp_term: np.ndarray = None) -> tuple[np.ndarray, np.ndarray]:
+    """For the renewals of `pols` issued before a write-off was reported (_issued_before_known): the cars on the policy
+    on the renewal date (`kept`) that the books did not yet hold on the term's rating day, and the cars they still held
+    then that had gone (other than the `lost` ones). The books are the expiring term's rows (`rows`, the term of each
+    policy `exp_term`) in force on the rating day as known that day (known_in_force; the day before the renewal for a
+    renewal rated on its first day): a change made after the write-off, in the period re-rated once it is reported,
+    reaches them only on the report day. A car joining with the renewal itself has no row in the expiring term and is
+    not touched. Returns (unbooked, unseen) car indices."""
+    none = np.zeros(0, dtype=np.int64)
+    if rows is None or exp_term is None or len(rows) == 0 or len(pols) == 0:
+        return none, none
+    v = sim.st.v
+    vp = v["pol"]
+    r = rows[np.isin(rows.pol.to_numpy(), pols)]
+    r = r[r.term.to_numpy() == exp_term[r.pol.to_numpy()]]
+    if len(r) == 0:
+        return none, none
+    day = np.minimum(T.rate_day, T.s - 1)                  # (by policy)
+    rp = r.pol.to_numpy()
+    on_books = np.unique(r.veh.to_numpy()[known_in_force(r, day[rp])])
+    in_term = np.unique(r.veh.to_numpy())
+    # a car on the policy by that day that the books did not hold, and one gone by then that they still did (a car
+    # written off and reported by the rating day was known gone, whatever the rows of the day before show)
+    unbooked = kept[np.isin(kept, in_term) & ~np.isin(kept, on_books) & (v["added_day"][kept] <= day[vp[kept]])]
+    wreck = np.isin(v["removal_reason"], [REMOVAL_REASONS.index("Total Loss"), REMOVAL_REASONS.index("Destroyed or Stolen")])
+    known_gone = wreck & (v["removal_known"] >= 0) & (v["removal_known"] <= T.rate_day[vp])
+    c = on_books[~np.isin(on_books, kept) & ~np.isin(on_books, lost)]
+    unseen = c[~v["active"][c] & (v["removed_day"][c] >= 0) & (v["removed_day"][c] <= day[vp[c]]) & ~known_gone[c]]
+    return unbooked.astype(np.int64), unseen.astype(np.int64)
+
+
+def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray = None, rows: pd.DataFrame = None,
+                         exp_term: np.ndarray = None) -> None:
     """A renewal is issued from the policy as the company knew it on the term's rating day. A car written off before
     the renewal took effect whose claim is reported only after that day (by the valuation date) was still on the
     policy as far as the company knew: the renewal is written with it, and with the other cars as they then stood
-    (the drivers assigned to them, their multi-car discount), and billed for that. So is a car its owner kept after a
+    (the drivers assigned to them, their multi-car discount), and billed for that. The expiring term is re-rated from
+    the day after the loss only once the claim is reported, and a change it went through after the loss (another car
+    replaced, say) is on the books only from then (its rows are rated on the report day, and its endorsement booked
+    then): until then the books still held the car it replaced, and not the new one. So the cars written are the
+    expiring term's (`rows`, by policy `exp_term`) in force on the rating day as known that day (known_in_force,
+    the snapshot its offer was made from), as well as any that join the policy with the renewal. So is a car its owner kept after a
     total loss reported after that day (`salvage`, from _salvage_at_renewal), with its physical damage cover. Once
     the claim is reported, the term is re-rated back to its start without the lost car, or without the kept car's
     physical damage cover: its rows (which hold no lost car, so it has no exposure after the loss) are rated on the
@@ -672,26 +710,33 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray =
     mine = np.zeros(n, dtype=bool)
     mine[pols] = True
     kept = np.flatnonzero(mine[vp] & v["active"] & (v["added_day"] <= T.s[vp]))
+    # the cars on the books on the rating day: a car that came in a change the books learned of only from the report
+    # is not on the renewal as issued (unbooked), and the car it replaced, or any other gone in such a change, still is
+    # (unseen). The day is the one before the renewal for one rated on its first day (the expiring term ends then)
+    unbooked, unseen = _unbooked_changes(sim, T, pols, kept, lost, rows, exp_term)
+    kept = np.setdiff1d(kept, unbooked)
     # the policy as issued: the lost cars back on it, their drivers counted as having a car (and the kept wrecks still
     # with their physical damage cover), and a spare car its driver took over when the lost car went (_promote_spares,
     # on the removal day, backdated with it) still a spare, with the use and mileage declared for it before
-    saved = v["active"][lost].copy(), v["removed_day"][lost].copy()
+    back = np.r_[lost, unseen]
+    saved = v["active"][back].copy(), v["removed_day"][back].copy(), v["active"][unbooked].copy(), v["removed_day"][unbooked].copy()
     assigned = drv.assigned.to_numpy().copy()
     spare = (pd.concat(sim.promoted, ignore_index=True) if getattr(sim, "promoted", None)
              else pd.DataFrame(columns=["car", "day", "miles", "use"]))
-    spare = spare[np.isin(spare.car.to_numpy(), kept)]
+    spare = spare[np.isin(spare.car.to_numpy(), np.r_[kept, unseen])]
     gone_on = pd.MultiIndex.from_arrays([vp[lost], v["removed_day"][lost]])
     spare = spare[pd.MultiIndex.from_arrays([vp[spare.car.to_numpy().astype(np.int64)], spare.day.to_numpy()]).isin(gone_on)]
     spare = spare.drop_duplicates("car", keep="first")
     sc = spare.car.to_numpy().astype(np.int64)
     was = v["reported_miles"][sc].copy(), v["use"][sc].copy(), v["extra_vehicle"][sc].copy()
-    v["active"][lost], v["removed_day"][lost] = True, -1
+    v["active"][back], v["removed_day"][back] = True, -1
+    v["active"][unbooked], v["removed_day"][unbooked] = False, v["added_day"][unbooked]
     v["reported_miles"][sc], v["use"][sc], v["extra_vehicle"][sc] = spare.miles.to_numpy(), spare.use.to_numpy(), True
     with_car = assigned.copy()
-    with_car[v["primary_drv"][lost[~v["extra_vehicle"][lost]]]] = True
+    with_car[v["primary_drv"][back[~v["extra_vehicle"][back]]]] = True
     drv["assigned"] = with_car
     try:
-        V = np.r_[kept, lost]
+        V = np.r_[kept, lost, unseen]
         p_ = vp[V]
         s = T.s[p_]
         points, _, acc = sim.recs.for_rows(v["primary_drv"][V], s, T.rate_day[p_])
@@ -713,7 +758,7 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray =
             has_umpd=v["has_umpd"][V] & ~v["has_coll"][V], has_gap=v["has_gap"][V],
             **{f"prem_{c}": prem[c] for c in C.COVERAGES}))
     finally:
-        v["active"][lost], v["removed_day"][lost] = saved
+        v["active"][back], v["removed_day"][back], v["active"][unbooked], v["removed_day"][unbooked] = saved
         v["reported_miles"][sc], v["use"][sc], v["extra_vehicle"][sc] = was
         drv["assigned"] = assigned
     # the renewal as it runs: the kept wrecks without physical damage cover

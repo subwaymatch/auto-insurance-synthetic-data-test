@@ -126,6 +126,48 @@ class OccasionalYouthfulTest(unittest.TestCase):
         self.assertEqual(self.flags(born(eff, 20, 0), added=710), [0, 0])
 
 
+class IssuedAsBookedTest(unittest.TestCase):
+    """simulate._unbooked_changes: a renewal issued before a write-off was reported is written for the cars on the books
+    on its rating day (its offer's snapshot). A change the household made after the loss sits in the period re-rated
+    only once the claim is reported, so until then the books still hold the car it replaced and not the new one: the
+    renewal is issued with the old car, at the offer, and re-rated back to its start on the report. (The case: car 0
+    written off on day 26 and reported on day 205, after the renewal on day 180; car 2 replaced by car 3 on day 83;
+    the renewal offered on day 150.)"""
+
+    S, OFFER, REPORT = 180, 150, 205
+
+    def case(self, rerated: bool = True, removed: int = 83, rate_day: int = None):
+        R = simulate.REMOVAL_REASONS
+        v = {"pol": np.zeros(4, dtype=int), "active": np.array([False, True, False, True]),
+             "added_day": np.array([0, 0, 0, removed]), "removed_day": np.array([27, -1, removed, -1]),
+             "removal_reason": np.array([R.index("Total Loss"), 0, R.index("Replaced"), 0]),
+             "removal_known": np.array([self.REPORT, -1, removed, -1])}
+        sim = SimpleNamespace(st=SimpleNamespace(v=v))
+        T = SimpleNamespace(rate_day=np.array([self.OFFER if rate_day is None else rate_day]), s=np.array([self.S]))
+        cut = 27 if rerated else removed                  # (without a write-off cut, the term runs on to the change)
+        later = self.REPORT if rerated else removed       # (the re-rated period's rows, rated on the report)
+        rows = pd.DataFrame({"term": 0, "pol": 0,
+                             "veh": [0, 1, 2] + ([1, 2] if rerated else []) + [1, 3],
+                             "s": [0, 0, 0] + ([27, 27] if rerated else []) + [removed, removed],
+                             "x": [cut] * 3 + ([removed, removed] if rerated else []) + [self.S, self.S],
+                             "rated_on": [-6] * 3 + ([later, later] if rerated else []) + [later, later],
+                             "gone_known": -1})
+        return simulate._unbooked_changes(sim, T, np.array([0]), np.array([1, 3]), np.array([0]), rows, np.array([0]))
+
+    def test_a_replacement_booked_only_on_the_report_is_not_on_the_renewal_as_issued(self) -> None:
+        unbooked, unseen = self.case()
+        self.assertEqual((unbooked.tolist(), unseen.tolist()), ([3], [2]))
+        # rated on the renewal date itself (the customer's own changes then): the books of the day before
+        unbooked, unseen = self.case(rate_day=self.S)
+        self.assertEqual((unbooked.tolist(), unseen.tolist()), ([3], [2]))
+
+    def test_a_change_on_the_books_is_left_alone(self) -> None:
+        # the replacement booked when made (no write-off re-rating the period it falls in)
+        self.assertEqual([x.tolist() for x in self.case(rerated=False)], [[], []])
+        # a car leaving on the renewal date itself, the renewal revised that day: gone, as the books knew
+        self.assertEqual([x.tolist() for x in self.case(rerated=False, removed=self.S, rate_day=self.S)], [[], []])
+
+
 class ChangedAtRenewalTest(unittest.TestCase):
     """simulate._chosen_terms and _changed_at_renewal: the renewals whose terms the household changed at the renewal
     (a payment plan, a limit, cover or a deductible as written, a declared use or mileage) are the ones rated on the
