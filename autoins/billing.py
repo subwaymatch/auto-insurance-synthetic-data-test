@@ -362,8 +362,10 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
         pd.DataFrame(dict(term=ref.term, invoice=-1, day=ref.day, kind="Refund", method="Check", cents=-ref.cents))], ignore_index=True)
     rec = rec[rec.day <= V].sort_values(["day", "term", "invoice", "kind"], kind="stable").reset_index(drop=True)
     rec["receipt"] = np.arange(len(rec))
-    # a draft taken by the valuation date whose return has not yet come back looks paid on that date
-    in_flight = (inv.try_day != NO_DAY) & (inv.try_day <= V) & (inv.bounce_day > V) & (inv.status != "Canceled")
+    # a draft taken by the valuation date whose return has not yet come back looks paid on that date, a bill cancelled
+    # after the draft was taken included (a cancellation booked the next day, the valuation date: its refund follows)
+    drafted_first = inv.try_day.to_numpy() <= pc[inv.term.to_numpy()]
+    in_flight = (inv.try_day != NO_DAY) & (inv.try_day <= V) & (inv.bounce_day > V) & ((inv.status != "Canceled") | drafted_first)
     inv.loc[in_flight, "paid_day"] = inv.try_day[in_flight]
     inv.loc[in_flight, "total"] = inv.prem[in_flight] + inv.fee[in_flight]
     inv.loc[in_flight, "late_fee"], inv.loc[in_flight, "status"] = 0, "Paid"
