@@ -64,7 +64,7 @@ An insurer can’t know what a particular driver will cost. It can estimate what
 
 The plan’s goal is that premiums match expected losses plus expenses and profit, segment by segment. When a segment pays less than it costs, the company loses money on it; when it pays more, a competitor can take it away. Testing whether a plan gets this right is the actuary’s core job.
 
-A term is rated on its **rating date**, using only what the insurer knows by then. A speeding ticket that hasn’t reached the driving record yet doesn’t count until the next renewal.
+A term is rated on its **rating date**, using only what the insurer knows by then. A speeding ticket that hasn’t reached the driving record yet doesn’t count until the next renewal. A renewal is offered a month or so ahead, but written, booked and billed only on the day it takes effect.
 
 <div class="in-the-data" markdown="1">
 `exposure` holds each car’s rated characteristics (`exposure.rated_driver_class`, `exposure.rated_violation_points`, `exposure.rated_at_fault_accidents`, `exposure.tenure_years` and more), the discounts applied and the resulting premium by coverage. Territories are on `location` (`location.liability_territory`, `location.comprehensive_territory`); vehicle symbols on `vehicle_model_year` (`vehicle_model_year.physical_damage_symbol`, `vehicle_model_year.liability_symbol`). `rate_change` lists every overall change. `driver_incident.known_date` says when each violation or accident reached the records the insurer reads, and so from when rating can use it.
@@ -149,7 +149,7 @@ The basic measures every insurance analyst uses:
 Losses are grouped by **accident year** (the year the loss happened), by **calendar year** (the year a payment or reserve change was booked) or by **policy year**. An accident year’s losses keep changing for years after it ends, as late claims are reported and reserves are revised: this is **loss development**. Actuaries track it in **development triangles** (losses by accident year and age) and use them to estimate **IBNR**, the losses **incurred but not reported** yet, and the **ultimate** cost of each year.
 
 <div class="in-the-data" markdown="1">
-Payments (`claim_payment.payment_date`) and reserve changes (`claim_reserve_transaction.transaction_date`) are dated, so paid and incurred triangles can be built as of any date. The data holds no IBNR estimate; the answer key’s `unreported_claim` lists the claims that had happened but not been reported at the end of 2026. Lakefront’s ledger has commission but no other expenses, so it supports loss ratios but not a combined ratio.
+Payments (`claim_payment.payment_date`) and reserve changes (`claim_reserve_transaction.transaction_date`) are dated, so paid and incurred triangles can be built as of any date. `ibnr_estimate` holds the company’s own IBNR estimate at each month end (a Bornhuetter-Ferguson estimate, from what was known that day); the answer key’s `unreported_claim` lists the claims that had happened but not been reported at the end of 2026. Lakefront’s ledger books commission, general expenses, premium tax and the claims department’s salaries and benefits, so a calendar-year combined ratio can be computed from it.
 </div>
 
 ## The accounts
