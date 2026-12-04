@@ -2284,13 +2284,14 @@ def integrity_audit_v1115(rep, t: dict, valuation, vehicle_truth=None) -> None:
     """Checks added for the audit of v1.1.15 (docs/realism-audit-v1.1.15.md; the company's books by term, reinstatement
     and the policy's score are checked in integrity_ledger, integrity_ledger_extension, integrity_reinstatement and
     integrity_account_changes): a renewal is billed on the plan it chose; a total loss reserves tax and fees only once a
-    replacement is bought; the renewal review counts the drivers on the policy on the offer date; a crash with an
+    replacement is bought; the pre-renewal review counts the drivers on the policy on its review date (the date of its
+    notice of transfer, integrity_audit_v1118_transfers; the offer date until the review moved ahead of it); a crash with an
     excluded driver at the wheel is denied and closed at the desk; underwriting declines do not empty a segment's quotes
     not taken, and a competitor's premium moves with what it prices; a single-vehicle crash pays no body shop; a person
     has one injury; no car is worth more than its cap; a producer is hired while the agency is appointed."""
     dt = pd.to_datetime
     term, ledger, clm, feat, pay = t["policy_term"], t["premium_transaction"], t["claim"], t["claim_feature"], t["claim_payment"]
-    reserves, veh, drv, inc, offers = t["claim_reserve_transaction"], t["insured_vehicle"], t["driver"], t["driver_incident"], t["renewal_offer"]
+    reserves, veh, drv, inc, contact = t["claim_reserve_transaction"], t["insured_vehicle"], t["driver"], t["driver_incident"], t["customer_contact"]
     val = pd.Timestamp(valuation)
 
     # ---- 2. a renewal is billed, and paid or not, on the plan it chose: a term on the paid-in-full plan is never
@@ -2336,35 +2337,36 @@ def integrity_audit_v1115(rep, t: dict, valuation, vehicle_truth=None) -> None:
               f"here), {len(foresight):,} before the purchase, {len(idle):,} never paid; "
               f"{int(tl['reopen_date'].notna().sum()):,} total losses reopened")
 
-    # ---- 5. the renewal review places a policy on the drivers on it on the offer date and their records known then
+    # ---- 5. the pre-renewal review places a policy on the drivers on it on its review date and their records known
+    # then. The review runs at least 60 days before the renewal date, ahead of the offer, so that a move is notified in
+    # time (215 ILCS 5/143.11b): its date is the notice of transfer's (transfer_notices). (Until the notices, the review
+    # ran on the offer date, and this check read that date.) A renewal reviewed before the extract opened, its notice in
+    # 2021 before the contacts begin, cannot be dated from the extract and is left out.
     W = {"Minor Violation": 1, "Major Violation": 4, "At-Fault Accident": 3}      # as simulate._renewal_review counts them
-    ro = offers.dropna(subset=["renewal_policy_term_id"]).astype({"renewal_policy_term_id": "int64"})
-    ro = ro.merge(term[["policy_term_id", "company_id"]].rename(columns={"policy_term_id": "renewal_policy_term_id"}), on="renewal_policy_term_id") \
-        .merge(term[["policy_term_id", "company_id"]].rename(columns={"policy_term_id": "expiring_policy_term_id", "company_id": "was"}),
-               on="expiring_policy_term_id")
-    moved = ro[ro["company_id"] != ro["was"]]
+    moved = transfer_notices(term, contact).dropna(subset=["review_date"])
     on = drv[drv["driver_status"] == "Rated"][["driver_id", "policy_id", "added_date", "removed_date"]].merge(
-        moved[["policy_id", "offer_date", "renewal_effective_date"]], on="policy_id")
-    on = on[(on["added_date"] <= on["offer_date"]) & (on["removed_date"].isna() | (on["removed_date"] > on["offer_date"]))]
+        moved[["policy_id", "review_date", "renewal_effective_date"]], on="policy_id")
+    on = on[(on["added_date"] <= on["review_date"]) & (on["removed_date"].isna() | (on["removed_date"] > on["review_date"]))]
     pts = on.merge(inc[inc["incident_type"].isin(list(W))], on="driver_id")
     eff = dt(pts["renewal_effective_date"])
-    pts = pts[(pts["known_date"] <= pts["offer_date"]) & (dt(pts["incident_date"]) <= eff)
+    pts = pts[(pts["known_date"] <= pts["review_date"]) & (dt(pts["incident_date"]) <= eff)
               & (dt(pts["incident_date"]) > eff - pd.Timedelta(days=3 * 365))]
-    points = pts.assign(w=pts["incident_type"].map(W)).groupby(["policy_id", "offer_date"])["w"].sum()
-    moved = moved.assign(points=points.reindex(pd.MultiIndex.from_frame(moved[["policy_id", "offer_date"]])).fillna(0).to_numpy())
-    score = moved["renewal_policy_term_id"].map(term.set_index("policy_term_id")["insurance_score"])     # (ordered on the offer date)
+    points = pts.assign(w=pts["incident_type"].map(W)).groupby(["policy_id", "review_date"])["w"].sum()
+    moved = moved.assign(points=points.reindex(pd.MultiIndex.from_frame(moved[["policy_id", "review_date"]])).fillna(0).to_numpy())
+    score = moved["renewal_policy_term_id"].map(term.set_index("policy_term_id")["insurance_score"])     # (ordered on the review date)
     up, down = moved["company_id"] < moved["was"], moved["company_id"] > moved["was"]
     bad_up = up & (((moved["company_id"] == 1) & (moved["points"] > 0)) | ((moved["company_id"] == 2) & (moved["points"] >= 2)))
     # (moved down for its record, or its score: below the standard company's for the preferred, the non-standard
     # company's for the standard one; config.RETIER)
     bad_down = down & (((moved["was"] == 1) & (moved["points"] < 2) & ~(score < 680))
                        | ((moved["was"] == 2) & (moved["points"] < 5) & ~(score < 560)))
-    rep.check("a renewal moved to another company had, on its offer date, the record or score that move asks for: moved "
-              "up, a clean record; moved down, a record or a score below the company's: the drivers on the policy that "
-              "day, with what was known of them then (one who joins or leaves later does not count)",
+    rep.check("a renewal moved to another company had, on its review date (its notice of transfer), the record or score "
+              "that move asks for: moved up, a clean record; moved down, a record or a score below the company's: the "
+              "drivers on the policy that day, with what was known of them then (one who joins or leaves later, or an "
+              "incident known later, does not count)",
               not bad_up.any() and not bad_down.any(),
               f"{int(up.sum()):,} renewals moved up and {int(down.sum()):,} down; {int(bad_up.sum()):,} and {int(bad_down.sum()):,} "
-              "without the grounds on the offer date")
+              "without the grounds on the review date")
 
     # ---- 7. a crash with an excluded driver at the wheel: the share of fault as for any crash, denied at the desk
     # (closed within weeks, with no more than a nominal reserve) and never referred for investigation
@@ -2698,6 +2700,110 @@ def integrity_audit_v1117(rep, t: dict, valuation, vehicle_truth=None) -> None:
               after.empty and late.empty,
               f"{len(lapsed):,} policies ended unrenewed; {len(rv):,} revised offers sent "
               f"({int((rv['contact_method'] == 'Phone Call').sum())} by phone)")
+
+
+# A transfer between insurers of one group is not a non-renewal, but the named insured must be sent notice of it at
+# least this many days before the renewal date (215 ILCS 5/143.11b; Illinois Department of Insurance, Review
+# Requirements Checklist - Private Passenger Auto, rev. 08/22/2025)
+TRANSFER_NOTICE_DAYS = 60
+TRANSFER_REVIEW_DAYS = (60, 74)     # the pre-renewal review, and its notice, this many days ahead (config.TRANSFER_REVIEW_LEAD_DAYS)
+
+
+def transfer_notices(term: pd.DataFrame, contact: pd.DataFrame) -> pd.DataFrame:
+    """Each renewal written in another of the group's companies than the term it renews (renewal_policy_term_id,
+    expiring_policy_term_id, policy_id, company_id, was: the expiring term's company, renewal_effective_date,
+    expiring_effective_date), with the notice of transfer sent for it: the policy's latest `Notice of Transfer` dated
+    in the expiring term before the renewal date, whose date is the pre-renewal review's (review_date, notice_method;
+    blank when the extract has none) and the number of such notices (notices)."""
+    tt = term.sort_values(["policy_id", "term_number"], kind="stable")
+    prev = tt.groupby("policy_id")[["policy_term_id", "company_id", "effective_date"]].shift()
+    ren = tt[prev["policy_term_id"].notna()].assign(
+        expiring_policy_term_id=prev["policy_term_id"].dropna().astype("int64"), was=prev["company_id"].dropna().astype("int64"),
+        expiring_effective_date=prev["effective_date"])
+    moved = ren[ren["company_id"] != ren["was"]].rename(
+        columns={"policy_term_id": "renewal_policy_term_id", "effective_date": "renewal_effective_date"})
+    moved = moved[["renewal_policy_term_id", "expiring_policy_term_id", "policy_id", "company_id", "was",
+                   "renewal_effective_date", "expiring_effective_date"]].reset_index(drop=True)
+    n = contact.loc[contact["purpose"] == "Notice of Transfer", ["policy_id", "contact_date", "contact_method"]]
+    m = moved[["renewal_policy_term_id", "policy_id", "renewal_effective_date", "expiring_effective_date"]].merge(n, on="policy_id")
+    m = m[(m["contact_date"] >= m["expiring_effective_date"]) & (m["contact_date"] < m["renewal_effective_date"])]
+    last = m.sort_values("contact_date", kind="stable").groupby("renewal_policy_term_id").tail(1).set_index("renewal_policy_term_id")
+    key = moved["renewal_policy_term_id"]
+    return moved.assign(review_date=last["contact_date"].reindex(key).to_numpy(),
+                        notice_method=last["contact_method"].reindex(key).to_numpy(),
+                        notices=m.groupby("renewal_policy_term_id").size().reindex(key).fillna(0).astype(int).to_numpy())
+
+
+def integrity_audit_v1118_transfers(rep, t: dict, valuation) -> None:
+    """Moves between the group's companies at a renewal, under Illinois law: a transfer between insurers of one group is
+    not a non-renewal, but the named insured must be told of it at least 60 days before the renewal date (215 ILCS
+    5/143.11b). The company's pre-renewal review (the score ordered again and the company reviewed) runs 60 to 74 days
+    ahead, before the renewal offer, and a policy it moves gets a `Notice of Transfer` that day; the offer then rates the
+    renewal in its new company. A renewal written in another company has its notice at least 60 days ahead, by letter,
+    before its offer and by the valuation date (only one whose review fell before the contacts begin, in 2021, has none
+    in the extract); every notice is for a renewal of the term the policy had in force that day as the company knew it,
+    on a business day 60 to 74 days before the term ends, never while the policy stood canceled for non-payment, and the
+    renewal, if it was written, is in another company: a notice stands whatever then became of the renewal. (That the
+    move rests on what was known on the review date is checked in integrity_audit_v1115, check 5.)"""
+    dt = pd.to_datetime
+    term, contact, offers, ledger = t["policy_term"], t["customer_contact"], t["renewal_offer"], t["premium_transaction"]
+    V = str(pd.Timestamp(valuation).date())
+    notice = contact[contact["purpose"] == "Notice of Transfer"]
+    first = str(contact["contact_date"].min()) if len(contact) else V        # (contacts begin on the extract's start)
+
+    # ---- 1. every renewal written in another company: its notice at least 60 days ahead, by letter, before the offer
+    moved = transfer_notices(term, contact)
+    renewals = int(term.groupby("policy_id").cumcount().gt(0).sum())
+    has = moved["review_date"].notna()
+    lead = (dt(moved["renewal_effective_date"]) - dt(moved["review_date"])).dt.days
+    offer_day = moved["renewal_policy_term_id"].map(
+        offers.dropna(subset=["renewal_policy_term_id"]).astype({"renewal_policy_term_id": "int64"})
+        .set_index("renewal_policy_term_id")["offer_date"])
+    early = dt(moved["renewal_effective_date"]) < dt(first) + pd.Timedelta(days=TRANSFER_REVIEW_DAYS[1])
+    rep.check("every renewal written in another of the group's companies than the term it renews has a notice of transfer "
+              f"for it, by letter, at least {TRANSFER_NOTICE_DAYS} days before the renewal date (215 ILCS 5/143.11b), before "
+              "the renewal offer and by the valuation date; only one whose pre-renewal review fell before the contacts "
+              "begin (in 2021) has none in the extract",
+              bool((lead[has] >= TRANSFER_NOTICE_DAYS).all()) and bool((moved.loc[has, "notice_method"] == "Written Letter").all())
+              and bool((moved.loc[has, "review_date"] <= V).all()) and bool((moved.loc[has, "review_date"] < offer_day[has]).all())
+              and bool(early[~has].all()),
+              f"{len(moved):,} of {renewals:,} renewals ({len(moved) / max(renewals, 1):.1%}) in another company: "
+              f"{int(has.sum()):,} with a notice, {int(lead[has].min()) if has.any() else 0} to "
+              f"{int(lead[has].max()) if has.any() else 0} days ahead (median {lead[has].median() if has.any() else 0:.0f}); "
+              f"{int((~has).sum()):,} reviewed before the contacts begin")
+
+    # ---- 2. every notice: for the policy's term in force that day, 60 to 74 days before its end, on a business day, once
+    nt = notice[["contact_id", "policy_id", "contact_date", "contact_method"]].merge(
+        term[["policy_term_id", "policy_id", "effective_date", "expiration_date", "company_id", "cancel_date"]], on="policy_id")
+    nt = nt[(nt["contact_date"] >= nt["effective_date"]) & (nt["contact_date"] < nt["expiration_date"])]
+    ahead = (dt(nt["expiration_date"]) - dt(nt["contact_date"])).dt.days
+    # the renewal that followed, if it was written: in another company
+    nxt = term[["policy_id", "effective_date", "company_id"]].rename(columns={"effective_date": "expiration_date",
+                                                                              "company_id": "renewed_in"})
+    nt = nt.merge(nxt, on=["policy_id", "expiration_date"], how="left")
+    stayed = nt["renewed_in"].notna() & (nt["renewed_in"] == nt["company_id"])
+    # a policy the company knew to be canceled is not reviewed: a notice on or after the term's cancellation date only
+    # where the cancellation was booked after it (backdated to the day after a last car was written off, the claim
+    # reported later), and none while the policy stood canceled for non-payment, before a reinstatement
+    booked = standing_cancellations(ledger).groupby("policy_term_id")["processed_date"].min()
+    cx = nt["cancel_date"].notna() & (nt["cancel_date"] <= nt["contact_date"])
+    known_cancelled = cx & ~(nt["policy_term_id"].map(booked).fillna("") > nt["contact_date"])
+    back = ledger[ledger["transaction_type"] == "Reinstatement"][["policy_term_id", "effective_date", "processed_date"]]
+    lapse = nt[["contact_id", "policy_term_id", "contact_date"]].merge(back, on="policy_term_id")
+    lapsed = lapse[(lapse["contact_date"] >= lapse["effective_date"]) & (lapse["contact_date"] < lapse["processed_date"])]
+    o = offers.set_index("expiring_policy_term_id")["outcome"]
+    fate = nt["policy_term_id"].map(o).fillna("no offer by the valuation date").value_counts()
+    rep.check("every notice of transfer is for the renewal of the policy's term in force that day as the company knew it, "
+              f"sent on a business day {TRANSFER_REVIEW_DAYS[0]} to {TRANSFER_REVIEW_DAYS[1]} days before the term ends, by "
+              "the valuation date, once per renewal and never while the policy stood canceled; the renewal, if written, is "
+              "in another company, and the notice stands whatever became of it",
+              len(nt) == len(notice) and bool(ahead.between(*TRANSFER_REVIEW_DAYS).all())
+              and bool(business_day(nt["contact_date"]).all()) and bool((notice["contact_date"] <= V).all())
+              and not nt["policy_term_id"].duplicated().any() and not stayed.any() and not known_cancelled.any()
+              and len(lapsed) == 0,
+              f"{len(notice):,} notices ({int(nt['renewed_in'].notna().sum()):,} renewals written in another company); "
+              + ", ".join(f"{k} {v:,}" for k, v in fate.items()) + f"; {int(stayed.sum()):,} renewed in the same company, "
+              f"{int(known_cancelled.sum()):,} after a cancellation on the books, {len(lapsed):,} while canceled for non-payment")
 
 
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
@@ -4139,6 +4245,7 @@ def main() -> None:
     integrity_audit_v1114(rep, t, valuation, truth)
     integrity_audit_v1115(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
     integrity_audit_v1117(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
+    integrity_audit_v1118_transfers(rep, t, valuation)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)

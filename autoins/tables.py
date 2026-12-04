@@ -480,7 +480,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         inv, rec, notices, owed, crumbs = billing.build(cfg, cal, pol, terms, ledger)
     T["billing_invoice"], T["billing_receipt"] = _billing_tables(inv, rec, terms, D, polno)
     T["customer_contact"] = _communications(cfg, cal, pol, terms, rows, claims, cg, known_veh, of, notices, D, polno, ledger,
-                                            unclaimed)
+                                            unclaimed, transfers=getattr(res, "transfers", None))
 
     # ---- answer key ---------------------------------------------------------------------------------
     exp_cols = [f"exp_{c}" for c in C.COVERAGES]
@@ -858,12 +858,14 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     return table, tx[["term", "kind", "day", "processed", "amount", "lapse"]]
 
 
-def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None, unclaimed=None) -> pd.DataFrame:
+def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None, unclaimed=None,
+                    transfers=None) -> pd.DataFrame:
     """Customer contacts tied to real events in the data (welcome kits, renewals, billing, claims). `notices` are
     the notices billing sent (billing._notices: term, day, purpose); `ledger` the premium transactions as booked
     (term, kind, day, processed): a change is confirmed, and a cancellation, when it is booked. `unclaimed`: the
     notices to insureds whose claim cheque is about to be reported as unclaimed property (payments.details: claim_id,
-    day)."""
+    day). `transfers`: the policies the pre-renewal review moved to another of the group's companies (simulate.
+    _renewal_review: pol, day), each told in a notice of transfer on its review day."""
     R = stream(cfg.seed, "communications")
     V = cal.valuation_day
     paperless = R.random(len(pol)) < 0.62
@@ -921,6 +923,11 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     add(claims.pol[closed], cg.close_day.to_numpy()[closed], "Claim Closure Notice", phone=0.10)
     if unclaimed is not None and len(unclaimed):
         add(claims.pol.to_numpy()[unclaimed.claim_id.to_numpy() - 1], unclaimed.day.to_numpy(), "Unclaimed Property Notice", digital_ok=False)
+    if transfers is not None and len(transfers):
+        # a policy the pre-renewal review moves to another of the group's companies is told in writing on the review
+        # day, a business day at least 60 days before the renewal date (215 ILCS 5/143.11b): a letter, as the other
+        # statutory notices are, whatever then becomes of the renewal. (Added last, so the draws of the others stay.)
+        add(transfers.pol.to_numpy(), transfers.day.to_numpy(), "Notice of Transfer", digital_ok=False)
 
     c = pd.concat(parts, ignore_index=True)
     # a policy that ended with its insured's death writes to the estate: from the cancellation on, every contact
