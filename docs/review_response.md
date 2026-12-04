@@ -29,7 +29,7 @@ Two benchmark observations are **agreed, now documented** rather than changed:
 - Agents earn no profit-sharing commission.
 
 "After" figures are from the default run after these changes (content hash `3e92e80f97e88422`) and seed 101
-(`59ad94ca95169c25`). Both pass all 391 checks.
+(`59ad94ca95169c25`). Both pass all 391 checks, as do seeds 7, 11, 23 and 42.
 
 | # | Finding | What it changes | Before (default; seed 101) | After (default; seed 101) |
 |---|---|---|---|---|
@@ -168,9 +168,10 @@ contacts begin, so their notices are not in the extract.
 
 **Also fixed.**
 - **Saturday calls:** a staff call due on a holiday Friday is now made on the Saturday, not the Monday. Revised renewal offers that had gone unsent are now phoned in time.
-- **Two cases found while rebuilding:**
+- **Cases found while rebuilding:**
   - **A draft just before a cancellation:** a bank draft taken the day before a cancellation booked on the valuation date now shows its bill as paid, with the refund to follow.
-  - **A kept wreck reported late:** a policy that renewed twice before such a claim was reported keeps the car's cover on both renewals as issued, adjusted back once the claim is reported.
+  - **A loss not yet reported at a renewal:** a renewal issued before a write-off or a kept wreck was reported is now priced as the books held each car on its rating day (cover, gap, use, mileage), not from what the simulation already knew. Only what the company had learned by the renewal comes in: a car joining with it, and the household's own changes at it.
+  - **Two renewals before the report:** a kept wreck keeps its cover on every renewal issued before the claim was reported, each adjusted back once it is.
 
 **Agreed, now documented.**
 - **Telematics:** DriveCheck never raises a premium. Maryland's insurers raised premium for about a quarter of enrolled policies, but discount-only designs are a choice, and this one is stated.

@@ -172,7 +172,7 @@ It found 21 issues (three high, eight medium, ten lower; one of them an Illinois
 and all are fixed.
 
 Figures are for the default run after these changes (content hash `3e92e80f97e88422`): 30,280 claims, an overall
-loss ratio of 71.0%, 391 checks. `docs/review_response.md` ("Audit of v1.1.18") answers each finding with before
+loss ratio of 71.0%, 391 checks, passed by seeds 101, 7, 11, 23 and 42 as well. `docs/review_response.md` ("Audit of v1.1.18") answers each finding with before
 and after counts for both seeds.
 
 - **Renewals written when they take effect.** A renewal was booked and first billed on its offer date, but only if
