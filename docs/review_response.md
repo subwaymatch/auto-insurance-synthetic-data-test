@@ -4,12 +4,178 @@ An outside reviewer (another AI coding assistant) has reviewed the generator thr
 realism audit followed on 20 November 2026, two further realism audits on 22 November 2026, follow-up checks
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
 v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026,
-one of v1.1.13 on 29 November, one of v1.1.14 on 30 November, one of v1.1.15 on 1 December and those of v1.1.16
-and v1.1.17 on 2 December. The newest is answered first, then the earlier ones in reverse order: the audits of
-v1.1.16, v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
+one of v1.1.13 on 29 November, one of v1.1.14 on 30 November, one of v1.1.15 on 1 December, those of v1.1.16
+and v1.1.17 on 2 December and one of v1.1.18 on 4 December. The newest is answered first, then the earlier ones in
+reverse order: the audits of v1.1.17, v1.1.16, v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of v1.1.18 (4 December 2026)
+
+An audit of `main` after PR #26 (`30514bc`, called v1.1.18; report in
+[realism-audit-v1.1.18.md](realism-audit-v1.1.18.md)) rebuilt the default run and seed 101. Both matched their
+content hashes and passed all 343 checks.
+
+It was wider than the earlier audits. Four reviews covered claims operations, finance and capital, underwriting and
+billing, and vehicles, drivers and telematics. A research pass benchmarked the book against Erie Insurance, Illinois
+and Midwest regional carriers, the NAIC's and the Texas Department of Insurance's expense data, and Illinois law.
+
+It reported 21 findings: three high, eight medium and ten lower. The last of them is an Illinois notice rule the
+research turned up. All 21 are **confirmed and fixed**.
+
+Two benchmark observations are **agreed, now documented** rather than changed:
+- Telematics scores never raise a premium.
+- Agents earn no profit-sharing commission.
+
+"After" figures are from the default run after these changes (content hash `3e92e80f97e88422`) and seed 101
+(`59ad94ca95169c25`). Both pass all 391 checks, as do seeds 7, 11, 23 and 42.
+
+| # | Finding | What it changes | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|---|
+| 1 | Renewed offers with a renewal booking or bill before the renewal date (other outcomes: none either way); renewal premium booked in December 2025 and 2026 | Premium transactions, bills, receipts | 150,603 of 150,639, \$4.10m and \$0.10m; 150,228 of 150,260, \$4.19m and \$0.11m | 0 of 150,035, \$3.81m and \$4.12m; 0 of 149,636, \$3.68m and \$3.81m |
+| 2 | At-fault injury features opened at \$3,500 or less that were ever paid | Case reserves | 0 of 1,997; 1 of 1,978 | 702 of 1,527; 587 of 1,354 |
+| 3 | Cars bought during a policy (2022 on) that were new; fourth-quarter purchases of the next model year | Vehicles, exposures, premium | 1.7%, 0; 1.7%, 0 | 27.5%, 1,389; 27.0%, 1,386 |
+| 4 | Unrevised renewals rated on the offer date but written at another premium | Terms, exposure rows, bookings | 16,197; 16,141 | 0; 0 |
+| 5 | Renewals taken as offered with a stale occasional-youthful surcharge: offer / written premium | Renewal offers | 1.184 (270); 1.146 (291) | 1.000 (232); 1.000 (262) |
+| 6 | Assignments to injury-unit adjusters dated before the claim's first injury feature | Claim assignments, office, approvers | 707; 643 | 0; 0 |
+| 7 | Settled total losses: first reserve equal to the settlement; settled the day they opened | Reserves, settlement dates | 471, 131; 513, 135 | 17, 0; 11, 0 |
+| 8 | Same-day settlements above the approver's authority | Payment approvers | 67; 73 | 0; 0 |
+| 9 | Lakefront Preferred, highest twelve-month net written premium / surplus at a month end | Ledger capital | 12.6×; 19.0× | 3.9×; 3.6× (contributions \$8.8m; \$7.1m) |
+| 10 | Adjustment expenses / earned premium, 2022 to 2026 | Ledger | 3.6% to 5.0%; 3.8% to 4.5% | 9.3% to 11.8%; 9.7% to 12.1% |
+| 11 | Replacements of handed-back leases: leased, new | Vehicles, lienholders | 1.2%, 2.0%; 0.9%, 1.4% | 42.1%, 85.2%; 45.3%, 85.3% |
+| 12 | Total-loss rentals paid more than 10 days past settlement | Rental payments | 257; 243 | 0; 0 |
+| 13 | Roadside calls reported more than 30 days late and paid to the tow company | Roadside payees | 95; 93 | 0; 0 |
+| 14 | Bulk reserve change in January 2025 and 2026 | IBNR, ledger | −\$171,201, −\$92,859; −\$65,094, −\$31,354 | +\$22,513, −\$15,406; +\$5,920, +\$11,815 |
+| 15 | Paid-in-full bills paid 5 and 6 days late | Bills | 653, 2,668; 650, 2,598 | 879, 755; 879, 718 |
+| 16 | Bought-out leases still `Leased` after the policy ended | Vehicles | 28; 19 | 0; 0 |
+| 17 | 72-to-84-month loans on cars 12 or more years old; loans under \$3,000 | Answer key loans, gap | 196, 58; 211, 66 | 0, 0; 0, 0 |
+| 18 | Telematics trips a day, 99th percentile; correlation of trip length with miles | Telematics scores | 12.9, 0.06; 13.3, 0.06 | 5.0, 0.85; 5.1, 0.85 |
+| 19 | `Prior Carrier Report` accidents on or after the driver joined | Driver incidents | 41; 50 | 0; 0 |
+| 20 | Stale published figures | Documentation | | Refreshed |
+| 21 | Renewals moved to another company (from March 21, 2022) with a notice 60 or more days ahead | Contacts, review timing | 0 of 4,572; 0 of 4,473 | 4,585 of 4,585; 4,565 of 4,565 |
+
+**1. Renewals booked and billed before they are taken.** Confirmed.
+- **What was wrong:** a renewal's `Renewal` transaction was processed on its rating day, and its first bill went out the same day. But only renewals the customer went on to take have a term. So an offer with a booking or a bill weeks before the renewal date was, without exception, one the customer would accept. That was a leak no extract valued before the renewal date could contain.
+- **What changed:** statutory accounting records written premium on the contract's effective date (SSAP No. 53). A renewal is now written and booked on the day it takes effect, and its first bill goes out that day, due 10 days later (ASSUMED, `billing.RENEWAL_DUE_DAYS`).
+- **What stays the same:** the offer and its contact still go out 30 to 45 days ahead for every renewal. Nothing of the renewal term is dated before it begins.
+- **Simplification:** a real insurer often bills a renewal with the offer, to every customer offered, and learns of a departure from the unpaid bill. Here the renewal's bill exists only for the term written. It is dated the renewal date so that it reveals nothing.
+- **Effects:**
+  - Renewal premium processed in December is about the same in 2025 and 2026 (\$3.81m in December 2025 and \$4.12m in December 2026 on the default run, against \$4.10m and \$0.10m before).
+  - The ledger, commission statements and bulk reserve date by the later of the effective and processed dates, so their months do not move.
+  - Premiums receivable rises a little, since renewal cash now arrives after the effective date.
+
+**2. An injury reserve that told whether the claim would pay.** Confirmed.
+- **What was wrong:** an at-fault crash's precautionary bodily injury feature, one never pursued, opened with a nominal reserve and kept it. Every other injury feature opened on the formula reserve. A first reserve of $3,500 or less therefore marked, without exception, a feature that would never pay.
+- **Never-pursued features:** 65% now open on the formula reserve, like any other, and are cut to the nominal reserve at a review 30 to 90 days in.
+- **Pursued features:** half of those set up at first notice open on the nominal reserve, and are raised when the claimant presents, 30 to 150 days in and before any settlement. All shares are ASSUMED.
+- **Effect:** the first reserve no longer sorts payers from non-payers. Of features opened at the nominal level, 46% are eventually paid, as are 40% of the others. Which features pay, and how much, is unchanged.
+
+**3. New cars.** Confirmed.
+- **What was wrong:** a car bought during a policy drew its age from a gamma distribution with no weight at zero, and added cars used the in-force fleet's ages. So 1.7% of purchases were new, and a car became the next model year only on January 1.
+- **What changed:** a purchase is now new about a quarter of the time (a 22% base, more for richer households; anchored to US new and used vehicle sales, Cox Automotive, and tuned), otherwise a used car of a used car's age. A new car bought from October is the next model year.
+- **Effects:**
+  - New cars are now 27.5% of in-extract purchases.
+  - In force on July 1, 2024, model year 2023 is 5.6% of cars and model year 2024, on sale since October 2023, 3.8%.
+  - The fleet's mean age stays in its band.
+
+**4. Renewal changes on the offer date.** Confirmed.
+- **What was wrong:** some changes are the customer's own at the renewal: a payment plan, limits, cover, deductibles, another policy, or the use and mileage declared. These were already in the renewal's exposure rows, booking and first bill dated the offer date, as if known then.
+- **What changed:** a renewal whose terms the customer changed at the renewal is now rated on the renewal date: its `policy_term.rating_date` and the exposure rows' `rating_date`. One taken as offered is written at exactly the premium offered.
+
+**5. The occasional youthful operator surcharge.** Confirmed. A renewal offer copied the flag from the expiring term,
+so a household whose young driver had turned 25 by the renewal date was still surcharged on the offer, though not
+on the term written. The offer now judges the flag on the renewal date, from the drivers listed on the offer date,
+as the rating plan does.
+
+**6. Claims routed on injuries reported later.** Confirmed.
+- **What was wrong:** a claim's office was chosen from all its features, including an injury reported months later, so the injury unit held the file, and approved its first payments, from the report day.
+- **What changed:** a claim is now routed on what is known on its report day. When an injury feature opens, the file moves to the Casualty and Injury Unit; when the car is found a total loss, to the Total Loss and Theft Unit. Each move is a `claim_assignment` row with reason `Transferred`, on that day or the next business day.
+- **Effect:** About 3,000 transfers per book. `claim.claim_office_id` is the office holding the file at close or at the valuation date.
+
+**7. Total losses valued on first notice.** Confirmed.
+- **What was wrong:** a total loss's reserve was capped at the car's exact value less the deductible from the report day, so a first reserve often equaled the settlement to the cent. Some files were settled on the day they opened.
+- **What changed:** a total loss is now valued 3 to 10 business days after the feature opens (ASSUMED), and settled no sooner than the next business day. Until it is valued, its reserve is capped at the value on the exposure row less the deductible, rounded to $50.
+- **Effect:** no total loss is now paid within three business days of opening.
+
+**8. Settlements split around an adjuster's authority.** Confirmed. Authority was checked payment by payment, so a
+settlement split between lienholder and insured could exceed the approver's limit. It is now checked on all of a
+feature's loss payments that day, approved by one person whose authority covers the total.
+
+**9. Capital.** Confirmed.
+- **What was wrong:** each company kept its own results on an opening surplus of half its premium. Lakefront Preferred, growing and losing money in 2022 to 2023, ran up to 12.6× its surplus in net premium on the default run (19.0× on seed 101), far past the NAIC's 3× test. Real groups keep a small preferred company solvent by pooling or by putting capital in.
+- **What changed:**
+  - Lakefront Mutual, the mutual that owns the other two, now opens with surplus equal to a year's premium (ASSUMED). It pays capital into a company when a quarter end finds that company's latest twelve months of net premium written above 3× its surplus.
+  - The amount is what brings it back to 2.5×, paid on the 10th of the next month (`Capital contribution`, account 3010).
+  - Lakefront Mutual carries the companies it owns at their surplus (account 3020).
+- **Effect:**
+  - **Contributions:** ten in the default run (\$7.3m to Lakefront Preferred, \$1.5m to Prairie Path) and nine on seed 101 (\$7.1m).
+  - **Leverage:** Lakefront Preferred's highest ratio at any month end falls from 12.6× to 3.9× (seed 101: 19.0× to 3.6×). The highest values come at the quarter end that sets off a contribution, before it arrives; the contribution brings the company back to 2.5×.
+  - **Year ends:** a company can still close a year just above 3× when its contribution is paid in January, as Lakefront Preferred did at the end of 2022 (3.55×).
+  - **Opening:** Lakefront Mutual opens with \$28.1m of surplus, its own and that of the companies it owns, about four-fifths of a year's premium for the group.
+
+**10. Adjustment expenses.** Confirmed.
+- **What was wrong:** the ledger's adjustment expense held only what claim files paid vendors, 3.6% to 5.0% of earned premium, against 8.7% to 10.2% for private passenger auto in 2022 to 2024.
+- **What changed:** the claims department now costs what its people would.
+  - **Salaries:** Chicago-area pay by job title (BLS OEWS 2023), raised about 4% a year.
+  - **Benefits:** a 30% load for benefits and payroll taxes.
+  - **Booking:** charged to `Claims staff expenses` (account 5120) and shared between the companies by the claim features open each month.
+- **Staffing:** the desks had been sized on light caseloads. They are now TUNED to a few hundred physical damage and about 130 injury claims a year per adjuster.
+- **Effect:** adjustment expenses are 9.3% to 11.8% (default) and 9.7% to 12.1% (seed 101) of earned premium. Six offices, each with a supervisor, keep a book this size somewhat above the industry; see limitations.
+
+**11. Leases.** Confirmed. A handed-back lease was replaced like any trade-in, so leasing withered (1.9% of cars in
+force to 0.8%). A returned lease is now replaced by a new car, leased about half the time (ASSUMED). The lease share
+holds near 3.5% across the five years.
+
+**12. Total-loss rentals.** Confirmed. The rental on a total loss is now cut to the days until the settlement plus
+up to five, and the rental's paid, gross and subrogation amounts scale down with it.
+
+**13. Late roadside calls.** Confirmed. A roadside call is paid to the towing company only when it is reported within
+its dispatch window: by the next day, or by the second business day when the call or the next day is not a business
+day. A call reported after that is reimbursed to the insured.
+
+**14. The Cape Cod a priori.** Confirmed. The a priori loss ratio now uses a rolling 36 months of accident months,
+each accident year weighted by its months in the window. It no longer steps down each January. December estimates,
+and the valuation date's IBNR, are unchanged.
+
+**15. Late paid-in-full payments.** Confirmed. Lateness on a paid-in-full bill is now drawn from its own
+distribution, truncated to 1 to 6 days, instead of being capped at day 6. Counts now fall day by day.
+
+**16. Lease buyouts.** Confirmed. A buyout or a scheduled loan payoff is recorded at the first renewal rated on or
+after it, not the first that takes effect after it. A buyout is settled when the policy ends by cancellation or
+non-renewal.
+
+**17. Loan terms.** Confirmed. A loan's term now depends on the car's age at the loan's start, and smaller purchases
+are paid for in cash (both ASSUMED).
+
+**18. Telematics trips.** Confirmed. A trip's average length now grows with the miles driven a day, so heavily
+driven cars record longer trips rather than many more.
+
+**19. Prior-carrier accidents.** Confirmed. An excluded adult's accidents before the quote are dated before they
+joined the policy, so none labelled `Prior Carrier Report` falls on or after the driver's `added_date`.
+
+**20. Published figures.** Confirmed.
+- **README, company page and `docs/limitations.md`:** refreshed from this run.
+- **`autoins/reserving.py`:** its claim that opening reserves ran off "within 4%" is corrected.
+- **Release notes:** no longer call the last year partial.
+
+**21. Transfers between the group's companies.** Confirmed. Illinois asks for at least 60 days' notice of a move
+between a group's insurers (215 ILCS 5/143.11b). The company's pre-renewal review, the score refresh and the move
+between companies, now runs on a business day 65 to 79 days before the renewal, so that a letter mailed that day
+arrives 60 days ahead. A moved policy gets a `Notice of Transfer` that day, whatever then becomes of the renewal,
+and the offer then rates it in its new company. Renewals early in 2022 were reviewed in late 2021, before the
+contacts begin, so their notices are not in the extract.
+
+**Also fixed.**
+- **Saturday calls:** a staff call due on a holiday Friday is now made on the Saturday, not the Monday. Revised renewal offers that had gone unsent are now phoned in time.
+- **Cases found while rebuilding:**
+  - **A draft just before a cancellation:** a bank draft taken the day before a cancellation booked on the valuation date now shows its bill as paid, with the refund to follow.
+  - **A loss not yet reported at a renewal:** a renewal issued before a write-off or a kept wreck was reported is now priced as the books held each car on its rating day (cover, gap, use, mileage), not from what the simulation already knew. Only what the company had learned by the renewal comes in: a car joining with it, and the household's own changes at it.
+  - **Two renewals before the report:** a kept wreck keeps its cover on every renewal issued before the claim was reported, each adjusted back once it is.
+
+**Agreed, now documented.**
+- **Telematics:** DriveCheck never raises a premium. Maryland's insurers raised premium for about a quarter of enrolled policies, but discount-only designs are a choice, and this one is stated.
+- **Agent commission:** no agent earns a profit-sharing (contingent) commission.
 
 ## Audit of v1.1.17 (2 December 2026)
 

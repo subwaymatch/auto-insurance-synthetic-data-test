@@ -3,10 +3,12 @@
 The premium ledger (tables._transactions) says what was written; this module turns it into the bills a
 billing system sends and the cash it receives:
 
-* A term on the paid-in-full plan gets one bill, due on its effective date. A term on a monthly plan gets one
-  instalment a month (six or twelve), the first due on the effective date and the rest on the anniversary day
-  of each following month, each issued about three weeks ahead. Instalments after the first carry an
-  instalment fee.
+* A term on the paid-in-full plan gets one bill. A term on a monthly plan gets one instalment a month (six or
+  twelve), the first due with the term's first bill and the rest on the anniversary day of each following month,
+  each issued about three weeks ahead. Instalments after the first carry an instalment fee. A new policy's first
+  bill goes out with the quote and is due on its effective date (paid when the policy is bound); a renewal's goes
+  out on the renewal date, when the renewal is written (tables._transactions), and is due RENEWAL_DUE_DAYS later:
+  nothing of a renewal is billed before the customer has taken it up.
 * A mid-term change (an endorsement) is spread over the instalments not yet issued; with none left (or on the
   paid-in-full plan) an additional premium is billed on its own and a return premium is refunded.
 * Customers pay by automatic bank draft (the EFT plan), card, online bank payment, cheque or through their
@@ -37,6 +39,11 @@ from . import config as C
 from .refdata import stream
 
 ISSUE_LEAD_DAYS = 20                       # an instalment is billed this many days before it falls due
+# ASSUMED (no market source): a renewal's first bill (paid in full, or the first monthly instalment) is issued on the
+# renewal date, when the renewal is written, and due this many days later: time to pay by post, and short enough that a
+# monthly renewal has one bill out at a time (its second instalment, due on the next anniversary day, is issued
+# ISSUE_LEAD_DAYS ahead, about when the first falls due)
+RENEWAL_DUE_DAYS = 10
 MIN_INSTALLMENT = 2_500                    # cents: a balance that would split into smaller instalments is billed at once
 INSTALLMENT_FEE = {0: 0, 1: 200, 2: 500}   # cents per instalment after the first, by plan (paid in full, EFT, bill)
 LATE_FEE, RETURNED_PAYMENT_FEE = 1_000, 2_500      # cents
@@ -45,6 +52,7 @@ LATE_FEE_AFTER_DAYS = 5
 LATE_P = dict(base=0.13, stability=-0.60, low=0.02, high=0.60)          # a billed instalment paid after its due date
 RETURNED_P = dict(base=0.012, stability=-0.70, low=0.002, high=0.08)    # a bank draft returned unpaid
 MAX_DAYS_LATE = 16                         # a customer who is going to pay does so before cover would end
+LATE_MEAN_DAYS = 5.0                       # ASSUMED: a late payment's days late beyond the first, exponential (mean)
 METHODS = ["Credit Card", "Online Bank Payment", "Check", "Agency"]
 METHOD_P = {"agent": [0.42, 0.28, 0.20, 0.10], "direct": [0.55, 0.33, 0.12, 0.0]}
 FINAL_BALANCE_DUE_DAYS = 15
@@ -57,6 +65,15 @@ NOTICE_DAYS = dict(past_due=4, cancellation=7)     # days after a missed due dat
 
 def _cents(x) -> np.ndarray:
     return np.round(np.asarray(x, dtype=float) * 100).astype(np.int64)
+
+
+def _truncated_days(x, days: int, mean: float = LATE_MEAN_DAYS) -> np.ndarray:
+    """Whole days 0 .. days-1 from exponential draws `x` (with this mean), mapped through the quantiles of the same
+    exponential truncated to [0, days): the shape of the untruncated lateness kept (each day less likely than the one
+    before), none beyond the cut and none piled up on its last day."""
+    q = -np.expm1(-np.asarray(x, dtype=float) / mean)                 # each draw's quantile
+    y = -mean * np.log1p(q * np.expm1(-days / mean))                  # the truncated distribution's value there
+    return np.minimum(np.floor(y), days - 1).astype(np.int64)
 
 
 def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
@@ -72,9 +89,13 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     plan = t.pay_plan.to_numpy() if "pay_plan" in t else pol.pay_plan.to_numpy()[tp]      # the plan each term was on
     n_inst = np.where(plan == 0, 1, pol.term_months.to_numpy()[tp]).astype(np.int64)
     s, offer = t.s.to_numpy(), t.offer_day.to_numpy()
-    # the first bill goes out when the term is rated: with the offer, or, for a renewal re-rated by a household
-    # change before it took effect, with the revised offer (it bills the revised premium, not known before)
+    # a new policy's first bill goes out when it is quoted (and is paid when it is bound), due on its first day; a
+    # renewal's on the renewal date, when it is written with the premium rated last (a revised offer's, or the one
+    # rated that day for the customer's own changes), due RENEWAL_DUE_DAYS later
     rated = t.rate_day.to_numpy() if "rate_day" in t else offer
+    nb = t.new_business.to_numpy().astype(bool) if "new_business" in t else np.ones(nt, dtype=bool)
+    first_issue = np.where(nb, np.maximum(offer, rated), s)
+    first_due = np.where(nb, s, s + RENEWAL_DUE_DAYS)
 
     amount = _cents(tx.amount)
     start = tx.kind.isin(["New Business", "Renewal"]).to_numpy()
@@ -88,8 +109,8 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     base = np.cumsum(n_inst) - n_inst
     I = np.repeat(np.arange(nt), n_inst)
     j = np.arange(len(I)) - base[I]
-    due = np.where(j == 0, s[I], cal.day_of(t.month0.to_numpy()[I] + j, pol.dom.to_numpy()[tp][I]))
-    issue = np.where(j == 0, np.maximum(offer[I], rated[I]), due - ISSUE_LEAD_DAYS)
+    due = np.where(j == 0, first_due[I], cal.day_of(t.month0.to_numpy()[I] + j, pol.dom.to_numpy()[tp][I]))
+    issue = np.where(j == 0, first_issue[I], due - ISSUE_LEAD_DAYS)
     lapse, back = _lapse(t)
     issue = np.where((issue >= lapse[I]) & (issue < back[I]), back[I], issue)     # none while the policy stands cancelled
     prem = w0[I] // n_inst[I]
@@ -223,10 +244,13 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     lp, rp = LATE_P, RETURNED_P
     p_late = np.clip(lp["base"] * np.exp(lp["stability"] * stab[it]), lp["low"], lp["high"])
     late = (u < p_late) & (method != "EFT")
-    late_days = 1 + np.minimum(np.floor(R.exponential(5.0, n)), MAX_DAYS_LATE - 1).astype(np.int64)
+    lateness = R.exponential(LATE_MEAN_DAYS, n)
+    late_days = 1 + np.minimum(np.floor(lateness), MAX_DAYS_LATE - 1).astype(np.int64)
     # a household paying in full never lets cover lapse: a late renewal payment arrives within the grace period,
-    # before a notice of cancellation would go out
-    late_days = np.where(ip == 0, np.minimum(late_days, NOTICE_DAYS["cancellation"] - 1), late_days)
+    # before a notice of cancellation would go out. How late follows the same falling distribution, cut at that last
+    # day (the same draw taken through the truncated distribution's quantiles), so payments thin out day by day to it
+    # rather than pile up on it
+    late_days = np.where(ip == 0, 1 + _truncated_days(lateness, NOTICE_DAYS["cancellation"] - 1), late_days)
     early = np.floor(v * np.minimum(np.maximum(idue - iissue, 0), 14) + 0.999).astype(np.int64).clip(0)
     paid = np.where(late, idue + late_days, idue - early)
     # a new customer pays the first bill when the policy is bound, between the quote and the effective date
@@ -338,8 +362,10 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
         pd.DataFrame(dict(term=ref.term, invoice=-1, day=ref.day, kind="Refund", method="Check", cents=-ref.cents))], ignore_index=True)
     rec = rec[rec.day <= V].sort_values(["day", "term", "invoice", "kind"], kind="stable").reset_index(drop=True)
     rec["receipt"] = np.arange(len(rec))
-    # a draft taken by the valuation date whose return has not yet come back looks paid on that date
-    in_flight = (inv.try_day != NO_DAY) & (inv.try_day <= V) & (inv.bounce_day > V) & (inv.status != "Canceled")
+    # a draft taken by the valuation date whose return has not yet come back looks paid on that date, a bill cancelled
+    # after the draft was taken included (a cancellation booked the next day, the valuation date: its refund follows)
+    drafted_first = inv.try_day.to_numpy() <= pc[inv.term.to_numpy()]
+    in_flight = (inv.try_day != NO_DAY) & (inv.try_day <= V) & (inv.bounce_day > V) & ((inv.status != "Canceled") | drafted_first)
     inv.loc[in_flight, "paid_day"] = inv.try_day[in_flight]
     inv.loc[in_flight, "total"] = inv.prem[in_flight] + inv.fee[in_flight]
     inv.loc[in_flight, "late_fee"], inv.loc[in_flight, "status"] = 0, "Paid"

@@ -92,7 +92,7 @@ def notes(tag: str, summary: dict, report: str, assets: dict[str, int], source: 
             f"[docs/limitations.md]({REPO_URL}/blob/{ref}/docs/limitations.md), which should be read before drawing "
             "conclusions from the data.", ""]
     if lr:
-        out += ["Loss ratio by accident year (the last year is partial and not yet fully reported):", "",
+        out += ["Loss ratio by accident year (valued at the valuation date: the latest years are not yet fully reported or settled):", "",
                 "| " + " | ".join(y for y, _ in lr) + " |", "|" + "---|" * len(lr), "| " + " | ".join(v for _, v in lr) + " |", ""]
     if freq:
         out += ["| Coverage | Claims per 100 car-years | Average paid claim |", "|---|---|---|"]

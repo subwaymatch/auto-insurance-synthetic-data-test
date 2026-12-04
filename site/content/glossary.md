@@ -36,7 +36,7 @@ Collision
 :   Coverage for damage to the insured’s own car from a crash, whoever caused it. In the data: `claim_feature.coverage_code` `COLL`.
 
 Combined ratio
-:   Losses, loss adjustment expenses and underwriting expenses as a share of earned premium. Below 100% means an underwriting profit. The Lakefront ledger can’t produce one: it has no underwriting expenses other than commission.
+:   Losses, loss adjustment expenses and underwriting expenses as a share of earned premium. Below 100% means an underwriting profit. In the data: a calendar year’s, from the general ledger (`gl_journal`), which books commission, general expenses and premium tax beside losses and adjustment expenses.
 
 Commission
 :   What an agent is paid for selling and renewing policies, as a percentage of the premium. In the data: `premium_transaction.commission_amount`, `agency_statement`.
@@ -75,7 +75,7 @@ Frequency
 :   Claims per unit of exposure, such as claims per 100 car-years.
 
 IBNR (incurred but not reported)
-:   Losses that have happened but haven’t been reported to the insurer yet, plus expected growth on known claims. Actuaries estimate it from development triangles. In the answer key: `unreported_claim`.
+:   Losses that have happened but haven’t been reported to the insurer yet, plus expected growth on known claims. Actuaries estimate it from development triangles. In the data: the company’s estimate at each month end, `ibnr_estimate`; in the answer key, the claims themselves: `unreported_claim`.
 
 Incurred loss
 :   Paid loss plus case reserves. *Net* incurred also deducts salvage and subrogation. In the data: a feature's `Loss` payments in `claim_payment` plus its case reserve; for net, less its `Salvage Recovery` and `Subrogation Recovery` rows.
@@ -87,7 +87,7 @@ Insurance score
 :   A score used in rating and underwriting that predicts insurance losses. It is usually based on credit information. In the data: `policy.insurance_score`.
 
 Loss adjustment expense (LAE)
-:   The cost of settling claims: DCC and adjusting and other expense (A&O) booked to claims, plus claims department overhead. In the data: the `Expense` rows of `claim_payment` (DCC and A&O by `transaction_type`).
+:   The cost of settling claims: DCC and adjusting and other expense (A&O) booked to claims, plus claims department overhead. In the data: the `Expense` rows of `claim_payment` (DCC and A&O by `transaction_type`), and the claims department’s salaries and benefits in the general ledger (`gl_journal`, account 5120).
 
 Loss ratio
 :   Losses as a share of earned premium. A *pure* loss ratio excludes LAE.

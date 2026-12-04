@@ -506,10 +506,12 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
     saw them when it underwrote the policy. They are people in addition to the rated drivers: a son or daughter of 16
     to 24 (in a household whose named insured is 36 to 62, each parent at least 18 at the birth), or another adult
     with a bad record. Each has a driver's columns (ids are local: 0, 1, ...; tables.with_excluded numbers them after
-    the rated drivers), joined when the policy's own drivers did, and stays for the life of the policy. Their draws
-    come from streams of their own, so the rest of the population is as it would be without them.
+    the rated drivers), listed when the exclusion was written (with the policy, or with the term in force when the
+    extract opens), and stays for the life of the policy. Their draws come from streams of their own, so the rest of
+    the population is as it would be without them.
     Returns (members, incidents); incidents hold only what was on the record by the day the policy was underwritten
-    (its quote day): the company orders no later record of someone it does not rate."""
+    (its quote day): the company orders no later record of someone it does not rate. Their accidents came from other
+    insurers' reports, so all are from before the member was listed here."""
     E, cal, z = C.EXCLUDED, ref.cal, ref.zips
     r, nr, ns = stream(cfg.seed, "excluded drivers" + tag), stream(cfg.seed, "excluded names" + tag), ref.names
     n = len(pol)
@@ -568,12 +570,11 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
         if not clash.any():
             break
         first_name[clash] = ns.first_name(nr, group[clash], male[clash], born[clash])
-    # joined when the policy's own drivers did: at its inception or on being licensed (a child) or of age (an adult)
-    # for a policy already renewing when the extract opens, on its first day for one written in it
-    inception = pol.inception_day.to_numpy()[idx]
-    adult = np.where(young, licensed, dob + int(18 * 365.25) + 1)
-    joined = np.minimum(np.maximum(np.maximum(inception, licensed), adult), rated_by)
-    added = np.where(renewing, joined, first)
+    # listed on the policy when the exclusion was written: for a policy already renewing when the extract opens, with
+    # the term in force that day, before it was rated (`rated_by`: the company keeps no earlier record of it, as of the
+    # policy's first writing); on its first day for one written in it. So the record the company saw then (below) is
+    # all from before the member was listed
+    added = np.where(renewing, rated_by, first)
     ex = pd.DataFrame(dict(
         pol=idx, role=role, age=age, drv=np.arange(m), ord=pol.n_drv.to_numpy()[idx], male=male, marital=marital, dob_day=dob,
         licensed_day=licensed, latent=latent, good_grades=False, school_end_day=school_end, employed=employed,
@@ -583,7 +584,9 @@ def excluded_members(cfg, ref, pol: pd.DataFrame, drv: pd.DataFrame, zt: pd.Data
     # adult was excluded for it: at least one major violation, convicted and on the record by then
     t0 = np.maximum(first - C.LOOKBACK_DAYS, licensed)
     hazard = zt.true_crash_hazard.to_numpy()[pol.zi.to_numpy()[idx]]
-    inc = [violations(ex, t0, quote, r, cal), prior_accidents(r, ex.assign(assigned=True), t0, quote, first, hazard, cal)]
+    # (an accident reached the record from another insurer's report, before the member was listed here)
+    inc = [violations(ex, t0, quote, r, cal),
+           prior_accidents(r, ex.assign(assigned=True), t0, np.minimum(quote, added), first, hazard, cal)]
     bad = np.flatnonzero(~young)
     for kind, mean, least, labels, probs in (("major", E["majors"], 1, C.MAJOR_VIOLATIONS, C.MAJOR_VIOLATION_P),
                                               ("minor", E["minors"], 0, C.MINOR_VIOLATIONS, C.MINOR_VIOLATION_P)):
@@ -654,13 +657,18 @@ def running_loans(r: np.random.Generator, ownership, years_on_sale, lease_runs=N
     out less than its term ago, and no earlier than the car's model year went on sale (`years_on_sale` ago); a lease
     began on a new car (config.LEASE_NEW_WITHIN_YEARS) and still has `lease_runs` years to run (by car; none if not
     given). Longer terms are likelier to be found still running, in proportion to the time they leave to be found in,
-    and the start is even over that time (config.LOAN_TERM_P, LEASE_TERM_P). Two draws per car, whatever it is."""
+    and the start is even over that time (config.LOAN_TERM_P, LEASE_TERM_P). A loan's term was written for the car's
+    age when it began: the mix cut to the longest lenders write at that age (loan_term_cap), so an older car's
+    running loan is a shorter one, begun when the car was younger (_running_loan_terms). Two draws per car, whatever
+    it is."""
     ownership, years_on_sale = np.asarray(ownership), np.asarray(years_on_sale, dtype=float)
     n = len(ownership)
     runs = np.zeros(n) if lease_runs is None else np.broadcast_to(np.asarray(lease_runs, dtype=float), (n,))
     u_term, u_at = r.random(n), r.random(n)
     months, elapsed = np.zeros(n, dtype=np.int64), np.zeros(n)
-    for kind, table, new_within in (("Financed", C.LOAN_TERM_P, None), ("Leased", C.LEASE_TERM_P, C.LEASE_NEW_WITHIN_YEARS)):
+    m = np.flatnonzero(ownership == "Financed")
+    months[m], elapsed[m] = _running_loan_terms(years_on_sale[m], u_term[m], u_at[m])
+    for kind, table, new_within in (("Leased", C.LEASE_TERM_P, C.LEASE_NEW_WITHIN_YEARS),):
         m = np.flatnonzero(ownership == kind)
         terms, share = np.array(list(table)), np.array(list(table.values()))
         age = years_on_sale[m][:, None]
@@ -683,7 +691,56 @@ def running_loans(r: np.random.Generator, ownership, years_on_sale, lease_runs=N
     return months, elapsed
 
 
-def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_start=None, loan_months=None) -> None:
+def _running_loan_terms(age, u_term, u_at) -> tuple[np.ndarray, np.ndarray]:
+    """For cars `age` years after their model year went on sale, each financed with a loan still running: the loan's
+    term (months) and how many years ago it began. A loan begun when the car was `a` years old has the term drawn
+    from config.LOAN_TERM_P cut to loan_term_cap(a), so a term's share is constant within each age band of
+    config.LOAN_MAX_TERM_BY_AGE. A loan of term T still running began less than T months ago (and not before the car
+    went on sale): the term is drawn in proportion to its share integrated over the ages it could have begun at, and
+    the age it began at from that share over those ages (exact over the bands; even within each)."""
+    age = np.asarray(age, dtype=float)
+    terms, share = np.array(list(C.LOAN_TERM_P)), np.array(list(C.LOAN_TERM_P.values()))
+    lo_age = np.array(list(C.LOAN_MAX_TERM_BY_AGE), dtype=float)
+    hi_age = np.r_[lo_age[1:], np.inf]
+    caps = np.array(list(C.LOAN_MAX_TERM_BY_AGE.values()))
+    # each band's term mix after the cap: a term above it is written at the cap instead
+    eff = np.zeros((len(caps), len(terms)))
+    for b, cap in enumerate(caps):
+        np.add.at(eff[b], np.searchsorted(terms, np.minimum(terms, cap)), share)
+    # the ages each term could have begun at, (age - T/12, age] within [0, age], against each band
+    a0 = np.maximum(age[:, None] - terms[None, :] / 12, 0.0)                              # (car, term)
+    a1 = np.maximum(age, 0.0)[:, None]
+    span = np.clip(np.minimum(a1[:, :, None], hi_age[None, None, :]) - np.maximum(a0[:, :, None], lo_age[None, None, :]),
+                   0.0, None)                                                             # (car, term, band)
+    mass = span * eff.T[None, :, :]
+    w = mass.sum(axis=2)
+    # (a car whose model year is not yet on sale: a loan begun today, on the longest term)
+    none = w.sum(axis=1) <= 0
+    w[none, -1] = 1.0
+    cum = np.cumsum(w, axis=1)
+    k = (u_term[:, None] * cum[:, -1:] > cum).sum(axis=1).clip(0, len(terms) - 1)
+    at = np.arange(len(age))
+    mk = mass[at, k]                                                                      # (car, band)
+    cm = np.cumsum(mk, axis=1)
+    target = u_at * cm[:, -1]
+    b = (target[:, None] >= cm).sum(axis=1).clip(0, len(caps) - 1)
+    before = np.where(b > 0, cm[at, np.maximum(b - 1, 0)], 0.0)
+    dens = np.maximum(eff[b, k], 1e-12)
+    began = np.minimum(np.maximum(a0[at, k], lo_age[b]) + (target - before) / dens, a1[:, 0])
+    # (kept two days inside its band, so the start rounded to a whole day is too)
+    began = np.maximum(np.minimum(began, hi_age[b] - 2 / 365.25), a0[at, k])
+    elapsed = np.where(none, 0.0, np.clip(age - began, 0.0, None))
+    return terms[k], elapsed
+
+
+def loan_term_cap(years) -> np.ndarray:
+    """The longest loan term (months) lenders write on a car `years` after its model year went on sale
+    (config.LOAN_MAX_TERM_BY_AGE)."""
+    ages, caps = np.array(list(C.LOAN_MAX_TERM_BY_AGE)), np.array(list(C.LOAN_MAX_TERM_BY_AGE.values()))
+    return caps[np.clip(np.searchsorted(ages, np.asarray(years, dtype=float), side="right") - 1, 0, len(caps) - 1)]
+
+
+def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_start=None, loan_months=None, new=None) -> None:
     """Gives each car what makes it one car and not just a model year, in place: the day it was first sold, its
     condition factor and its odometer (truth.car_factor values it with them), the loan or lease it was bought with
     (truth.loan_balance), and whether it carries gap cover. All the config parameters behind them are ASSUMED.
@@ -691,9 +748,14 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     `veh` holds the cars as insured (model year, price, ownership, true annual mileage, collision cover), with
     `added_day`, the day each joined the policy, and `bought_day`, the day the household bought it (the same day for
     a car bought while insured here). `loan_start` and `loan_months`: the loans and leases already running on cars
-    the household had before (running_loans); without them every loan or lease starts on `bought_day`. `score_z`:
-    the household's insurance score in standard deviations, per car, as a stand-in for its credit. The same draws
-    are made for every car, whatever it is, so the stream does not depend on the fleet's mix."""
+    the household had before (running_loans); without them every loan or lease starts on `bought_day`, on a term
+    drawn from config.LOAN_TERM_P cut to the longest lenders write on a car of its age (loan_term_cap). A loan
+    smaller than config.LOAN_MIN_AMOUNT is not written: the car was paid for in cash, and is owned outright
+    (`ownership` is set so). `new`: for cars bought during the simulation, whether each was bought new (first sold
+    the day the household bought it) or used (first sold before); without it, a car counts as bought new when its
+    first sale, drawn over the year after its model year went on sale, would come after the household bought it.
+    `score_z`: the household's insurance score in standard deviations, per car, as a stand-in for its credit. The
+    same draws are made for every car, whatever it is, so the stream does not depend on the fleet's mix."""
     n = len(veh)
     my, own = veh.model_year.to_numpy(), veh.ownership.to_numpy()
     added, bought = veh.added_day.to_numpy().astype(np.int64), veh.bought_day.to_numpy().astype(np.int64)
@@ -704,9 +766,14 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     start = np.where(financed, bought, truth.NO_LOAN) if loan_start is None else np.asarray(loan_start)
     on_sale = on_sale_day(cal, my)
     # first sold some time in the year after its model year went on sale, or the day this household bought it if
-    # that came first (it bought the car new); a lease starts on a new car
+    # that came first (it bought the car new); a lease starts on a new car. A car known to be bought new was first
+    # sold that day; one bought used, before it (in the year after its model year went on sale)
     new_lease = leased & (start - on_sale <= C.LEASE_NEW_WITHIN_YEARS * 365.25)
-    sold = np.where(new_lease, start, np.minimum(on_sale + np.floor(u_sold * 365).astype(np.int64), bought))
+    first_sale = on_sale + np.floor(u_sold * 365).astype(np.int64)
+    if new is not None:
+        new = np.asarray(new, dtype=bool)
+        first_sale = np.where(new, bought, on_sale + np.floor(u_sold * np.clip(bought - on_sale, 1, 365)).astype(np.int64))
+    sold = np.where(new_lease, start, np.minimum(first_sale, bought))
     sigma = C.CAR_CONDITION_SIGMA
     veh["condition"] = np.exp(sigma * z_cond - sigma ** 2 / 2)
     veh["service_day"] = sold
@@ -720,7 +787,9 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     # the loan or lease: its term, the amount (a loan from the car's value on the day it began, a lease from its price
     # new), the rate and (a lease) the residual value left owing at the end
     if loan_months is None:
-        months = np.where(leased, _pick(C.LEASE_TERM_P, u_term), np.where(financed, _pick(C.LOAN_TERM_P, u_term), 0))
+        # (a loan's term: the mix's, cut to the longest lenders write on a car of its age that day)
+        capped = np.minimum(_pick(C.LOAN_TERM_P, u_term), loan_term_cap((start - on_sale) / 365.25))
+        months = np.where(leased, _pick(C.LEASE_TERM_P, u_term), np.where(financed, capped, 0))
     else:
         months = np.asarray(loan_months)
     at = np.where(financed, start, added)
@@ -730,6 +799,10 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     A, L = C.LOAN_APR, C.LOAN_TO_VALUE
     apr = np.clip(np.where(new_then, A["new"], A["used"]) * np.exp(A["score"] * z + A["sigma"] * z_apr), A["low"], A["high"])
     ltv = np.clip(L["median"] * np.exp(L["score"] * z + L["sigma"] * z_ltv), L["low"], L["high"])
+    # no lender writes a loan this small: the car was paid for in cash
+    cash = financed & ~leased & (np.round(value * ltv) < C.LOAN_MIN_AMOUNT)
+    financed = financed & ~cash
+    veh["ownership"] = np.where(cash, "Owned", own)
     cost = C.LEASE_COST[0] + (C.LEASE_COST[1] - C.LEASE_COST[0]) * u_cost
     residual = pd.Series(months).map(C.LEASE_RESIDUAL).fillna(0.0).to_numpy()
     veh["loan_start"] = np.where(financed, start, truth.NO_LOAN)
@@ -892,11 +965,37 @@ def draw_lag(r: np.random.Generator, m: int, min_days: float, shape: float = 1.0
     return (min_days + np.floor(extra)).astype(int)
 
 
-def draw_vehicles(ref: Reference, r: np.random.Generator, pol_idx, year_frac, inc_rel, density, age_scale, age_shape) -> pd.DataFrame:
+def purchase_new(u, inc_rel) -> np.ndarray:
+    """Whether each car a household buys (a replacement, or a car added to its policy) is bought new, for uniform
+    draws u: about a quarter are, more often in richer households (config.NEW_PURCHASE)."""
+    N = C.NEW_PURCHASE
+    logit = np.log(N["p"] / (1 - N["p"])) + N["income"] * np.log(np.clip(np.asarray(inc_rel, dtype=float), 0.25, 5))
+    return np.asarray(u) < np.clip(1 / (1 + np.exp(-logit)), N["low"], N["high"])
+
+
+def new_model_year(cal, day, u) -> np.ndarray:
+    """The model year of a car bought new on `day`, for uniform draws u: the newest on sale (the next year's from
+    October 1, on_sale_day), or, in the weeks after it went on sale, the outgoing year still in dealers' stock: the
+    newest year's share rises from config.NEW_PURCHASE's `launch_share` on its on-sale day to all new sales
+    `all_by_days` later. Not clipped to the catalog (draw_vehicles does that)."""
+    N = C.NEW_PURCHASE
+    day = np.asarray(day, dtype=np.int64)
+    year = np.floor(cal.year_frac(day)).astype(int)
+    newest = np.where(day >= on_sale_day(cal, year + 1), year + 1, year)
+    since = day - on_sale_day(cal, newest)
+    share = np.clip(N["launch_share"] + (1 - N["launch_share"]) * since / N["all_by_days"], 0.0, 1.0)
+    return np.where(np.asarray(u) < share, newest, newest - 1)
+
+
+def draw_vehicles(ref: Reference, r: np.random.Generator, pol_idx, year_frac, inc_rel, density, age_scale, age_shape,
+                  bought_new=None, day=None, u_year=None) -> pd.DataFrame:
     """Pick a make, model and model year (a row of reference/vehicle_catalogue.csv) for each vehicle. Used for
     the starting fleet, added cars and replacements. The model year comes from the vehicle's age; the model is
     drawn among those sold that year, by popularity, tilted by income (luxury and electric models for richer
-    households, economy models for poorer ones) and by density (pickups where it is less dense)."""
+    households, economy models for poorer ones) and by density (pickups where it is less dense).
+    A car bought during the simulation can be bought new (`bought_new`, with the purchase `day` and a uniform draw
+    `u_year` each): its model year is the one sold new that day (new_model_year), up to the catalog's last; the age
+    drawn for it is not used. The draws from `r` are the same whether a car is new or used."""
     mdl, s = ref.models, ref.vehicle_sampler
     nv = len(pol_idx)
     scale = age_scale * np.clip(inc_rel, 0.3, 4) ** -0.35
@@ -911,6 +1010,8 @@ def draw_vehicles(ref: Reference, r: np.random.Generator, pol_idx, year_frac, in
         vage[redraw] = r.gamma(age_shape, scale[redraw])
         redraw[redraw] = (vage[redraw] > oldest[redraw]) | ~kept(vage[redraw], r.random(redraw.sum()))
     model_year = np.minimum(np.floor(year_frac - vage + 0.4), np.floor(year_frac)).astype(int)
+    if bought_new is not None:
+        model_year = np.where(bought_new, new_model_year(ref.cal, day, u_year), model_year)
     model_year = np.clip(model_year, s.first_year, s.last_year)
     yi = model_year - s.first_year
     segs = np.array(truth.SEGMENTS)
@@ -963,13 +1064,30 @@ def immobiliser_share(make, model, model_year) -> np.ndarray:
     return np.select([status == "std", status == "na"], [1.0, 0.0], C.KIA_HYUNDAI_OPTIONAL_SHARE)
 
 
-def draw_ownership(r: np.random.Generator, vehicle_age, acquired: bool = False) -> np.ndarray:
-    """How a car is held, by its age. A car the household has just acquired is leased only if (nearly) new; the
-    cars a household already has include leases a few years into their term."""
+def lease_running_share(years_on_sale) -> np.ndarray:
+    """The share of leases taken on new cars that are still running `years_on_sale` years after the cars' model year
+    went on sale: a lease begins evenly over the time the model year is sold new (config.LEASE_NEW_WITHIN_YEARS, or
+    the time so far) and runs its term (config.LEASE_TERM_P)."""
+    x = np.maximum(np.asarray(years_on_sale, dtype=float), 1e-9)[..., None]
+    sold_over = np.minimum(x, C.LEASE_NEW_WITHIN_YEARS)
+    term = np.array(list(C.LEASE_TERM_P)) / 12
+    still = np.clip((sold_over - np.maximum(x - term, 0.0)) / sold_over, 0.0, 1.0)     # began less than its term ago
+    return (still * np.array(list(C.LEASE_TERM_P.values()))).sum(axis=-1)
+
+
+def draw_ownership(r: np.random.Generator, vehicle_age, acquired: bool = False, new=None) -> np.ndarray:
+    """How a car is held, by its age. Of the cars a household already has, a share are leased: the share of new cars
+    leased (config.LEASE_SHARE_NEW) times the share of those leases still running at the car's age (a model year goes
+    on sale about a quarter of a year before its calendar year: lease_running_share), so leases a few years into
+    their term are among them. A car the household has just acquired is leased only if (nearly) new, or, when
+    whether it was bought new is known (`new`, a car bought during the simulation: purchase_new), only if it was, by
+    config.NEW_PURCHASE's `lease` share (its household not coming off a lease: simulate._purchases). One draw per car."""
     u = r.random(len(vehicle_age))
     p_fin = np.interp(vehicle_age, [0, 3, 6, 10, 15], [0.62, 0.55, 0.30, 0.08, 0.01])
-    p_lease = np.interp(vehicle_age, [0, 2, 3.5, 4], [0.22, 0.18, 0.04, 0.0])
-    if acquired:
+    p_lease = C.LEASE_SHARE_NEW * lease_running_share(np.asarray(vehicle_age, dtype=float) + 0.25)
+    if new is not None:
+        p_lease = np.where(np.asarray(new, dtype=bool), C.NEW_PURCHASE["lease"], 0.0)
+    elif acquired:
         p_lease = np.where(np.asarray(vehicle_age) <= 1.0, p_lease, 0.0)
     return np.where(u < p_lease, "Leased", np.where(u < p_lease + p_fin, "Financed", "Owned"))
 

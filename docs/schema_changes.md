@@ -656,3 +656,18 @@ page gives the SQL.
 | `catastrophe` | all | Ten real storms from NOAA's Storm Events Database replace the nine fictional events; `note` says so |
 | `claim` | `loss_date` | A few claims from accidents in late 2021 (open on 1 January 2022 or reported later) |
 | `vehicle_model_year` | `model_year` | 1981 to 2026 (was 1997 to 2026) |
+
+## Added after the realism audit of v1.1.17
+
+No table or column was added, renamed or removed. New values and accounts:
+
+### Changed values
+
+| Table | Column | Change |
+|---|---|---|
+| `customer_contact` | `purpose` | "Notice of Transfer" is new: a letter on the pre-renewal review, 65 to 79 days before the renewal, for a policy moved to another of the group's companies. A review that moves nothing leaves no row |
+| `claim_assignment` | `reason` | "Transferred" is new: the claim moved to the Casualty and Injury Unit when an injury feature opened, or to the Total Loss and Theft Unit when the car was found a total loss |
+| `claim` | `claim_office_id`, `adjuster_id` | The office and adjuster holding the claim at its close (or on the valuation date), after any transfer |
+| `gl_account` | all | 37 accounts (were 33): 1400 Investments in affiliates, 3010 Gross paid in and contributed surplus, 3020 Unrealized gains and losses on affiliates and 5120 Claims staff salaries and benefits are new |
+| `gl_journal` | `journal_type` | "Claims staff expenses" (`CS`), "Capital contribution" (`CC`) and "Change in carrying value of affiliates" (`AV`) are new |
+| `premium_transaction` | `processed_date` | A renewal is processed on its effective date (was its offer date) |

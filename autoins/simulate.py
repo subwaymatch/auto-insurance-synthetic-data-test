@@ -21,8 +21,11 @@ the same whatever happens later. Later events still count as later events: a cha
 offer and the effective date (a move, a car or driver added or gone) re-rates the pending renewal on
 the day of the change, as a policy system re-issues it (a revised offer: the term's rating date is
 that day and the offer date stays on the term), a cancellation ends the policy before it renews,
-and a household with no car left has nothing to renew. Every renewal evaluated is kept
-(Result.offers), renewed or not.
+and a household with no car left has nothing to renew. The customer's own changes at the renewal (another
+payment plan, other policies, limits, cover or deductibles, a use or mileage declared then) are made on the
+renewal date, and a renewal with any is rated that day (_changed_at_renewal); one taken as offered keeps the
+offer's rating. Either way the renewal is written and first billed on the renewal date (tables._transactions,
+billing.py). Every renewal evaluated is kept (Result.offers), renewed or not.
 
 Household changes. Households change during a term as well as at renewal: they move within the
 area, buy, sell and trade cars, add newly licensed teenagers and new spouses, and lose drivers who
@@ -83,6 +86,10 @@ class Result:
     # the first rows of renewals as written before a write-off was reported (_issued_before_known): not published,
     # superseded on the report day, but what an offer made before then saw
     issued_rows: pd.DataFrame = None
+    # every move to another of the group's companies decided on a pre-renewal review by the valuation date, whether or
+    # not the renewal then took effect (_renewal_review): the policy, the review day, the renewal date, the expiring
+    # term, and the company tier before and after
+    transfers: pd.DataFrame = None
 
 
 def offense(inc: pd.DataFrame) -> np.ndarray:
@@ -199,17 +206,19 @@ class Sim:
     R_umpd: np.random.Generator = None      # who buys uninsured motorist property damage cover on a car (_umpd)
     R_car: np.random.Generator = None       # the value, loan and gap cover of cars added during the simulation
     R_lease: np.random.Generator = None     # how each lease ends when it matures (_lease_ends)
+    R_buy: np.random.Generator = None       # whether a car bought is new or used, and its model year (_purchases)
     # Effective-dated histories, so a decision dated in the past sees the household as it stood then:
     assign: History = field(default_factory=History)    # car -> (rated driver, garaging ZIP), from the exposure rows
     marital: History = field(default_factory=History)   # driver -> married (1) or not
     ni: History = field(default_factory=History)        # policy -> named insured
     home: History = field(default_factory=History)      # policy -> homeowner (1) or renter
-    # the account, in two histories so that a change to one part never rewrites the other: the company's review on the
-    # offer day (insurance score or -1, company tier) and the household's own changes (pay plan, multi-policy), which
-    # a move after the offer can bring before the renewal takes effect
+    # the account, in two histories so that a change to one part never rewrites the other: the company's pre-renewal
+    # review on its review day (insurance score or -1, company tier) and the household's own changes (pay plan,
+    # multi-policy), which a move after the review or the offer can bring before the renewal takes effect
     account_score: History = field(default_factory=History)   # policy -> (insurance score or -1, company tier)
     account_plan: History = field(default_factory=History)    # policy -> (pay plan, multi-policy)
     R_review: np.random.Generator = None    # the account's changes at renewals and moves (_renewal_review, _account_changes)
+    R_review_day: np.random.Generator = None    # the day of each pre-renewal review (config.TRANSFER_REVIEW_LEAD_DAYS)
     n_rows: int = 0
     n_occ: int = 0
     pending: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))      # total-loss cars whose
@@ -222,6 +231,9 @@ class Sim:
     last_change: np.ndarray = None      # per policy: the latest day its drivers, cars or address changed
     name_changes: list = field(default_factory=list)   # (drv, day, old surname) when a named insured takes a spouse's
     mile_changes: list = field(default_factory=list)   # (car, day, old, new) true annual miles when a car's use changes
+    # (car, then each PHYSICAL_DAMAGE flag) the cover a kept wreck still had on the books when a renewal issued before
+    # its claim was reported was run without it (_issued_before_known), for the renewals after it (_salvage_at_renewal)
+    held_cover: list = field(default_factory=list)
     warm: "Warm" = None                 # the warm-up: losses before the start (see _warm_up)
 
 
@@ -326,7 +338,9 @@ def run(cfg: C.Config, ref, pop) -> Result:
     plan = rating.fit(cfg, ref, st, points0, acc0)
 
     sim = Sim(ref=ref, pop=pop, st=st, plan=plan, R=stream(cfg.seed, "simulate"),
-              dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail")), recs=recs,
+              dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail"),
+                                     stream(cfg.seed, "total loss valuation"), stream(cfg.seed, "injury claims presented")),
+              recs=recs,
               R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"),
               R_fault=stream(cfg.seed, "fault share"), R_repair=stream(cfg.seed, "repair days"),
               R_side=stream(cfg.seed, "roadside and excluded drivers"), R_umpd=stream(cfg.seed, "umpd changes"),
@@ -335,7 +349,9 @@ def run(cfg: C.Config, ref, pop) -> Result:
     if off > 0:
         wcal = refdata.load(replace(cfg, start=str(cal.start - np.timedelta64(off, "D")))).cal
         sim.warm = Warm(cal=wcal, off=off, R=stream(cfg.seed, "warm-up losses"),
-                        dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail")),
+                        dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail"),
+                                               stream(cfg.seed, "warm-up total loss valuation"),
+                                               stream(cfg.seed, "warm-up injury claims presented")),
                         R_fault=stream(cfg.seed, "warm-up fault share"), R_repair=stream(cfg.seed, "warm-up repair days"),
                         R_side=stream(cfg.seed, "warm-up roadside and excluded drivers"))
         sim.warm.dev.n_feat = 10 ** 9           # feature numbers apart from the extract's own
@@ -349,6 +365,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
     sim.ni.add(np.arange(n), OPENING, p["ni_drv"])
     sim.home.add(np.arange(n), OPENING, p["homeowner"])
     sim.R_review = stream(cfg.seed, "account")
+    sim.R_review_day = stream(cfg.seed, "pre-renewal review day")
+    sim.R_buy = stream(cfg.seed, "new or used purchases")
     p["score_level"] = p["score_z"].copy()               # the household's own level, which its score moves around
     _record_account(sim, np.arange(n), OPENING)
     R = sim.R
@@ -362,6 +380,10 @@ def run(cfg: C.Config, ref, pop) -> Result:
     void_term = np.zeros(n, dtype=bool)   # the policy's last term was a renewal issued after the policy had ended (voided)
     cancel_seen = np.full(n, -1)          # the day the company knew of the cancellation (a last-car one: the report)
     terms, rows, offers, offer_cars, nonrenew_term, nonrenew_reason, issued_rows = [], [], [], [], [], [], []
+    transfers = []
+    # the expiring term's lapse, if it was cancelled for non-payment (lapse_day) and reinstated (back_day): set by each
+    # pass for its term, read by the next pass's pre-renewal review
+    lapse_day, back_day = np.full(n, -1), np.full(n, -1)
     prev_rows, ending = None, (np.zeros(0, dtype=int), np.zeros(0, dtype=int))
     n_terms = k = 0
 
@@ -387,6 +409,18 @@ def run(cfg: C.Config, ref, pop) -> Result:
             # (a cancellation backdated to a write-off, known only once the claim is reported, does not stop the
             # offer the company sends before then: the offer records the cancellation as its outcome)
             P = np.flatnonzero(offer_due(active, last_cancel, cancel_seen, rate_day) & (last_term >= 0) & (rate_day <= V_DAY))
+            # Before the offer, the company's pre-renewal review (_renewal_review), on a business day 65 to 79 days
+            # before the renewal date (config.TRANSFER_REVIEW_LEAD_DAYS), so a move to another company is notified at
+            # least 60 days ahead. It reviews every policy in force that day as the company knew it, by the rule the
+            # offer uses (offer_due), whose review falls by the valuation date, its offer after it or not: a policy
+            # cancelled after the review is reviewed and not offered. One that stood cancelled for non-payment that day,
+            # reinstated later, is not reviewed: it renews in its company, on its score.
+            review_day = s_all - cal.weighted_lead(s_all, *C.TRANSFER_REVIEW_LEAD_DAYS,
+                                                   lambda d: cal.is_business(d).astype(float), sim.R_review_day.random(n))
+            lapsed = (lapse_day >= 0) & (lapse_day <= review_day) & (back_day > review_day)
+            Q = np.flatnonzero(offer_due(active, last_cancel, cancel_seen, review_day) & (last_term >= 0)
+                               & (review_day <= V_DAY) & ~lapsed)
+            transfers.append(_renewal_review(sim, Q, s_all, review_day, ty, tenure_years, last_term))
         if len(P) == 0:
             break
         change = np.zeros(n)
@@ -394,7 +428,6 @@ def run(cfg: C.Config, ref, pop) -> Result:
         if k == 0:
             _programme_offer(sim, P, k, s_all, rate_day, term_no)
         else:
-            _renewal_review(sim, P, s_all, rate_day, ty, tenure_years)
             P, off, cars = _renewals(sim, P, k, s_all, rate_day, tenure_years, ty, term_no, last_term, last_offer,
                                      last_cancel, prev_rows, change, cancel_seen, void_term)
             offers.append(off)
@@ -430,6 +463,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
         if k > 0:
             # the customer's own changes to the account take effect with the renewal, so the term is billed, and paid
             # or not, on the plan it chose: a non-payment and the instalment missed are drawn on the new plan
+            chosen = _chosen_terms(sim, elect)
             _account_changes(sim, elect, s_all, ty, change)
         p_nonpay = np.array([C.NONPAY_RATE[x] for x in C.PAY_PLANS])[p["pay_plan"][P]] * ty[P] \
             * np.clip(np.exp(-0.6 * p["score_z"][P]), 0.3, 4.0) * np.where(p["tier"][P] == 2, 1.6, 1.0) \
@@ -471,8 +505,9 @@ def run(cfg: C.Config, ref, pop) -> Result:
         x_pol[P] = np.minimum(np.where(cancelled, cday, e), cal.horizon)
 
         if k > 0:
-            _renewal_changes(sim, elect, s_all, ty, change)
+            _renewal_changes(sim, elect, s_all, ty, change, rate_day)
             _work_changes(sim, elect, s_all, ty)
+            chose = _changed_at_renewal(sim, elect, chosen)
         events = _events(_pending_arrivals(sim, renewing, s_all, x_pol), _schedule_events(sim, P, s_all, x_pol))
         _refresh_usage(sim)
         rated = _rerated(sim, rate_day, s_all, term_no)
@@ -484,6 +519,10 @@ def run(cfg: C.Config, ref, pop) -> Result:
             off["term"] = term_of_pol[op]
             off["revised_day"] = np.where(off.term.to_numpy() >= 0, np.where(rated[op] > off.offer_day.to_numpy(), rated[op], -1),
                                           off.revised_day.to_numpy())
+            # a renewal whose terms the customer changed at the renewal (_chosen_terms) is rated on the renewal date, the
+            # day those changes are made: its premium is not the one offered (or revised) before them, and it is written
+            # and first billed that day (one taken as offered keeps the offer's rating date)
+            rated = np.where(chose, s_all, rated)
         missed_inst = np.full(n, -1)
         missed_inst[P[(cancelled | reinstated) & (reason == 2)]] = missed[(cancelled | reinstated) & (reason == 2)]
         T = Term(s=s_all, e=e_all, x_pol=x_pol, cancel_day=cancel_day, cancel_reason=cancel_reason, rate_day=rated,
@@ -492,7 +531,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
         T.voided[P[voided]] = True
         T.cancel_known[P[voided]] = cancel_seen[P[voided]]
         if k > 0:
-            _issued_before_known(sim, T, P, _salvage_at_renewal(sim, T, P))
+            _issued_before_known(sim, T, P, _salvage_at_renewal(sim, T, P), prev_rows, last_term, chosen)
             # (a renewal voided before any change re-rated it was written exactly as offered: the offer rates the cars
             # as the expiring term's rows had them, a young driver's surcharge included)
             vo = off[np.isin(off.pol.to_numpy(), P[voided]) & (off.revised_day.to_numpy() < 0)]
@@ -529,6 +568,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
     terms["nonrenewal_reason"] = ""
     if nonrenew_term:
         terms.loc[np.concatenate(nonrenew_term), "nonrenewal_reason"] = np.concatenate(nonrenew_reason)
+    _settle_at_end(sim, terms)          # (a lease bought out before its policy ended leaves as bought)
     pop.veh = pd.DataFrame({c: st.v[c] for c in pop.veh.columns})     # now includes every vehicle ever insured
     for c in ("n_drv", "n_veh", "ni_drv", "zi", "homeowner", "bi_opt", "um_opt"):   # the policy as it stands at the end
         pop.pol[c] = st.p[c]
@@ -556,7 +596,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
                   offers=pd.concat(offers, ignore_index=True) if offers else no_offers,
                   offer_cars=pd.concat(offer_cars, ignore_index=True) if offer_cars else no_offers, sim=sim,
                   # (none: an empty table with the rows' own columns and types, so the two can be read together)
-                  issued_rows=pd.concat(issued_rows, ignore_index=True) if issued_rows else rows.iloc[:0].copy())
+                  issued_rows=pd.concat(issued_rows, ignore_index=True) if issued_rows else rows.iloc[:0].copy(),
+                  transfers=pd.concat(transfers, ignore_index=True) if transfers else _renewal_review_none())
 
 
 def revision_day(day, known_from, expires) -> np.ndarray:
@@ -587,11 +628,23 @@ def _salvage_at_renewal(sim: Sim, T: Term, P: np.ndarray) -> np.ndarray:
     renewal is written without that cover; reported after it took effect, but by the valuation date, the renewal is
     issued with it and adjusted back to its start on the report day
     (_issued_before_known, which this returns those cars for); not reported by then, the company does not know: the
-    car keeps its cover and, a wreck no one drives, has no further losses (as a car lost in a claim not yet reported)."""
+    car keeps its cover and, a wreck no one drives, has no further losses (as a car lost in a claim not yet reported).
+
+    A claim reported only after two renewals (six-month terms) leaves the first one running without the cover, though
+    the books still held it: the next renewal, rated before the report too, is issued with the cover the books held
+    (sim.held_cover, put back here) and adjusted back to its start on the report day as well."""
     v, V_DAY = sim.st.v, sim.ref.cal.valuation_day
     on = np.zeros(len(T.s), dtype=bool)
     on[P] = True
     vp = v["pol"]
+    held = getattr(sim, "held_cover", None)
+    if held:
+        h = pd.concat(held, ignore_index=True).drop_duplicates("car", keep="last")
+        car = h.car.to_numpy().astype(np.int64)
+        back = (on[vp[car]] & v["active"][car] & v["salvage_title"][car] & (v["salvage_day"][car] < T.s[vp[car]])
+                & (v["salvage_known"][car] > T.rate_day[vp[car]]) & (v["salvage_known"][car] <= V_DAY))
+        for c in PHYSICAL_DAMAGE:
+            v[c][car[back]] = h[c].to_numpy().astype(bool)[back]
     pd_on = np.zeros(len(vp), dtype=bool)
     for c in PHYSICAL_DAMAGE:
         pd_on |= v[c]
@@ -604,11 +657,114 @@ def _salvage_at_renewal(sim: Sim, T: Term, P: np.ndarray) -> np.ndarray:
     return cars[(known > T.rate_day[vp[cars]]) & (known <= V_DAY)]
 
 
-def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray = None) -> None:
+def _unbooked_changes(sim: Sim, T: Term, pols: np.ndarray, kept: np.ndarray, lost: np.ndarray, rows: pd.DataFrame = None,
+                      exp_term: np.ndarray = None) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
+    """For the renewals of `pols` issued before a write-off was reported (_issued_before_known): the cars on the policy
+    on the renewal date (`kept`) that the books did not yet hold on the term's rating day, and the cars they still held
+    then that had gone (other than the `lost` ones). The books are the expiring term's rows (`rows`, the term of each
+    policy `exp_term`) in force on the rating day as known that day (known_in_force; the day before the renewal for a
+    renewal rated on its first day): a change made after the write-off, in the period re-rated once it is reported,
+    reaches them only on the report day. A car joining with the renewal itself has no row in the expiring term and is
+    not touched. Returns (unbooked, unseen) car indices and the books (one row per car), or None without rows."""
+    none = np.zeros(0, dtype=np.int64)
+    if rows is None or exp_term is None or len(rows) == 0 or len(pols) == 0:
+        return none, none, None
+    v = sim.st.v
+    vp = v["pol"]
+    r = rows[np.isin(rows.pol.to_numpy(), pols)]
+    r = r[r.term.to_numpy() == exp_term[r.pol.to_numpy()]]
+    if len(r) == 0:
+        return none, none, None
+    day = np.minimum(T.rate_day, T.s - 1)                  # (by policy)
+    rp = r.pol.to_numpy()
+    books = r[known_in_force(r, day[rp])].sort_values("rated_on", kind="stable").drop_duplicates("veh", keep="last")
+    on_books = np.unique(books.veh.to_numpy())
+    in_term = np.unique(r.veh.to_numpy())
+    # a car on the policy by that day that the books did not hold, and one gone by then that they still did (a car
+    # written off and reported by the rating day was known gone, whatever the rows of the day before show)
+    unbooked = kept[np.isin(kept, in_term) & ~np.isin(kept, on_books) & (v["added_day"][kept] <= day[vp[kept]])]
+    wreck = np.isin(v["removal_reason"], [REMOVAL_REASONS.index("Total Loss"), REMOVAL_REASONS.index("Destroyed or Stolen")])
+    known_gone = wreck & (v["removal_known"] >= 0) & (v["removal_known"] <= T.rate_day[vp])
+    c = on_books[~np.isin(on_books, kept) & ~np.isin(on_books, lost)]
+    unseen = c[~v["active"][c] & (v["removed_day"][c] >= 0) & (v["removed_day"][c] <= day[vp[c]]) & ~known_gone[c]]
+    return unbooked.astype(np.int64), unseen.astype(np.int64), books
+
+
+def _as_booked(sim: Sim, T: Term, V: np.ndarray, books: pd.DataFrame = None, chosen: tuple = None) -> tuple[dict, dict]:
+    """The household and cover (rating.codes, rating.limit_factors) that cars V of renewals issued before a loss was
+    reported (_issued_before_known) are written with: each car as the books held it on the renewal's rating day, its
+    expiring term's row then (`books`, from _unbooked_changes: its driver, the address, its use and mileage, its cover
+    and deductibles, the policy's limits), not as the live state now has it after losses the company has not heard of
+    (a loan the total loss paid off and the gap cover with it, a spare taken over as a main car, a kept wreck's cover
+    run without it). What the company did learn by the renewal comes from the policy as it now stands: a car joining
+    with the renewal, the household's own changes at it (against `chosen`, its terms before them: _chosen_terms), and
+    a kept wreck's cover dropped once its loss was known (_salvage_at_renewal). The multi-car discount follows the
+    books, or the cars written when one joins with the renewal; the occasional youthful operator surcharge is judged
+    on the renewal date from the drivers listed on the books' day, as an offer's is (_occasional_youthful)."""
+    v, p, drv = sim.st.v, sim.st.p, sim.pop.drv
+    n = len(p["zi"])
+    pol = v["pol"][V]
+    d = v["primary_drv"][V]
+    house = {"drv": d.astype(np.int64), "zi": np.asarray(v["zi"][V]).copy(),
+             "married": (drv.marital.to_numpy()[d] == "M").astype(int), "homeowner": p["homeowner"][pol].astype(int),
+             "reported_miles": v["reported_miles"][V].astype(float), "use": v["use"][V].astype(object)}
+    cover = {k: np.asarray(p[k][pol]).copy() for k in ("bi_opt", "um_opt", "med_opt")}
+    cover.update({k: np.asarray(v[k][V]).copy() for k in ("has_coll", "coll_ded_opt", "has_comp", "comp_ded_opt", "full_glass",
+                                                         "has_rent", "rent_opt", "has_tow", "has_umpd", "has_gap")})
+    on = np.zeros(len(V), dtype=bool)
+    multi = np.zeros(len(V), dtype=int)
+    if books is not None and len(books):
+        b = books.set_index("veh")
+        on = np.isin(V, b.index.to_numpy())
+        rb = b.loc[V[on]]
+        for k in ("drv", "zi", "married", "homeowner", "reported_miles", "use"):
+            house[k][on] = rb[k].to_numpy()
+        bc = _cover_of_rows(rb)
+        for k in cover:
+            cover[k][on] = bc[k]
+        multi[on] = rb["multi_car"].to_numpy().astype(int)
+    # what the company learned by the renewal: the household's own changes at it, and a kept wreck's cover dropped
+    if chosen is not None:
+        cars0, car0, pol0 = chosen
+        _, car1, pol1 = _chosen_terms(sim, np.zeros(n, dtype=bool), cars0)
+        j = pd.Index(cars0).get_indexer(V)
+        at = j >= 0
+        fields = {"coll": ("has_coll", "coll_ded_opt"), "comp": ("has_comp", "comp_ded_opt"), "glass": ("full_glass",),
+                  "rent": ("has_rent", "rent_opt"), "tow": ("has_tow",), "umpd": ("has_umpd",), "gap": ("has_gap",),
+                  "miles": ("reported_miles",), "use": ("use",)}
+        for c, keys in fields.items():
+            now = np.zeros(len(V), dtype=bool)
+            now[at] = car0[c][j[at]] != car1[c][j[at]]
+            for k in keys:
+                (house if k in house else cover)[k][now] = v[k][V[now]]
+        for c in ("bi_opt", "um_opt", "med_opt"):
+            now = pol0[c][pol] != pol1[c][pol]
+            cover[c][now] = p[c][pol[now]]
+    # (a car joining with the renewal: the cars written decide the multi-car discount)
+    joins = np.bincount(pol, ~on, n) > 0
+    n_cars = np.bincount(pol, minlength=n)
+    house["multi_car"] = np.where(joins[pol], (n_cars[pol] > 1).astype(int), multi)
+    pols = np.unique(pol)
+    i_of = np.full(n, -1)
+    i_of[pols] = np.arange(len(pols))
+    day = np.minimum(T.rate_day, T.s - 1)[pols]
+    house["occasional_youthful"] = _occasional_youthful(sim, i_of, day, T.s[pols], i_of[pol], V, house["drv"])
+    return house, cover
+
+
+def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray = None, rows: pd.DataFrame = None,
+                         exp_term: np.ndarray = None, chosen: tuple = None) -> None:
     """A renewal is issued from the policy as the company knew it on the term's rating day. A car written off before
     the renewal took effect whose claim is reported only after that day (by the valuation date) was still on the
     policy as far as the company knew: the renewal is written with it, and with the other cars as they then stood
-    (the drivers assigned to them, their multi-car discount), and billed for that. So is a car its owner kept after a
+    (the drivers assigned to them, their multi-car discount), and billed for that. The expiring term is re-rated from
+    the day after the loss only once the claim is reported, and a change it went through after the loss (another car
+    replaced, say) is on the books only from then (its rows are rated on the report day, and its endorsement booked
+    then): until then the books still held the car it replaced, and not the new one. So the cars written are the
+    expiring term's (`rows`, by policy `exp_term`) in force on the rating day as known that day (known_in_force,
+    the snapshot its offer was made from), as well as any that join the policy with the renewal, and each is written as
+    those rows hold it (_as_booked: its cover, deductibles, use and mileage, its driver), with the household's own
+    changes at the renewal (`chosen`, its terms before them). So is a car its owner kept after a
     total loss reported after that day (`salvage`, from _salvage_at_renewal), with its physical damage cover. Once
     the claim is reported, the term is re-rated back to its start without the lost car, or without the kept car's
     physical damage cover: its rows (which hold no lost car, so it has no exposure after the loss) are rated on the
@@ -617,7 +773,7 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray =
     its last car written off, reported after the renewal date) has no rows: the cancellation from its first day returns
     the premium written instead. Sets T.issued (the full-term premium as written), T.adjust_day, T.adjust_reason
     and T.rate_from for those policies, and T.issued_rows."""
-    st, v, drv = sim.st, sim.st.v, sim.pop.drv
+    v = sim.st.v
     n = len(T.s)
     on = np.zeros(n, dtype=bool)
     on[P] = True
@@ -632,40 +788,39 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray =
     mine = np.zeros(n, dtype=bool)
     mine[pols] = True
     kept = np.flatnonzero(mine[vp] & v["active"] & (v["added_day"] <= T.s[vp]))
-    # the policy as issued: the lost cars back on it, their drivers counted as having a car (and the kept wrecks still
-    # with their physical damage cover)
-    saved = v["active"][lost].copy(), v["removed_day"][lost].copy()
-    assigned = drv.assigned.to_numpy().copy()
-    v["active"][lost], v["removed_day"][lost] = True, -1
-    with_car = assigned.copy()
-    with_car[v["primary_drv"][lost[~v["extra_vehicle"][lost]]]] = True
-    drv["assigned"] = with_car
-    try:
-        V = np.r_[kept, lost]
-        p_ = vp[V]
-        s = T.s[p_]
-        points, _, acc = sim.recs.for_rows(v["primary_drv"][V], s, T.rate_day[p_])
-        prem, cd, _ = _premium(sim, V, s, s, points, acc, T.tenure[p_], T.ty[p_])
-        p = st.p
-        # the term's first rows as written (superseded at once, from its first day, once the report came): what an
-        # offer made before the report saw (evaluate_offers), never published. A voided renewal's run, as far as the
-        # company knew, until the report
-        T.issued_rows = pd.DataFrame(dict(
-            term=T.term_of_pol[p_], pol=p_, veh=V, drv=v["primary_drv"][V], s=s, x=s,
-            gone_known=np.where(T.voided[p_], T.cancel_known[p_], -1), rated_on=T.rate_day[p_],
-            issued=True,
-            zi=v["zi"][V], married=cd["married"], homeowner=cd["homeowner"], multi_car=cd["multi_car"],
-            occasional_youthful=cd["occasional_youthful"], reported_miles=v["reported_miles"][V], use=v["use"][V],
-            bi_opt=p["bi_opt"][p_], um_opt=p["um_opt"][p_], med_opt=p["med_opt"][p_],
-            coll_ded=np.where(v["has_coll"][V], np.array(C.COLL_DEDUCTIBLES)[v["coll_ded_opt"][V]], 0),
-            comp_ded=np.where(v["has_comp"][V], np.array(C.COMP_DEDUCTIBLES)[v["comp_ded_opt"][V]], 0),
-            full_glass=v["full_glass"][V], rent_opt=np.where(v["has_rent"][V], v["rent_opt"][V], -1), has_tow=v["has_tow"][V],
-            has_umpd=v["has_umpd"][V] & ~v["has_coll"][V], has_gap=v["has_gap"][V],
-            **{f"prem_{c}": prem[c] for c in C.COVERAGES}))
-    finally:
-        v["active"][lost], v["removed_day"][lost] = saved
-        drv["assigned"] = assigned
-    # the renewal as it runs: the kept wrecks without physical damage cover
+    # the cars on the books on the rating day: a car that came in a change the books learned of only from the report
+    # is not on the renewal as issued (unbooked), and the car it replaced, or any other gone in such a change, still is
+    # (unseen). The day is the one before the renewal for one rated on its first day (the expiring term ends then)
+    unbooked, unseen, books = _unbooked_changes(sim, T, pols, kept, lost, rows, exp_term)
+    kept = np.setdiff1d(kept, unbooked)
+    # the policy as issued: the cars on the books (the lost cars back on it, with their drivers, and the kept wrecks still
+    # with their physical damage cover) each as the books held it, rated on the renewal date with the records known on
+    # the rating day
+    V = np.r_[kept, lost, unseen]
+    p_ = vp[V]
+    s = T.s[p_]
+    house, cover = _as_booked(sim, T, V, books, chosen)
+    points, _, acc = sim.recs.for_rows(house["drv"], s, T.rate_day[p_])
+    prem, cd, _ = _premium(sim, V, s, s, points, acc, T.tenure[p_], T.ty[p_], household=house, cover=cover)
+    # the term's first rows as written (superseded at once, from its first day, once the report came): what an offer
+    # made before the report saw (evaluate_offers), never published. A voided renewal's run, as far as the company
+    # knew, until the report
+    T.issued_rows = pd.DataFrame(dict(
+        term=T.term_of_pol[p_], pol=p_, veh=V, drv=house["drv"], s=s, x=s,
+        gone_known=np.where(T.voided[p_], T.cancel_known[p_], -1), rated_on=T.rate_day[p_],
+        issued=True,
+        zi=house["zi"], married=cd["married"], homeowner=cd["homeowner"], multi_car=cd["multi_car"],
+        occasional_youthful=cd["occasional_youthful"], reported_miles=house["reported_miles"], use=house["use"],
+        bi_opt=cover["bi_opt"], um_opt=cover["um_opt"], med_opt=cover["med_opt"],
+        coll_ded=np.where(cover["has_coll"], np.array(C.COLL_DEDUCTIBLES)[cover["coll_ded_opt"]], 0),
+        comp_ded=np.where(cover["has_comp"], np.array(C.COMP_DEDUCTIBLES)[cover["comp_ded_opt"]], 0),
+        full_glass=cover["full_glass"], rent_opt=np.where(cover["has_rent"], cover["rent_opt"], -1), has_tow=cover["has_tow"],
+        has_umpd=cover["has_umpd"] & ~cover["has_coll"], has_gap=cover["has_gap"],
+        **{f"prem_{c}": prem[c] for c in C.COVERAGES}))
+    # the renewal as it runs: the kept wrecks without physical damage cover (what the books held is kept for a renewal
+    # after it, made before the report too: _salvage_at_renewal)
+    if getattr(sim, "held_cover", None) is not None and len(salvage):
+        sim.held_cover.append(pd.DataFrame({"car": salvage.astype(np.int64), **{c: v[c][salvage].copy() for c in PHYSICAL_DAMAGE}}))
     for c in PHYSICAL_DAMAGE:
         v[c][salvage] = False
     T.issued[pols] = np.bincount(p_, sum(prem.values()), n)[pols]
@@ -1296,10 +1451,11 @@ def _rerated(sim: Sim, offer_day: np.ndarray, s_all: np.ndarray, term_no: np.nda
     return np.where(late, last, offer_day)
 
 
-def _premium(sim, V, day, eff, points, acc, tenure_years, term_years):
-    """Full-term premium for vehicles V rated as of `day` on a term effective on `eff` (whose filed rates apply)."""
-    cd = rating.codes(sim.st, sim.ref.cal, V, day, points, acc, tenure_years)
-    lim, level = rating.limit_factors(sim.st, V), sim.ref.cal.rate_level_at(eff)
+def _premium(sim, V, day, eff, points, acc, tenure_years, term_years, household: dict = None, cover: dict = None):
+    """Full-term premium for vehicles V rated as of `day` on a term effective on `eff` (whose filed rates apply): the
+    policy as it now stands, or the household and cover given (rating.codes, rating.limit_factors)."""
+    cd = rating.codes(sim.st, sim.ref.cal, V, day, points, acc, tenure_years, household=household)
+    lim, level = rating.limit_factors(sim.st, V, cover), sim.ref.cal.rate_level_at(eff)
     prem = rating.premium(sim.plan, cd, lim, level, term_years)
     fair = rating.premium(sim.plan, cd, lim, level, term_years, table="indicated")
     keep = 1 - sim.st.v["tele_disc"][V]
@@ -1598,6 +1754,46 @@ def known_in_force(r: pd.DataFrame, day: np.ndarray) -> np.ndarray:
     return (s <= day) & (rated <= day) & ((x > day) | (end_known > day))
 
 
+def _occasional_youthful(sim: Sim, i_of: np.ndarray, offer_day: np.ndarray, eff: np.ndarray, i: np.ndarray, V: np.ndarray,
+                         dr: np.ndarray) -> np.ndarray:
+    """The occasional youthful operator surcharge on each car offered (V, of offer i, rated driver dr), judged as
+    rating.codes judges a written renewal, on the renewal date: a driver listed on the policy on the offer day (added
+    by then, not yet gone) with no car of their own among those offered, and under 25 on the renewal date, puts it on
+    the policy's least valuable car offered (the highest rank). The expiring term's rows carry the flag as it stood
+    when they were rated; a driver who turns 25 by the renewal date no longer brings it. `i_of` maps a policy to its
+    offer (or -1); offer_day and eff are aligned with the offers."""
+    drv, v = sim.pop.drv, sim.st.v
+    m = len(offer_day)
+    k = i_of[drv.pol.to_numpy()]
+    on = k >= 0
+    k0 = np.maximum(k, 0)
+    od = offer_day[k0]
+    added, removed = drv.added_day.to_numpy(), drv.removed_day.to_numpy()
+    listed = on & (added <= od) & ((removed < 0) | (removed > od))
+    own = np.zeros(len(drv), dtype=bool)
+    own[dr] = True                                      # the rated driver of a car offered has a car of their own
+    young = listed & ~own & (sim.ref.cal.age(eff[k0], drv.dob_day.to_numpy()) < 25)
+    has_young = np.bincount(k[young], minlength=m) > 0
+    rank = v["rank"][V]
+    top = np.full(m, np.iinfo(np.int64).min)
+    np.maximum.at(top, i, rank)
+    return (has_young[i] & (rank == top[i])).astype(int)
+
+
+def _cover_of_rows(r: pd.DataFrame) -> dict:
+    """The cover of exposure rows `r` in rating.limit_factors' terms (limits, and each car's cover and deductibles as
+    the rows record them: a deductible amount, 0 without the cover; a rental option, -1 without it)."""
+    coll, comp, rent = r.coll_ded.to_numpy(), r.comp_ded.to_numpy(), r.rent_opt.to_numpy()
+    cover = {c: r[c].to_numpy() for c in ("bi_opt", "um_opt", "med_opt")}
+    cover.update(has_coll=coll > 0, coll_ded_opt=np.searchsorted(C.COLL_DEDUCTIBLES, coll).clip(0, len(C.COLL_DEDUCTIBLES) - 1),
+                 has_comp=comp > 0, comp_ded_opt=np.searchsorted(C.COMP_DEDUCTIBLES, comp).clip(0, len(C.COMP_DEDUCTIBLES) - 1),
+                 full_glass=r.full_glass.to_numpy().astype(bool), has_rent=rent >= 0, rent_opt=rent.clip(0),
+                 has_tow=r.has_tow.to_numpy().astype(bool),
+                 has_umpd=r.has_umpd.to_numpy().astype(bool) if "has_umpd" in r else np.zeros(len(r), dtype=bool),
+                 has_gap=r.has_gap.to_numpy().astype(bool) if "has_gap" in r else np.zeros(len(r), dtype=bool))
+    return cover
+
+
 def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_years, term_years, ni_age, rows: pd.DataFrame,
                     tele_disc: np.ndarray) -> tuple[dict, pd.DataFrame]:
     """The renewal each policy in `pols` is offered on its offer day for the term effective `eff`, from the policy as
@@ -1605,6 +1801,8 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     the address and the coverage in force), the incidents known by then and the claims reported by then (since the
     previous offer, `since`). Nothing dated later is used, so the offer is the same whatever the rest of the
     expiring term brings: a car written off before the offer but reported after it is still on it (known_in_force).
+    What the rating plan judges on the renewal date is judged on it, as for the term written: ages and classes, and
+    the occasional youthful operator surcharge (_occasional_youthful, from the drivers listed on the offer day).
     Also the customer's propensity to accept it (the logit of the renewal model).
 
     rows: exposure rows holding the expiring terms' (any superset). tele_disc: each car's telematics discount
@@ -1623,22 +1821,15 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     r, i = r[snap], i[snap]
     V, dr, e_ = r.veh.to_numpy(), r.drv.to_numpy(), eff[i]
     points, _, acc = sim.recs.for_rows(dr, e_, offer_day[i])
-    house = {"drv": dr, **{c: r[c].to_numpy() for c in ("married", "zi", "homeowner", "multi_car", "occasional_youthful",
-                                                         "reported_miles", "use")}}
-    # the account as it stood on the offer day (the score and the company the review just settled, the plan and the
-    # other policies the household then had)
+    house = {"drv": dr, **{c: r[c].to_numpy() for c in ("married", "zi", "homeowner", "multi_car", "reported_miles", "use")}}
+    house["occasional_youthful"] = _occasional_youthful(sim, i_of, offer_day, eff, i, V, dr)
+    # the account as it stood on the offer day (the score and the company the pre-renewal review settled, the plan and
+    # the other policies the household then had)
     score_then, tier_then = sim.account_score.at(pols, offer_day)
     plan_then, multi_then = sim.account_plan.at(pols, offer_day)
     house.update(insurance_score=np.where(score_then < 0, np.nan, score_then)[i], tier=tier_then[i], pay_plan=plan_then[i],
                  multi_policy=multi_then[i])
-    coll, comp, rent = r.coll_ded.to_numpy(), r.comp_ded.to_numpy(), r.rent_opt.to_numpy()
-    cover = {c: r[c].to_numpy() for c in ("bi_opt", "um_opt", "med_opt")}
-    cover.update(has_coll=coll > 0, coll_ded_opt=np.searchsorted(C.COLL_DEDUCTIBLES, coll).clip(0, len(C.COLL_DEDUCTIBLES) - 1),
-                 has_comp=comp > 0, comp_ded_opt=np.searchsorted(C.COMP_DEDUCTIBLES, comp).clip(0, len(C.COMP_DEDUCTIBLES) - 1),
-                 full_glass=r.full_glass.to_numpy().astype(bool), has_rent=rent >= 0, rent_opt=rent.clip(0),
-                 has_tow=r.has_tow.to_numpy().astype(bool),
-                 has_umpd=r.has_umpd.to_numpy().astype(bool) if "has_umpd" in r else np.zeros(len(r), dtype=bool),
-                 has_gap=r.has_gap.to_numpy().astype(bool) if "has_gap" in r else np.zeros(len(r), dtype=bool))
+    cover = _cover_of_rows(r)
     # a car its owner kept after a total loss before the renewal, known by the offer day (the claim reported by then), is
     # on a salvage title: the renewal is offered without its physical damage cover, as it will be written
     # (_salvage_at_renewal)
@@ -1989,6 +2180,22 @@ def _settle_buyouts(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
     _record_buyouts(sim, cars[due])
 
 
+def _settle_at_end(sim: Sim, terms: pd.DataFrame) -> None:
+    """Cars on a policy that ended (cancelled, or not renewed) whose lease was bought out by its last day: the buyout
+    is recorded as the policy ends (the car's latest status owned, or financed), as for a car that leaves the policy
+    itself (_settle_buyouts), rather than waiting for a renewal that will not come. `terms`: every term simulated
+    (pol, s, e, cancel_day, nonrenewal_reason); a policy's last day is its last term's cancellation, or that term's
+    end if it was not renewed. Only a policy ended by the valuation date: one still in force then shows the lease."""
+    v = sim.st.v
+    last = terms.sort_values(["pol", "s"], kind="stable").groupby("pol").tail(1)
+    cancel, e = last.cancel_day.to_numpy(), last.e.to_numpy()
+    end = np.where(cancel >= 0, cancel, np.where(last.nonrenewal_reason.to_numpy() != "", e, -1))
+    ended = np.full(len(sim.st.p["zi"]), -1, dtype=np.int64)
+    ended[last.pol.to_numpy()] = np.where((end >= 0) & (end <= sim.ref.cal.valuation_day), end, -1)
+    cars = np.flatnonzero(v["active"] & (ended[v["pol"]] >= 0))
+    _settle_buyouts(sim, cars, ended[v["pol"][cars]])
+
+
 def _handed_back(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
     """Leased cars leaving the policy on `day` (traded in or sold) go back to the lessor that day: before the lease's
     end (an early return) or at it, or after it at the end of an extension. A car already bought out is the
@@ -2333,13 +2540,16 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
     zi = p["zi"][pol]
     density = ref.zips.population_density_sqmi.to_numpy()[zi]
     in_city = (ref.zips.region.to_numpy() == "City of Chicago")[zi]
+    # bought new or used (_purchases); a used one is as old as the cars households already have
+    bought_new, u_year, _ = _purchases(sim, pol, np.zeros(len(pol), dtype=bool))
     new = population.draw_vehicles(ref, R, pol, cal.year_frac(day), p["inc_rel"][pol], density,
-                                   age_scale=C.FLEET_AGE["scale"], age_shape=C.FLEET_AGE["shape"])
+                                   age_scale=C.FLEET_AGE["scale"], age_shape=C.FLEET_AGE["shape"],
+                                   bought_new=bought_new, day=day, u_year=u_year)
     new["true_miles"], new["reported_miles"], new["use"] = population.draw_mileage(
         R, drv.commute_miles.to_numpy()[primary], (day - dob[primary]) / 365.25, drv.employed.to_numpy()[primary], extra, in_city)
     new["parking"] = population.draw_parking(R, density, p["homeowner"][pol].astype(bool))
     vage = (cal.year_frac(day) - new.model_year.to_numpy()).clip(0)
-    new["ownership"] = population.draw_ownership(R, vage, acquired=True)       # (bought now: a lease only on a new car)
+    new["ownership"] = population.draw_ownership(R, vage, acquired=True, new=bought_new)   # (a lease only on a new car)
     p_full = population.full_coverage_probability(vage, p["inc_rel"][pol], p["score_z"][pol], p["tier"][pol])
     new["has_coll"] = (new.ownership.to_numpy() != "Owned") | (R.random(len(pol)) < p_full)
     new["has_comp"] = new.has_coll | (R.random(len(pol)) < C.P_COMP_ONLY)
@@ -2348,7 +2558,7 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
     new["has_umpd"] = _umpd(sim, new.has_coll.to_numpy())
     new["coll_ded_opt"], new["comp_ded_opt"] = population.draw_deductibles(R, p["inc_rel"][pol], p["score_z"][pol])
     new["added_day"] = new["bought_day"] = day
-    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol])
+    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol], new=bought_new)
     _affordable(new, day, cal)
     # ranks are never reused: a car written off keeps its rank for the replacement on its way
     last_rank = np.full(len(p["zi"]), -1)
@@ -2441,22 +2651,26 @@ def _miles_then(sim: Sim, car, s, e) -> np.ndarray:
     return total / span
 
 
-def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndarray, change: np.ndarray) -> None:
+def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndarray, change: np.ndarray,
+                     offer_day: np.ndarray) -> None:
     """The customers' coverage changes at renewal: loans are paid off, older owned cars drop collision, and after a
     large increase some customers raise their deductibles. (A car on a salvage title is not among them: it loses its
-    physical damage cover once the company knows of it, _salvage_at_renewal.)"""
+    physical damage cover once the company knows of it, _salvage_at_renewal.) A loan's last installment or a lease's
+    buyout is recorded with the renewal only if it came by the renewal's offer day (`offer_day`, per policy: the day
+    its terms were first rated), so no row rated before it reflects it; one after is recorded at the next renewal, or
+    when the car or the policy leaves (_settle_buyouts, _settle_at_end)."""
     st, R, cal = sim.st, sim.R, sim.ref.cal
     v = st.v
     idx = np.flatnonzero(v["active"] & renewing[v["pol"]] & ~v["salvage_title"])
     pol = v["pol"][idx]
-    # a loan is paid off with its last instalment (recorded at the first renewal on or after it), and a few are paid
-    # early; the lender's interest ends, and with it gap cover, which only a loan or lease needs
+    # a loan is paid off with its last installment (recorded at the first renewal offered on or after it), and a few are
+    # paid early; the lender's interest ends, and with it gap cover, which only a loan or lease needs
     early = R.random(len(idx)) < 1 - np.exp(-ty[pol] * C.EARLY_PAYOFF_RATE)
-    paid_off = idx[(v["ownership"][idx] == "Financed") & ((v["loan_end"][idx] <= s_all[pol]) | early)]
+    paid_off = idx[(v["ownership"][idx] == "Financed") & ((v["loan_end"][idx] <= offer_day[pol]) | early)]
     v["ownership"][paid_off] = "Owned"
     v["has_gap"][paid_off] = False
-    # a lease bought out by the renewal is recorded with it: owned, or financed with the loan taken to buy it
-    _record_buyouts(sim, idx[(v["ownership"][idx] == "Leased") & (v["lease_until"][idx] <= s_all[pol])
+    # a lease bought out by the renewal's offer is recorded with it: owned, or financed with the loan taken to buy it
+    _record_buyouts(sim, idx[(v["ownership"][idx] == "Leased") & (v["lease_until"][idx] <= offer_day[pol])
                              & np.isin(v["lease_end"][idx], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN])])
     age = cal.year_frac(s_all[pol]) - v["model_year"][idx]
     h = np.interp(age, C.DROP_PD_AGE_KNOTS, C.DROP_PD_RATE)
@@ -2577,11 +2791,28 @@ def _record_account(sim: Sim, pols: np.ndarray, day, score: bool = True, plan: b
         sim.account_plan.add(pols, day, p["pay_plan"][pols], p["multi_policy"][pols])
 
 
-def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) -> None:
-    """What the company does before it offers a renewal, on the offer day and with what it knows then: it orders the
-    insurance score again, about every other year (config.SCORE_REFRESH), and reviews which of its companies the
-    policy belongs in (config.RETIER). Both are recorded with the offer day, so the offer is rated on them and can be
-    evaluated again later (evaluate_offers). The draws are the account stream's, one set per policy per term."""
+TRANSFER_COLUMNS = ["pol", "day", "eff", "exp_term", "was", "tier"]
+
+
+def _renewal_review_none() -> pd.DataFrame:
+    """No transfers (the columns _renewal_review returns)."""
+    return pd.DataFrame({c: pd.Series([], dtype=np.int64) for c in TRANSFER_COLUMNS})
+
+
+def _renewal_review(sim: Sim, P: np.ndarray, s_all, review_day, ty, tenure_years, last_term=None) -> pd.DataFrame:
+    """The company's pre-renewal review of each policy in P, on its review day (review_day: 65 to 79 days before the
+    renewal date s_all, config.TRANSFER_REVIEW_LEAD_DAYS) and with what it knows then: it orders the insurance score
+    again, about every other year (config.SCORE_REFRESH), and reviews which of its companies the policy belongs in
+    (config.RETIER), on the drivers on the policy that day and their records known by then. A move takes effect at the
+    renewal. Illinois does not count a transfer between insurers of one group as a non-renewal, but the named insured
+    must be told of it at least 60 days before the renewal date (215 ILCS 5/143.11b): the review runs early enough for
+    a notice of transfer to go out on its day (tables._communications), and stands whatever then happens to the
+    renewal (a cancellation before it, a non-renewal on the offer day, a customer who leaves). Both are recorded with
+    the review day (the score and the company only: sim.account_score), so the offer, 30 to 45 days before the
+    renewal, is rated on them in the new company and can be evaluated again later (evaluate_offers), and a household
+    change after the review (a move, recorded in sim.account_plan) leaves them alone. The draws are the account
+    stream's, one set per policy per term. Returns the moves (TRANSFER_COLUMNS: was and tier are the company tiers
+    before and after; exp_term the expiring term, from last_term)."""
     p, R, drv = sim.st.p, sim.R_review, sim.pop.drv
     n = len(s_all)
     u_pull, eps, u_tier = R.random(n)[P], R.normal(0, 1, n)[P], R.random(n)[P]
@@ -2592,13 +2823,13 @@ def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) 
     z = level + sr["keep"] * (p["score_z"][q] - p["score_level"][q]) + sr["sd"] * eps[pull]
     p["score_level"][q], p["score_z"][q] = level, z
     p["insurance_score"][q] = np.clip(np.round(700 + 75 * z), 350, 900)
-    # the household's record as the company knows it on the offer day: points as at placement (population.build), of
-    # the drivers on the policy that day (the term has been simulated to its end by now: a driver who joins or leaves
-    # after the offer is not yet a change the company knows of)
+    # the household's record as the company knows it on the review day: points as at placement (population.build), of
+    # the drivers on the policy that day (the expiring term has been simulated to its end by now: a driver who joins or
+    # leaves after the review, or an incident that reaches the record after it, is not yet known)
     d_pol = drv.pol.to_numpy()
-    points, majors, acc = sim.recs.as_of(len(drv), s_all[d_pol], rate_day[d_pol])
+    points, majors, acc = sim.recs.as_of(len(drv), s_all[d_pol], review_day[d_pol])
     added, removed = drv.added_day.to_numpy(), drv.removed_day.to_numpy()
-    act = (added <= rate_day[d_pol]) & ((removed < 0) | (removed > rate_day[d_pol]))
+    act = (added <= review_day[d_pol]) & ((removed < 0) | (removed > review_day[d_pol]))
     pts = np.bincount(d_pol[act], (points + majors + 3 * acc)[act], n)[P]
     score, tier = p["insurance_score"][P], p["tier"][P]
     scored, settled = ~np.isnan(score), tenure_years[P] >= rt["min_tenure_years"]
@@ -2609,7 +2840,11 @@ def _renewal_review(sim: Sim, P: np.ndarray, s_all, rate_day, ty, tenure_years) 
     move = (up | down) & (u_tier < rt["p"])
     p["tier"][P[move]] = (tier + np.where(up, -1, 1))[move]
     changed = P[pull | move]
-    _record_account(sim, changed, rate_day[changed], plan=False)
+    _record_account(sim, changed, review_day[changed], plan=False)
+    m = P[move]
+    return pd.DataFrame(dict(pol=m, day=review_day[m], eff=s_all[m],
+                             exp_term=np.full(len(m), -1) if last_term is None else last_term[m],
+                             was=tier[move], tier=p["tier"][m])).astype(np.int64)
 
 
 def _account_changes(sim: Sim, renewing: np.ndarray, s_all, ty, change) -> None:
@@ -2633,6 +2868,43 @@ def _account_changes(sim: Sim, renewing: np.ndarray, s_all, ty, change) -> None:
     p["pay_plan"][pols] = new
     p["multi_policy"][pols] = (has | gain) & ~lose
     _record_account(sim, pols[changed], s_all[pols[changed]], score=False)
+
+
+# the policy's own terms its household can change at a renewal (_chosen_terms)
+CHOSEN_ACCOUNT = ("pay_plan", "multi_policy", "bi_opt", "um_opt", "med_opt")
+
+
+def _chosen_terms(sim: Sim, renewing: np.ndarray, cars: np.ndarray = None) -> tuple:
+    """The terms of each renewing policy that its household can change at a renewal (_account_changes,
+    _renewal_changes, _work_changes), as the renewal's exposure rows record them: per policy its payment plan, other
+    policies and limits; per car on it its cover and deductibles (as written: a deductible only with its cover), and the
+    use and mileage declared for it. Returns (cars, per-car values, per-policy values) for _changed_at_renewal."""
+    v, p = sim.st.v, sim.st.p
+    if cars is None:
+        cars = np.flatnonzero(v["active"] & renewing[v["pol"]])
+    coll, comp = v["has_coll"][cars], v["has_comp"][cars]
+    car = dict(coll=np.where(coll, v["coll_ded_opt"][cars], -1), comp=np.where(comp, v["comp_ded_opt"][cars], -1),
+               glass=v["full_glass"][cars].copy(), rent=np.where(v["has_rent"][cars], v["rent_opt"][cars], -1),
+               tow=v["has_tow"][cars].copy(), umpd=v["has_umpd"][cars] & ~coll, gap=v["has_gap"][cars].copy(),
+               miles=v["reported_miles"][cars].copy(), use=v["use"][cars].copy())
+    return cars, car, {c: p[c].copy() for c in CHOSEN_ACCOUNT}
+
+
+def _changed_at_renewal(sim: Sim, renewing: np.ndarray, before: tuple) -> np.ndarray:
+    """Which renewing policies the household changed at the renewal: another payment plan, another policy bought or
+    dropped, other limits, cover or deductibles (a loan paid off or a lease bought out ending gap cover included), or a
+    use or mileage declared then. Such a renewal is rated on the renewal date, the day the changes are made (run): the
+    offer, made before them, could not price them. `before`: _chosen_terms taken before the changes."""
+    cars, car0, pol0 = before
+    _, car1, pol1 = _chosen_terms(sim, renewing, cars)
+    out = np.zeros(len(renewing), dtype=bool)
+    for c in car0:
+        out[sim.st.v["pol"][cars[car0[c] != car1[c]]]] = True
+    for c in pol0:
+        out |= pol0[c] != pol1[c]
+    return out & renewing
+
+
 def _umpd(sim: Sim, has_coll: np.ndarray) -> np.ndarray:
     """Which of these cars take uninsured motorist property damage cover (population.draw_umpd: some of those without
     collision), drawn from its own stream."""
@@ -2647,15 +2919,33 @@ def _affordable(new: pd.DataFrame, day, cal) -> None:
     new["coll_ded_opt"] = coll
 
 
+def _purchases(sim: Sim, pol: np.ndarray, lessee: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For cars bought by the households of policies `pol` (replacements, or cars added to a policy): whether each is
+    bought new (population.purchase_new; a household whose old car was on a lease, `lessee`, takes a new one more
+    often: config.LEASE_RETURN_REPLACEMENT), a uniform draw for a new car's model year (population.new_model_year),
+    and whether a lessee's new car is leased again. Three draws per car from a stream of their own (sim.R_buy), so the
+    other draws stay where they were."""
+    U = (sim.R if getattr(sim, "R_buy", None) is None else sim.R_buy).random((len(pol), 3))
+    lessee = np.asarray(lessee, dtype=bool)
+    LR = C.LEASE_RETURN_REPLACEMENT
+    new = np.where(lessee, U[:, 0] < LR["new"], population.purchase_new(U[:, 0], sim.st.p["inc_rel"][pol]))
+    return new, U[:, 1], lessee & new & (U[:, 2] < LR["lease"])
+
+
 def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFrame:
     """New vehicles replacing `old`, insured from `day`. They keep the old vehicle's driver, use and deductibles,
-    unless that driver has left: then the car goes to another driver and its mileage and use are theirs."""
+    unless that driver has left: then the car goes to another driver and its mileage and use are theirs. Each is
+    bought new or used (_purchases): a household whose old car was on a lease (handed back, or written off) usually
+    takes a new car, leased again or financed (config.LEASE_RETURN_REPLACEMENT)."""
     st, ref, R = sim.st, sim.ref, sim.R
     cal, v, p = ref.cal, st.v, st.p
     pol = v["pol"][old]
+    lessee = v["ownership"][old] == "Leased"
+    bought_new, u_year, lease_again = _purchases(sim, pol, lessee)
     density = ref.zips.population_density_sqmi.to_numpy()[p["zi"][pol]]
     new = population.draw_vehicles(ref, R, pol, cal.year_frac(day), p["inc_rel"][pol], density,
-                                   age_scale=C.REPLACEMENT_AGE["scale"], age_shape=C.REPLACEMENT_AGE["shape"])
+                                   age_scale=C.REPLACEMENT_AGE["scale"], age_shape=C.REPLACEMENT_AGE["shape"],
+                                   bought_new=bought_new, day=day, u_year=u_year)
     for c in ("rank", "primary_drv", "extra_vehicle", "true_miles", "reported_miles", "use", "parking",
               "coll_ded_opt", "comp_ded_opt"):
         new[c] = v[c][old]
@@ -2677,14 +2967,15 @@ def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFra
             col[left] = x
             new[c] = col
     vage = (cal.year_frac(day) - new.model_year.to_numpy()).clip(0)
-    new["ownership"] = population.draw_ownership(R, vage, acquired=True)
+    own = population.draw_ownership(R, vage, acquired=True, new=bought_new)
+    new["ownership"] = np.where(lessee & bought_new, np.where(lease_again, "Leased", "Financed"), own)
     p_full = population.full_coverage_probability(vage, p["inc_rel"][pol], p["score_z"][pol], p["tier"][pol])
     new["has_coll"] = (new.ownership.to_numpy() != "Owned") | (R.random(len(old)) < p_full)
     new["has_comp"] = new.has_coll | (R.random(len(old)) < C.P_COMP_ONLY)
     new["full_glass"] = new.has_comp & (R.random(len(old)) < C.FULL_GLASS_P)
     new["has_rent"], new["rent_opt"], new["has_tow"] = population.draw_addons(R, new.has_coll.to_numpy(), new.has_comp.to_numpy())
     new["added_day"] = new["bought_day"] = day
-    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol])
+    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol], new=bought_new)
     new["has_umpd"] = _umpd(sim, new.has_coll.to_numpy())
     _affordable(new, day, cal)
     new["veh"] = len(v["pol"]) + np.arange(len(old))

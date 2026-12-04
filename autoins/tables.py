@@ -366,9 +366,15 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
                                    total=("total", "any")).reindex(claims.claim_id)
     zi_at_loss = rows.set_index("row").zi.reindex(claims.row).to_numpy()
     city = (z.region.to_numpy() == "City of Chicago")[zi_at_loss]
-    peril = claims.peril.to_numpy()
-    branch = np.select([claims.cat.to_numpy() >= 0, cg.injury.to_numpy(), (peril == "THEFT_TOTAL") | cg.total.to_numpy(),
-                        np.isin(peril, ["GLASS", "ROADSIDE"]), city], [6, 3, 5, 4, 1], default=2)
+    # which office handles each claim, from when (payments.routing): routed on its report day on what is known that
+    # day, and transferred when an injury feature opens or the car is found a total loss. `branch` is each claim's home
+    # office, where its handling ends once its features are known: the offices are staffed for these
+    first_paid = pays[(pays.kind.to_numpy() == "Loss") & (pays.amount.to_numpy() > 0)
+                      & ~pays.txn.isin(["Void", "Reissue"]).to_numpy()].groupby("feature_id").day.min()
+    last_day = np.minimum(np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), V)
+    route = payments.routing(cal, claims, f, first_paid.reindex(f.feature_id)
+                             .fillna(np.iinfo(np.int64).max // 4).to_numpy().astype(np.int64), city, last_day)
+    branch = route["home"]
     # A loss with no driver (a parked car, a theft, the weather) is recorded against the named insured on the loss
     # date, and a payment to the insured is made out to the named insured on the payment date: the policy's named
     # insured can change later (a surviving spouse takes the policy over), and that does not rewrite the past.
@@ -413,7 +419,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     pays, detail, adjuster, unclaimed = payments.details(
         cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
         np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend, lender,
-        same_person=claim_files.same_people(cfg, ref, feats, claims, zi_at_loss), renamed=renamed)
+        same_person=claim_files.same_people(cfg, ref, feats, claims, zi_at_loss), renamed=renamed, route=route)
     T["employee"], T["vendor"] = _employee_table(emp, desks, V, D), _vendor_table(vend)
     # a crash whose driver died by the next day had the police there, whatever the death is put down to
     crash = np.isin(claims.peril.to_numpy(), ["AF_MV", "AF_SV", "NAF"])
@@ -428,7 +434,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "close_date": np.where(cg.open.to_numpy(), "", D(cg.close_day.clip(upper=V))),
         "claim_status": np.where(cg.open.to_numpy(), "Open", "Closed"), "cause_of_loss": claims.peril,
         "at_fault": YN[claims.at_fault.astype(int)], "catastrophe_id": cat_id,
-        "claim_office_id": branch, "adjuster_id": adjuster + 1, "police_report": YN[police.astype(int)],
+        "claim_office_id": route["final"], "adjuster_id": adjuster + 1, "police_report": YN[police.astype(int)],
         "insured_fault_pct": pd.array(np.where(claims.fault_pct >= 0, claims.fault_pct, 0), dtype="Int64"),
         "siu_referral_date": claim_date(claims.siu_day),
         # why coverage was denied on the whole claim: an excluded driver was at the wheel (config.EXCLUDED)
@@ -457,7 +463,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     feats = feats.assign(paid_day=loss_paid.groupby("feature_id").day.min().reindex(feats.feature_id).fillna(NO_DAY)
                          .to_numpy().astype(np.int64))
     T.update(claim_files.build(cfg, cal, ref, T["claim_feature"], feats, claims, cg.open.to_numpy(), cg.close_day.to_numpy(),
-                               branch, zi_at_loss, emp, desks, vend, detail["files"]))
+                               route["first"], zi_at_loss, emp, desks, vend, detail["files"]))
 
     T.update(_telematics_tables(res.tele, terms, V, D, polno))
     of = res.offers.sort_values(["offer_day", "pol"], kind="stable").reset_index(drop=True)
@@ -480,7 +486,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         inv, rec, notices, owed, crumbs = billing.build(cfg, cal, pol, terms, ledger)
     T["billing_invoice"], T["billing_receipt"] = _billing_tables(inv, rec, terms, D, polno)
     T["customer_contact"] = _communications(cfg, cal, pol, terms, rows, claims, cg, known_veh, of, notices, D, polno, ledger,
-                                            unclaimed)
+                                            unclaimed, transfers=getattr(res, "transfers", None))
 
     # ---- answer key ---------------------------------------------------------------------------------
     exp_cols = [f"exp_{c}" for c in C.COVERAGES]
@@ -733,8 +739,9 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     """The premium ledger: one row per policy transaction, as a policy system books it. New business and
     renewals write the premium for the vehicles on the policy at the start; each mid-term change is an
     endorsement adding or returning premium pro rata to the end of the term; a cancellation returns the
-    rest. Transactions are booked on a processed (accounting) date, a few days after the change for most
-    endorsements and cancellations; those not yet processed at the valuation date are not in the extract.
+    rest. Transactions are booked on a processed (accounting) date: new business when it is quoted and bound, a
+    renewal on the day it takes effect, most endorsements and cancellations a few days after the change; those not
+    yet processed at the valuation date are not in the extract.
 
     The waiver rule (config.PREMIUM_WAIVER_UNDER): an additional or return premium under that amount on a change or a
     cancellation is waived, so the transaction writes nothing and `waived` holds the amount; `settle` (dollars by
@@ -789,8 +796,13 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     V_ = cal.valuation_day
     endorse["processed"] = np.where((endorse.day.to_numpy() <= V_) & (endorse.processed.to_numpy() > V_),
                                     np.maximum(cal.prev_business(V_), endorse.day.to_numpy()), endorse.processed.to_numpy())
+    # New business is booked when it is rated and bound, before it takes effect. A renewal is written when it takes
+    # effect, as statutory accounting records written premium on the contract's effective date (SSAP No. 53): until
+    # then the customer has not decided whether to take it, so nothing of a renewal is booked before its first day
+    # (and a renewal not taken is never booked at all)
     start = pd.DataFrame({"term": terms.term, "day": terms.s, "amount": terms.written, "reason": "",
-                          "kind": np.where(terms.new_business, "New Business", "Renewal"), "processed": terms.rate_day})
+                          "kind": np.where(terms.new_business, "New Business", "Renewal"),
+                          "processed": np.where(terms.new_business, terms.rate_day, terms.s)})
     c = terms[terms.cancel_day >= 0]
     # a cancellation for non-payment is booked by the billing system on the day it takes effect; the others
     # are keyed by staff, on a business day, usually within days (backdated to the day it took effect), and by
@@ -858,12 +870,14 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     return table, tx[["term", "kind", "day", "processed", "amount", "lapse"]]
 
 
-def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None, unclaimed=None) -> pd.DataFrame:
+def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices, D, polno, ledger=None, unclaimed=None,
+                    transfers=None) -> pd.DataFrame:
     """Customer contacts tied to real events in the data (welcome kits, renewals, billing, claims). `notices` are
     the notices billing sent (billing._notices: term, day, purpose); `ledger` the premium transactions as booked
     (term, kind, day, processed): a change is confirmed, and a cancellation, when it is booked. `unclaimed`: the
     notices to insureds whose claim cheque is about to be reported as unclaimed property (payments.details: claim_id,
-    day)."""
+    day). `transfers`: the policies the pre-renewal review moved to another of the group's companies (simulate.
+    _renewal_review: pol, day), each told in a notice of transfer on its review day."""
     R = stream(cfg.seed, "communications")
     V = cal.valuation_day
     paperless = R.random(len(pol)) < 0.62
@@ -921,6 +935,11 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     add(claims.pol[closed], cg.close_day.to_numpy()[closed], "Claim Closure Notice", phone=0.10)
     if unclaimed is not None and len(unclaimed):
         add(claims.pol.to_numpy()[unclaimed.claim_id.to_numpy() - 1], unclaimed.day.to_numpy(), "Unclaimed Property Notice", digital_ok=False)
+    if transfers is not None and len(transfers):
+        # a policy the pre-renewal review moves to another of the group's companies is told in writing on the review
+        # day, a business day at least 60 days before the renewal date (215 ILCS 5/143.11b): a letter, as the other
+        # statutory notices are, whatever then becomes of the renewal. (Added last, so the draws of the others stay.)
+        add(transfers.pol.to_numpy(), transfers.day.to_numpy(), "Notice of Transfer", digital_ok=False)
 
     c = pd.concat(parts, ignore_index=True)
     # a policy that ended with its insured's death writes to the estate: from the cancellation on, every contact
@@ -929,8 +948,14 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     since_of = lambda pol: np.nan_to_num(dead.reindex(pol).to_numpy().astype(float), nan=np.inf)
     # letters go out, and staff call, on business days (calls on Saturdays too, but not on a Saturday holiday);
     # email is sent any day
-    day, wd = c.day.to_numpy(), cal.weekday(c.day.to_numpy())
-    call = np.where((wd != 5) | cal.is_holiday(day), cal.next_business(day), day)
+    day = c.day.to_numpy()
+    calls_on = lambda d: cal.is_business(d) | ((cal.weekday(d) == 5) & ~cal.is_holiday(d))
+    call = day.copy()
+    for _ in range(7):                  # the first day from `day` on which staff call (a holiday Friday: the Saturday)
+        wait = ~calls_on(call)
+        if not wait.any():
+            break
+        call = np.where(wait, call + 1, call)
     c["day"] = np.where(c.kind == "Written Letter", cal.next_business(day), np.where(c.kind == "Phone Call", call, day))
     # a revised renewal offer reaches the customer by the renewal date: one the post would get there only after it (a
     # change on a weekend just before it) is phoned through on a day staff call; one not even a call can get there in

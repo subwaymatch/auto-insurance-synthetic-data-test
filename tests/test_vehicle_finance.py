@@ -123,9 +123,13 @@ class LoanCalendarTest(unittest.TestCase):
         self.assertTrue(set(months[fin]) <= set(C.LOAN_TERM_P) and set(months[lease]) <= set(C.LEASE_TERM_P))
         self.assertTrue((elapsed[fin] <= months[fin] / 12 + 1e-9).all() and (elapsed <= years + 1e-9).all())
         self.assertTrue((elapsed[lease] >= years[lease] - C.LEASE_NEW_WITHIN_YEARS - 1e-9).all())      # a lease began on a new car
-        # a loan still running is likelier a long one than the mix written
-        old = fin & (years > 8)
-        self.assertGreater(months[old].mean(), sum(m * p for m, p in C.LOAN_TERM_P.items()))
+        # a loan still running is likelier a long one than the mix written (on a car of 5 to 8, mostly begun when it was
+        # young), but no longer than lenders write on a car of its age when it began: an old car's are short
+        mix = sum(m * p for m, p in C.LOAN_TERM_P.items())
+        self.assertGreater(months[fin & (years >= 5) & (years < 8)].mean(), mix)
+        self.assertTrue((months[fin] <= population.loan_term_cap(years - elapsed)[fin]).all())
+        self.assertLess(months[fin & (years >= 13)].mean(), months[fin & (years >= 10) & (years < 13)].mean())
+        self.assertLess(months[fin & (years >= 10) & (years < 13)].mean(), mix)
         # a lease that must still run a while (the opening book's, into the extract's first day) does; loans are as before
         runs = r.uniform(0, 1, n)
         months2, elapsed2 = population.running_loans(np.random.default_rng(1), own, years, runs)
