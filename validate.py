@@ -88,6 +88,12 @@ ODOMETER_MOST_PER_YEAR = 20_000                     # no car joins with more mil
                                                     # sale (twice config.MILEAGE_NORM, rounded up)
 MAILED_ELSEWHERE_BAND = (0.015, 0.045)              # share of policies whose mailing ZIP is not the garaging one (3% assumed)
 WAIVER_UNDER = 5.00                                 # an additional or return premium under this is waived (config.PREMIUM_WAIVER_UNDER)
+RENEWAL_DUE_DAYS = 10                               # a renewal's first bill, issued on the renewal date, is due this many
+                                                    # days later (billing.RENEWAL_DUE_DAYS)
+PAID_IN_FULL_LATEST_DAYS = 6                        # a household paying in full pays within this many days of the due date,
+                                                    # before a notice of cancellation would go (billing.NOTICE_DAYS)
+NONPAY_NOTICE_DAYS = 10                             # a notice of cancellation for non-payment is mailed at least this many
+                                                    # days before the cancellation takes effect (215 ILCS 5/143.15)
 
 # Each full accident year's actual loss ratio against its expected one (answer key): the claims simulated are
 # consistent with their expectation, give or take claim luck. Calibration itself is held by the expected loss
@@ -1038,15 +1044,23 @@ def integrity_renewals(rep, offers, term, risk, valuation, veh=None, clm=None, f
     # (a term already running on the start date was renewed before the extract: its offer is not in it)
     later = term["term_number"] > term.groupby("policy_id")["term_number"].transform("min")
     renewals = term.loc[(term["business_type"] == "Renewal") & later, "policy_term_id"]
-    revised = np.where(new["rating_date"] > new["offer_date"], new["rating_date"], "")
-    rep.check("every renewal term after the first in the data is a renewed offer, with the offer's date, and its revised "
-              "offer date if re-rated",
+    # a renewal is rated on its offer date, or on its revised offer's date after a household change; one whose terms the
+    # customer changed at the renewal (a plan, limits, cover, a declared use or mileage) on the renewal date itself,
+    # revised before or not (integrity_audit_v1118_renewals)
+    rated, rev = new["rating_date"].to_numpy().astype(str), ren["revised_offer_date"].fillna("").to_numpy().astype(str)
+    offered, eff = ren["offer_date"].to_numpy().astype(str), ren["renewal_effective_date"].to_numpy().astype(str)
+    at_renewal = rated == eff
+    as_rated = np.where(rev == "", (rated == offered) | at_renewal, (rev > offered) & (rev <= eff) & ((rated == rev) | at_renewal))
+    rep.check("every renewal term after the first in the data is a renewed offer, with the offer's date, rated on it, on "
+              "its revised offer's date after a household change, or on the renewal date when the customer changed its "
+              "terms then",
               set(ren["renewal_policy_term_id"].astype(int)) == set(renewals) and len(ren) == len(renewals)
               and (new["offer_date"].to_numpy() == ren["offer_date"].to_numpy()).all()
               and (new["effective_date"].to_numpy() == ren["renewal_effective_date"].to_numpy()).all()
-              and (ren["revised_offer_date"].fillna("").to_numpy() == revised).all()
+              and bool(as_rated.all())
               and o.loc[o["outcome"] != "Renewed", "renewal_policy_term_id"].isna().all(),
-              f"{ren['revised_offer_date'].notna().sum():,} renewals revised after a household change")
+              f"{ren['revised_offer_date'].notna().sum():,} renewals revised after a household change; "
+              f"{int(at_renewal.sum()):,} rated on the renewal date")
     nr = o[o["outcome"].isin(["Company Non-Renewal", "Insured Did Not Renew"])]
     nr_terms = term[term["nonrenewal_reason"].notna()]
     rep.check("every non-renewed term has one offer whose outcome is its non-renewal reason",
@@ -2830,6 +2844,152 @@ def integrity_audit_v1118_reserves(rep, t: dict, valuation, feature_truth=None, 
                   f"{len(done):,} closed rental features")
 
 
+def integrity_audit_v1118_renewals(rep, t: dict, valuation) -> None:
+    """Checks added with the renewal timing fixes (tests/test_audit_v1118_renewals.py):
+
+    * a renewal is written, booked and first billed on the day it takes effect (statutory accounting records written
+      premium on the contract's effective date, SSAP No. 53), so whatever became of an offer nothing of the term after
+      it is dated before that day, and its first bill is due RENEWAL_DUE_DAYS later;
+    * a renewal taken as offered is written at the offered premium; one whose terms the customer changed at the renewal
+      (a plan, limits, cover, a declared use or mileage) is rated on the renewal date, with what was known that day;
+    * an offer judges the occasional youthful operator surcharge on the renewal date, as the term written is rated: a
+      driver who has turned 25 by then no longer brings it;
+    * a household paying in full that pays late does so before a notice of cancellation would go, fewer each day late;
+    * every cancellation for non-payment, whether it stands or a reinstatement reversed it, follows a written notice of
+      cancellation mailed after the missed bill fell due and at least NONPAY_NOTICE_DAYS before it (215 ILCS 5/143.15)."""
+    dt = pd.to_datetime
+    ledger, term, inv, rec = t["premium_transaction"], t["policy_term"], t["billing_invoice"], t["billing_receipt"]
+    offers, ex, drv, contact = t["renewal_offer"], t["exposure"], t["driver"], t["customer_contact"]
+    V = str(pd.Timestamp(valuation).date())
+    tt = term.set_index("policy_term_id")
+    s_ = lambda x: np.asarray(x).astype(str)
+
+    # ---- 1. nothing of a renewal before it takes effect: its premium transactions are processed, its bills issued and
+    # its receipts dated on or after its first day, and the renewal transaction itself on that day. By offer: the term,
+    # if any, that took effect on the policy on the renewal date (a renewal not taken has none, and nothing billed)
+    first = pd.concat([ledger.groupby("policy_term_id")["processed_date"].min(), inv.groupby("policy_term_id")["issue_date"].min(),
+                       rec.groupby("policy_term_id")["receipt_date"].min()], axis=1).min(axis=1)
+    nxt = term[["policy_id", "effective_date", "policy_term_id"]].drop_duplicates(["policy_id", "effective_date"]).rename(
+        columns={"effective_date": "renewal_effective_date", "policy_term_id": "next_term"})
+    o = offers[["renewal_offer_id", "policy_id", "renewal_effective_date", "outcome"]].merge(nxt, on=["policy_id", "renewal_effective_date"], how="left")
+    dated = first.reindex(o["next_term"].fillna(-1).astype("int64")).fillna("9999-12-31")
+    o = o.assign(early=s_(dated) < s_(o["renewal_effective_date"]))
+    by_outcome = o.groupby("outcome")["early"].agg(["sum", "size"])
+    rt = term[term["business_type"] == "Renewal"]
+    before = s_(first.reindex(rt["policy_term_id"]).fillna("9999-12-31")) < s_(rt["effective_date"])
+    rn = ledger[ledger["transaction_type"] == "Renewal"]
+    rep.check("nothing of a renewal is dated before it takes effect: the renewal is booked on its first day, and none of "
+              "its transactions, bills or receipts comes earlier, whatever became of the offer",
+              bool((rn["processed_date"] == rn["effective_date"]).all()) and not o["early"].any() and not before.any(),
+              f"{len(rn):,} renewals booked; offers with a renewal record before the renewal date, by outcome: "
+              + ", ".join(f"{k} {int(r['sum'])} of {int(r['size']):,}" for k, r in by_outcome.iterrows()))
+    fb = inv[inv["installment_number"] == 1].merge(term[["policy_term_id", "business_type", "effective_date"]], on="policy_term_id")
+    fr, fn = fb[fb["business_type"] == "Renewal"], fb[fb["business_type"] != "Renewal"]
+    lag = (dt(fr["due_date"]) - dt(fr["effective_date"])).dt.days
+    rep.check(f"a renewal's first bill (paid in full, or the down payment) is issued on the renewal date and due "
+              f"{RENEWAL_DUE_DAYS} days later; a new policy's goes out before it starts and is due on its first day",
+              bool((fr["issue_date"] == fr["effective_date"]).all() and (lag == RENEWAL_DUE_DAYS).all()
+                   and (fn["issue_date"] <= fn["effective_date"]).all() and (fn["due_date"] == fn["effective_date"]).all()),
+              f"{len(fr):,} renewals' and {len(fn):,} new policies' first bills")
+    # (so a renewal's premium is booked in the month it takes effect: the last December in the data books about what
+    # the one before it did, not only the few renewals offered and taken within the month)
+    last = int(V[:4]) if V[5:] == "12-31" else int(V[:4]) - 1
+    dec = {y: rn.loc[rn["processed_date"].str.startswith(f"{y}-12"), "written_premium"].sum() for y in (last - 1, last)}
+    if dec[last - 1] > 0:
+        rep.check(f"renewal premium booked in December {last} is within 25% of December {last - 1}'s",
+                  bool(0.75 <= dec[last] / dec[last - 1] <= 1.25),
+                  f"${dec[last - 1]:,.0f} and ${dec[last]:,.0f}", statistical=True)
+
+    # ---- 2. a renewal taken as offered (not revised, rated on the offer date) is written at the offered premium; one
+    # written at another premium without a revision was changed by the customer at the renewal and rated that day; and
+    # a renewal on another payment plan than the term before it (a change made at the renewal) is rated on the renewal date
+    ren = offers[offers["outcome"] == "Renewed"]
+    rid = ren["renewal_policy_term_id"].astype("int64")
+    written = tt["written_premium"].reindex(rid).to_numpy()
+    rated = s_(tt["rating_date"].reindex(rid))
+    offered, eff = s_(ren["offer_date"]), s_(ren["renewal_effective_date"])
+    unrevised = ren["revised_offer_date"].isna().to_numpy()
+    differs = np.abs(written - ren["renewal_premium"].to_numpy()) > 0.011
+    as_offered = unrevised & (rated == offered)
+    switched = tt["payment_plan"].reindex(rid).to_numpy() != tt["payment_plan"].reindex(ren["expiring_policy_term_id"]).to_numpy()
+    rep.check("a renewal taken as offered is written at the offered premium; one written at another premium without a "
+              "revision, and any on another payment plan than the term before it, was changed by the customer at the "
+              "renewal and is rated on the renewal date",
+              not (as_offered & differs).any() and bool(((rated > offered) & (rated == eff))[unrevised & differs].all())
+              and bool((rated == eff)[switched].all()),
+              f"{int(as_offered.sum()):,} renewals taken as offered; {int((unrevised & ~as_offered).sum()):,} changed at the "
+              f"renewal ({int((unrevised & differs).sum()):,} at another premium, {int(switched.sum()):,} on another plan)")
+
+    # ---- 3. the occasional youthful operator surcharge on an offer is judged on the renewal date: an offer whose
+    # snapshot (the expiring term's rows in force on the offer date, as known then) carries it, but whose policy listed no
+    # rated driver on the offer date who is under 25 on the renewal date and has no car of their own, does not charge
+    # it, so taken as offered it is written at the premium offered (the term written is rated on the renewal date)
+    veh, clm, feat = t["insured_vehicle"], t["claim"], t["claim_feature"]
+    cols = ["policy_term_id", "insured_vehicle_id", "driver_id", "coverage_start_date", "coverage_end_date", "rating_date",
+            "occasional_youthful_operator"]
+    r = ex[cols].merge(offers[["renewal_offer_id", "expiring_policy_term_id", "offer_date"]], left_on="policy_term_id",
+                       right_on="expiring_policy_term_id")
+    gk = r[["insured_vehicle_id", "coverage_end_date"]].merge(
+        writeoff_known(veh, clm, feat), left_on=["insured_vehicle_id", "coverage_end_date"],
+        right_on=["insured_vehicle_id", "removed_date"], how="left")["known"].to_numpy()
+    r = r[known_in_force(r, r["offer_date"].to_numpy(), gk)]
+    charged = r.loc[r["occasional_youthful_operator"] == "Y", "renewal_offer_id"].unique()
+    own = r[["renewal_offer_id", "driver_id"]].drop_duplicates().assign(own=1)
+    listed = drv.loc[drv["driver_status"] != "Excluded", ["driver_id", "policy_id", "date_of_birth", "added_date", "removed_date"]]
+    d = offers.loc[offers["renewal_offer_id"].isin(charged), ["renewal_offer_id", "policy_id", "offer_date", "renewal_effective_date"]]
+    d = d.merge(listed, on="policy_id")
+    d = d[(d["added_date"] <= d["offer_date"]) & ~(d["removed_date"] <= d["offer_date"])]
+    d = d[completed_age(d["renewal_effective_date"], d["date_of_birth"]) < 25].merge(own, on=["renewal_offer_id", "driver_id"], how="left")
+    young = d.loc[d["own"].isna(), "renewal_offer_id"].unique()
+    aged_out = ren["renewal_offer_id"].isin(charged).to_numpy() & ~ren["renewal_offer_id"].isin(young).to_numpy()
+    n_out = int(offers["renewal_offer_id"].isin(charged).sum() - offers["renewal_offer_id"].isin(young).sum())
+    rep.check("a renewal offer judges the occasional youthful operator surcharge on the renewal date: one whose expiring "
+              "term charged it but with no driver without a car under 25 on the renewal date, taken as offered, is "
+              "written at the premium offered",
+              not (aged_out & as_offered & differs).any(),
+              f"{n_out:,} offers charged for a young driver in the expiring term with none by the renewal date; "
+              f"{int(aged_out.sum()):,} renewed, {int((aged_out & as_offered).sum()):,} as offered")
+
+    # ---- 4. a household paying in full that pays late pays before a notice of cancellation would go: within
+    # PAID_IN_FULL_LATEST_DAYS days by card, online bank payment or through its agency (a check is banked on the next
+    # business day), and fewer each day late, none piled up on the last day
+    pif = inv[(inv["invoice_type"] == "Paid in Full") & inv["paid_date"].notna()]
+    how = rec[rec["receipt_type"] == "Payment"].drop_duplicates("invoice_id").set_index("invoice_id")["payment_method"]
+    pif = pif.assign(method=how.reindex(pif["invoice_id"]).to_numpy(), late=(dt(pif["paid_date"]) - dt(pif["due_date"])).dt.days)
+    late = pif[(pif["late"] > 0) & pif["method"].isin(["Credit Card", "Online Bank Payment", "Agency"])]
+    days = late["late"].value_counts().reindex(range(1, PAID_IN_FULL_LATEST_DAYS + 1), fill_value=0).to_numpy()
+    rep.check(f"a paid-in-full bill paid late by card, online bank payment or agency is paid within "
+              f"{PAID_IN_FULL_LATEST_DAYS} days of its due date", bool((late["late"] <= PAID_IN_FULL_LATEST_DAYS).all()),
+              f"{len(late):,} such bills paid late, {int((pif['late'] > 0).sum()):,} with checks")
+    rep.check(f"late paid-in-full payments thin out day by day to the {PAID_IN_FULL_LATEST_DAYS}th day late (none piled "
+              f"up on the last day)", bool((np.diff(days) < 0).all()),
+              "by days late: " + ", ".join(f"{k + 1}: {int(n):,}" for k, n in enumerate(days)), statistical=True)
+
+    # ---- 5. every cancellation for non-payment in the ledger, reinstated or not, follows a written notice of
+    # cancellation mailed on or after the missed instalment's due date (the instalment due three to four weeks before)
+    # and at least NONPAY_NOTICE_DAYS before the cancellation. Contacts start with the extract, so a cancellation whose
+    # missed instalment fell due before then is skipped
+    can = ledger.loc[(ledger["transaction_type"] == "Cancellation") & (ledger["change_reason"] == "Non-Payment"),
+                     ["policy_term_id", "policy_id", "effective_date"]].drop_duplicates()
+    m = can.merge(inv.loc[inv["invoice_type"] == "Installment", ["policy_term_id", "due_date"]], on="policy_term_id")
+    m = m[(dt(m["effective_date"]) - dt(m["due_date"])).dt.days.between(21, 28)]
+    found = len(m.drop_duplicates(["policy_term_id", "effective_date"]))
+    m = m[m["due_date"] >= contact["contact_date"].min()]
+    letters = contact.loc[(contact["purpose"] == "Notice of Cancellation") & (contact["contact_method"] == "Written Letter"),
+                          ["policy_id", "contact_date"]]
+    x = m.merge(letters, on="policy_id", how="left")
+    x = x[(x["contact_date"] >= x["due_date"]) & (x["contact_date"] <= x["effective_date"])]
+    lead = (dt(x["effective_date"]) - dt(x["contact_date"])).dt.days.groupby([x["policy_term_id"], x["effective_date"]]).max()
+    lead = lead.reindex(pd.MultiIndex.from_frame(m[["policy_term_id", "effective_date"]]).unique())
+    rep.check(f"every cancellation for non-payment, standing or reversed by a reinstatement, follows an unpaid instalment "
+              f"and a written notice of cancellation mailed after it fell due and at least {NONPAY_NOTICE_DAYS} days before "
+              f"the cancellation (215 ILCS 5/143.15)",
+              found == len(can) and bool((lead >= NONPAY_NOTICE_DAYS).all()),
+              f"{len(can):,} cancellations ({int(ledger['transaction_type'].eq('Reinstatement').sum()):,} reinstated), "
+              f"{len(lead):,} with the instalment due in the extract; shortest notice {int(lead.min()) if lead.notna().any() else 0} days, "
+              f"{int(lead.isna().sum())} without one")
+
+
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
     """Reinstatement after a cancellation for non-payment: the reinstatement reverses a non-payment cancellation of the
     same term, effective the same day, within the window; the term runs on; everything past due is paid the day of the
@@ -4271,6 +4431,7 @@ def main() -> None:
     integrity_audit_v1117(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
     ft = out / "answer_key" / "claim_feature_truth.csv"
     integrity_audit_v1118_reserves(rep, t, valuation, pd.read_csv(ft) if ft.exists() else None, start)
+    integrity_audit_v1118_renewals(rep, t, valuation)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)

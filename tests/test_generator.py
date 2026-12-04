@@ -1837,7 +1837,8 @@ class PairedRenewalTest(unittest.TestCase):
             offer = T["renewal_offer"][T["renewal_offer"]["renewal_policy_term_id"] == tid].iloc[0]
             self.assertEqual(bill["invoice_type"], "Paid in Full")
             self.assertAlmostEqual(bill["premium_amount"], term["written_premium"], places=2)
-            self.assertLess(ren["processed_date"], self.date(w.eff))
+            # (a renewal is written, booked and first billed on the day it takes effect)
+            self.assertEqual((ren["processed_date"], bill["issue_date"]), (self.date(w.eff), self.date(w.eff)), case)
             self.assertTrue(self.reconciled(T, tid), case)
             if case == "unreported":
                 # the company never hears of it: the cover stays, nothing is adjusted
@@ -1853,9 +1854,10 @@ class PairedRenewalTest(unittest.TestCase):
                 self.assertEqual(len(adj), 0)
                 self.assertAlmostEqual(rows["total_premium"].sum(), term["written_premium"], places=2)
                 if case == "between":
+                    # (rated on the revision the report brought, and written when the renewal took effect)
                     self.assertEqual((term["rating_date"], offer["revised_offer_date"]), (notice, notice))
                     self.assertGreaterEqual(bill["issue_date"], notice)
-                    self.assertEqual(ren["processed_date"], notice)
+                    self.assertGreater(ren["processed_date"], notice)
                 continue
             # reported after the renewal took effect: written and billed with the cover, adjusted once reported
             self.assertLess(bill["issue_date"], notice, case)
