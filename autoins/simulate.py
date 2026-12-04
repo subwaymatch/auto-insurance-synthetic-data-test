@@ -233,6 +233,9 @@ class Sim:
     mile_changes: list = field(default_factory=list)   # (car, day, old, new) true annual miles when a car's use changes
     # (car, day, use and mileage declared before) a spare car its driver took over as their main car (_promote_spares)
     promoted: list = field(default_factory=list)
+    # (car, then each PHYSICAL_DAMAGE flag) the cover a kept wreck still had on the books when a renewal issued before
+    # its claim was reported was run without it (_issued_before_known), for the renewals after it (_salvage_at_renewal)
+    held_cover: list = field(default_factory=list)
     warm: "Warm" = None                 # the warm-up: losses before the start (see _warm_up)
 
 
@@ -627,11 +630,23 @@ def _salvage_at_renewal(sim: Sim, T: Term, P: np.ndarray) -> np.ndarray:
     renewal is written without that cover; reported after it took effect, but by the valuation date, the renewal is
     issued with it and adjusted back to its start on the report day
     (_issued_before_known, which this returns those cars for); not reported by then, the company does not know: the
-    car keeps its cover and, a wreck no one drives, has no further losses (as a car lost in a claim not yet reported)."""
+    car keeps its cover and, a wreck no one drives, has no further losses (as a car lost in a claim not yet reported).
+
+    A claim reported only after two renewals (six-month terms) leaves the first one running without the cover, though
+    the books still held it: the next renewal, rated before the report too, is issued with the cover the books held
+    (sim.held_cover, put back here) and adjusted back to its start on the report day as well."""
     v, V_DAY = sim.st.v, sim.ref.cal.valuation_day
     on = np.zeros(len(T.s), dtype=bool)
     on[P] = True
     vp = v["pol"]
+    held = getattr(sim, "held_cover", None)
+    if held:
+        h = pd.concat(held, ignore_index=True).drop_duplicates("car", keep="last")
+        car = h.car.to_numpy().astype(np.int64)
+        back = (on[vp[car]] & v["active"][car] & v["salvage_title"][car] & (v["salvage_day"][car] < T.s[vp[car]])
+                & (v["salvage_known"][car] > T.rate_day[vp[car]]) & (v["salvage_known"][car] <= V_DAY))
+        for c in PHYSICAL_DAMAGE:
+            v[c][car[back]] = h[c].to_numpy().astype(bool)[back]
     pd_on = np.zeros(len(vp), dtype=bool)
     for c in PHYSICAL_DAMAGE:
         pd_on |= v[c]
@@ -761,7 +776,10 @@ def _issued_before_known(sim: Sim, T: Term, P: np.ndarray, salvage: np.ndarray =
         v["active"][back], v["removed_day"][back], v["active"][unbooked], v["removed_day"][unbooked] = saved
         v["reported_miles"][sc], v["use"][sc], v["extra_vehicle"][sc] = was
         drv["assigned"] = assigned
-    # the renewal as it runs: the kept wrecks without physical damage cover
+    # the renewal as it runs: the kept wrecks without physical damage cover (what the books held is kept for a renewal
+    # after it, made before the report too: _salvage_at_renewal)
+    if getattr(sim, "held_cover", None) is not None and len(salvage):
+        sim.held_cover.append(pd.DataFrame({"car": salvage.astype(np.int64), **{c: v[c][salvage].copy() for c in PHYSICAL_DAMAGE}}))
     for c in PHYSICAL_DAMAGE:
         v[c][salvage] = False
     T.issued[pols] = np.bincount(p_, sum(prem.values()), n)[pols]
