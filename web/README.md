@@ -74,18 +74,41 @@ npm run typecheck
 
 ## Deploy
 
-One-time setup, with `npx wrangler login` first:
+Cloudflare Workers Builds deploys the app. The Worker is connected to this repository in the Cloudflare dashboard: it
+builds each push that changes the app or its content, deploys `main`, and uploads a preview version of other
+branches. The [Web app workflow](../.github/workflows/web.yml) only checks (typecheck, tests and a build) and does
+not deploy. Neither one loads data.
+
+### One-time setup
+
+With `npx wrangler login` first, from `web/`:
 
 1. Create the database: `npx wrangler d1 create lakefront`. Put the `database_id` it prints into `wrangler.jsonc`
-   (it holds a placeholder until then) and commit it.
-2. Load the data: `npx wrangler d1 execute lakefront --remote --file build/d1/lakefront.sql --yes`.
-   This takes several minutes.
-3. Deploy: `npm run deploy`.
+   (it holds a placeholder until then) and commit it to `main`. A deploy with the placeholder fails.
+2. Load the data, after building `build/d1/lakefront.sql` as in [Run it locally](#run-it-locally):
+   `npx wrangler d1 execute lakefront --remote --file build/d1/lakefront.sql --yes`. This takes several minutes.
+3. In the Cloudflare dashboard, under Workers & Pages, create an application by importing this repository, with these
+   settings (later under the Worker's Settings, Build):
 
-To deploy from GitHub instead, add the repository secrets `CLOUDFLARE_API_TOKEN` (with Workers Scripts: Edit and
-D1: Edit) and `CLOUDFLARE_ACCOUNT_ID`, and set the repository variable `CLOUDFLARE_DEPLOY` to `true`. The
-[Web app workflow](../.github/workflows/web.yml) then deploys every push to `main` that changes the app or its
-content. It does not load data.
+| Setting | Value |
+| --- | --- |
+| Worker name | `lakefront`. It must match `name` in `wrangler.jsonc`. |
+| Production branch | `main` |
+| Root directory | `web` |
+| Build command | `pip install -r ../site/requirements.txt && npm run build` |
+| Deploy command | `npx wrangler deploy` |
+| Non-production branch deploy command | `npx wrangler versions upload` |
+| Build watch paths, include | `web/*`, `site/*`, `samples/*`, `autoins/schema.py`, `brand/logo/*` |
+
+Workers Builds installs the npm packages from `package-lock.json` before the build command runs. The build command
+installs Markdown and Jinja2 because `npm run build` starts with `scripts/export_content.py`, which renders the site's
+pages from `../site/`. Node is pinned to 22 by `.node-version`; Python is the build image's.
+
+`wrangler deploy` reads the configuration the build writes (`build/server/wrangler.json`, found through
+`.wrangler/deploy/config.json`), so the D1 and rate limiting bindings come from `wrangler.jsonc`. Preview versions
+use the same database, which the API only reads.
+
+To deploy by hand instead: `npm run deploy`.
 
 ### New data
 
@@ -93,7 +116,7 @@ The SQL file starts by dropping every table, so loading it into the live databas
 until the load finishes. For a new release, load it into a new database and switch over:
 
 1. `npx wrangler d1 create lakefront-v1-2-0`, and load the new file into it with `--remote`.
-2. Put the new `database_id` into `wrangler.jsonc` and deploy.
+2. Put the new `database_id` into `wrangler.jsonc` and merge it to `main`. Workers Builds deploys it.
 3. Delete the old database once the new one is serving: `npx wrangler d1 delete lakefront`.
 
 ## The SQL viewer
