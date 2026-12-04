@@ -108,10 +108,38 @@ REPLACE_HAZARD = [0.05, 0.11, 0.13, 0.15, 0.17, 0.20]
 # fifteen or more, 5-8% twenty or more, 1-2% twenty-five or more, 0.25-0.4% thirty or more). Past `scrap_from`
 # years a car survives with a chance falling exponentially (`scrap_years` per e-fold), as scrappage thins the
 # oldest cars faster than a gamma's tail (shape ASSUMED, fitted to those shares). The ages are truncated at the
-# vehicle catalogue's first model year (1981): a car drawn older is drawn again. Replacements are a mix of new
-# and used purchases (ASSUMED).
-FLEET_AGE = dict(shape=2.1, scale=5.5, cap=45.0, scrap_from=20.0, scrap_years=6.0)
-REPLACEMENT_AGE = dict(shape=1.6, scale=4.2)   # age of the vehicle bought as a replacement or an added car
+# vehicle catalog's first model year (1981): a car drawn older is drawn again. The fit also gives the newest model
+# years their share of a fleet that takes in new cars at about 5% of its size a year (as households here buy them:
+# NEW_PURCHASE; and about the US rate, 15 to 16 million new light vehicles a year on about 290 million registered),
+# about 5% to 6% each for the last few, so the young cars, and with them the leases, hold their share through the
+# extract (TUNED with the purchases below; the earlier fit, gamma(2.1, 5.5) scrapped from 20 years, gave the last
+# two model years about 1% and 4%).
+FLEET_AGE = dict(shape=1.4, scale=11.0, cap=45.0, scrap_from=18.0, scrap_years=5.0)
+# A car bought during the simulation (a replacement, or a car added to the policy) is bought new or used
+# (population.purchase_new). New: about a quarter of the cars households buy are (ANCHORED: Cox Automotive put 2024
+# retail new-vehicle sales at 13.1 million and used-vehicle sales at 37.4 million); richer households buy new more
+# often (ASSUMED tilt: the log-odds rise by `income` per unit of log relative income, within `low` and `high`; `p` is
+# the chance at the reference income, TUNED so that with the tilt, and with lessees' replacements, a little over a
+# quarter of the cars bought here are new). A car bought new is the newest model year on sale, the next year's from
+# 1 October (population.on_sale_day), except that in the weeks after a model year goes on sale dealers are still
+# selling the outgoing one: the incoming year's share of new sales rises from `launch_share` on its on-sale day to
+# all of them `all_by_days` later (ASSUMED; so only October to December mix the two). The vehicle catalog ends at
+# model year 2026, so a car bought new from 1 October 2026 is a 2026 model, not a 2027 one. Used: the age of a used
+# replacement (REPLACEMENT_AGE) or of a used car added to the policy (FLEET_AGE, as the cars households already
+# have); a used car was first sold before the household bought it. A used replacement is about as old as the car it
+# replaces: a mean of about 8.8 years, near the 9.0 to 9.4 years Edmunds found trade-ins averaged in 2024 (Used
+# Vehicle Report), so that, new cars apart, trading in leaves the fleet's age as it was (TUNED: the in-force fleet's
+# mean age and ten-year-plus share hold within a few tenths of a year and two points through the extract). That is
+# older than the national used market (Experian: a little over 30% of 2024's used sales were nine or more model
+# years old; here about 43%), as this book's own fleet is older and aging (the Chicago crash shares above).
+# `lease`: the chance a car bought new is leased (LEASE_SHARE_NEW).
+NEW_PURCHASE = dict(p=0.22, income=0.6, low=0.05, high=0.70, launch_share=0.35, all_by_days=92, lease=0.18)
+REPLACEMENT_AGE = dict(shape=2.5, scale=3.8)   # age of a used vehicle bought as a replacement (gamma, years)
+# A household handing a leased car back (at the lease's end or before, as a trade) or losing it in a total loss
+# usually takes another new car, and leases again about half the time, financing it otherwise. S&P Global Mobility
+# found nearly half of lease returnees leased again in 2019, falling to 28% in 2022 when lease deals were scarce;
+# the shares are ASSUMED near the pre-pandemic level for 2022-26. A used replacement is drawn as any used car is.
+LEASE_RETURN_REPLACEMENT = dict(new=0.85, lease=0.55)
 # Model popularity in reference/vehicle_catalogue.csv is measured on vehicles in Chicago crashes, mostly garaged
 # in the city (vehicle-weighted density about 16,000 people per square mile). Pickups are commoner where it is
 # less dense: their weight scales with (density / this) ** -0.45 (ASSUMED shape).
@@ -186,9 +214,25 @@ LOAN_YEARS = 5.75                                    # average auto loan ~69 mon
 # (72 months the commonest, a quarter at 84) with its average ANCHORED to LOAN_YEARS (68.9 months against Experian's
 # ~69); lease terms are ASSUMED (36 months the standard).
 LOAN_TERM_P = {36: 0.04, 48: 0.08, 60: 0.22, 72: 0.42, 84: 0.24}
+# Lenders cap a loan's term by the car's age when it is bought: the term drawn from LOAN_TERM_P is cut to the longest
+# allowed for the car's years since its model year went on sale (key: from this age), so a new car's loans average
+# the mix's 69 months and older cars' less. The caps are ASSUMED, in the range lenders publish: national banks
+# rarely finance a car more than 10 model years old (Kelley Blue Book), and credit unions that do write shorter
+# terms on it (Civic FCU, for one: 84 months up to 10 years old, 60 months from 10 to 18). Lenders also lend no less
+# than LOAN_MIN_AMOUNT (ASSUMED; U.S. Bank's minimum is $5,000 and Bank of America's $7,500): a car whose loan would
+# be smaller is paid for in cash and owned outright (population.equip_cars).
+LOAN_MAX_TERM_BY_AGE = {0: 84, 5: 72, 8: 60, 10: 48, 13: 36}
+LOAN_MIN_AMOUNT = 5_000
 LEASE_TERM_P = {24: 0.12, 36: 0.58, 39: 0.15, 48: 0.15}
 LEASE_NEW_WITHIN_YEARS = 1.26      # a lease starts on a new car: within this long of its model year going on sale, which
                                    # is to the end of the model year's own calendar year (ASSUMED, as population.draw_ownership)
+# The share of new cars that are leased (ASSUMED, near the fifth to quarter of new-vehicle financing that was leases
+# in 2022-25 by Experian's State of the Automotive Finance Market). The cars a household already has are leased by
+# this share times the share of such leases still running at the car's age (population.draw_ownership). A car bought
+# new during the simulation is leased by NEW_PURCHASE's `lease` share, lower (TUNED) because a household handing a
+# lease back leases again about half the time (LEASE_RETURN_REPLACEMENT): together about this share of the new cars
+# bought are leased, so the share of cars on a lease holds through the extract.
+LEASE_SHARE_NEW = 0.22
 # The annual rate (ASSUMED levels, near the averages lenders reported for 2024-25: under 7% on new cars and 11% to 12%
 # on used ones): by whether the car was new when bought, lower for a better insurance score (the household's score in
 # standard deviations, config's `score_z`, as a stand-in for credit), with lognormal noise, kept within `low` and `high`.
@@ -208,15 +252,16 @@ LEASE_RESIDUAL = {24: 0.62, 36: 0.55, 39: 0.53, 48: 0.47}
 # LEASE_RETURN_EARLY_DAYS before the lease's last day) and replaces it; buys it for its residual value, with cash or
 # (LEASE_PURCHASE_LOAN_P of buyers) a new loan of the residual over LEASE_PURCHASE_LOAN_TERM_P months at a used car's
 # rate; or extends it month to month for LEASE_EXTENSION_MONTHS months and then hands it back. Before it matures a
-# leased car is traded as any car is (an early return). A buyout is recorded at the first renewal on or after it, as
-# a paid-off loan is; from that day the lessor has no interest in the car.
+# leased car is traded as any car is (an early return). A buyout is recorded at the first renewal offered on or after
+# it (the day the renewal's terms are first rated), as a paid-off loan is, or when the policy ends if it ends first;
+# from that day the lessor has no interest in the car.
 LEASE_END_P = {"Returned": 0.62, "Purchased": 0.30, "Extended": 0.08}
 LEASE_RETURN_EARLY_DAYS = 30
 LEASE_PURCHASE_LOAN_P = 0.55
 LEASE_PURCHASE_LOAN_TERM_P = {36: 0.40, 48: 0.35, 60: 0.25}
 LEASE_EXTENSION_MONTHS = (1, 6)
-# A loan is recorded as paid off at the first renewal on or after its last instalment; a few borrowers pay early, at
-# this rate a year (ASSUMED), recorded at a renewal too.
+# A loan is recorded as paid off at the first renewal offered on or after its last installment (a renewal offered
+# before it still shows the loan); a few borrowers pay early, at this rate a year (ASSUMED), recorded at a renewal too.
 EARLY_PAYOFF_RATE = 0.03
 # Loan/lease gap cover (ASSUMED take-up and terms, typical of the "loan/lease payoff" endorsements insurers file).
 # Offered on a financed or leased car with collision cover, and taken by the share below: more often on a lease,

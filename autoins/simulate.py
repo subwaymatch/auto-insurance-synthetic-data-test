@@ -199,6 +199,7 @@ class Sim:
     R_umpd: np.random.Generator = None      # who buys uninsured motorist property damage cover on a car (_umpd)
     R_car: np.random.Generator = None       # the value, loan and gap cover of cars added during the simulation
     R_lease: np.random.Generator = None     # how each lease ends when it matures (_lease_ends)
+    R_buy: np.random.Generator = None       # whether a car bought is new or used, and its model year (_purchases)
     # Effective-dated histories, so a decision dated in the past sees the household as it stood then:
     assign: History = field(default_factory=History)    # car -> (rated driver, garaging ZIP), from the exposure rows
     marital: History = field(default_factory=History)   # driver -> married (1) or not
@@ -349,6 +350,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
     sim.ni.add(np.arange(n), OPENING, p["ni_drv"])
     sim.home.add(np.arange(n), OPENING, p["homeowner"])
     sim.R_review = stream(cfg.seed, "account")
+    sim.R_buy = stream(cfg.seed, "new or used purchases")
     p["score_level"] = p["score_z"].copy()               # the household's own level, which its score moves around
     _record_account(sim, np.arange(n), OPENING)
     R = sim.R
@@ -471,7 +473,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
         x_pol[P] = np.minimum(np.where(cancelled, cday, e), cal.horizon)
 
         if k > 0:
-            _renewal_changes(sim, elect, s_all, ty, change)
+            _renewal_changes(sim, elect, s_all, ty, change, rate_day)
             _work_changes(sim, elect, s_all, ty)
         events = _events(_pending_arrivals(sim, renewing, s_all, x_pol), _schedule_events(sim, P, s_all, x_pol))
         _refresh_usage(sim)
@@ -529,6 +531,7 @@ def run(cfg: C.Config, ref, pop) -> Result:
     terms["nonrenewal_reason"] = ""
     if nonrenew_term:
         terms.loc[np.concatenate(nonrenew_term), "nonrenewal_reason"] = np.concatenate(nonrenew_reason)
+    _settle_at_end(sim, terms)          # (a lease bought out before its policy ended leaves as bought)
     pop.veh = pd.DataFrame({c: st.v[c] for c in pop.veh.columns})     # now includes every vehicle ever insured
     for c in ("n_drv", "n_veh", "ni_drv", "zi", "homeowner", "bi_opt", "um_opt"):   # the policy as it stands at the end
         pop.pol[c] = st.p[c]
@@ -1989,6 +1992,22 @@ def _settle_buyouts(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
     _record_buyouts(sim, cars[due])
 
 
+def _settle_at_end(sim: Sim, terms: pd.DataFrame) -> None:
+    """Cars on a policy that ended (cancelled, or not renewed) whose lease was bought out by its last day: the buyout
+    is recorded as the policy ends (the car's latest status owned, or financed), as for a car that leaves the policy
+    itself (_settle_buyouts), rather than waiting for a renewal that will not come. `terms`: every term simulated
+    (pol, s, e, cancel_day, nonrenewal_reason); a policy's last day is its last term's cancellation, or that term's
+    end if it was not renewed. Only a policy ended by the valuation date: one still in force then shows the lease."""
+    v = sim.st.v
+    last = terms.sort_values(["pol", "s"], kind="stable").groupby("pol").tail(1)
+    cancel, e = last.cancel_day.to_numpy(), last.e.to_numpy()
+    end = np.where(cancel >= 0, cancel, np.where(last.nonrenewal_reason.to_numpy() != "", e, -1))
+    ended = np.full(len(sim.st.p["zi"]), -1, dtype=np.int64)
+    ended[last.pol.to_numpy()] = np.where((end >= 0) & (end <= sim.ref.cal.valuation_day), end, -1)
+    cars = np.flatnonzero(v["active"] & (ended[v["pol"]] >= 0))
+    _settle_buyouts(sim, cars, ended[v["pol"][cars]])
+
+
 def _handed_back(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
     """Leased cars leaving the policy on `day` (traded in or sold) go back to the lessor that day: before the lease's
     end (an early return) or at it, or after it at the end of an extension. A car already bought out is the
@@ -2333,13 +2352,16 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
     zi = p["zi"][pol]
     density = ref.zips.population_density_sqmi.to_numpy()[zi]
     in_city = (ref.zips.region.to_numpy() == "City of Chicago")[zi]
+    # bought new or used (_purchases); a used one is as old as the cars households already have
+    bought_new, u_year, _ = _purchases(sim, pol, np.zeros(len(pol), dtype=bool))
     new = population.draw_vehicles(ref, R, pol, cal.year_frac(day), p["inc_rel"][pol], density,
-                                   age_scale=C.FLEET_AGE["scale"], age_shape=C.FLEET_AGE["shape"])
+                                   age_scale=C.FLEET_AGE["scale"], age_shape=C.FLEET_AGE["shape"],
+                                   bought_new=bought_new, day=day, u_year=u_year)
     new["true_miles"], new["reported_miles"], new["use"] = population.draw_mileage(
         R, drv.commute_miles.to_numpy()[primary], (day - dob[primary]) / 365.25, drv.employed.to_numpy()[primary], extra, in_city)
     new["parking"] = population.draw_parking(R, density, p["homeowner"][pol].astype(bool))
     vage = (cal.year_frac(day) - new.model_year.to_numpy()).clip(0)
-    new["ownership"] = population.draw_ownership(R, vage, acquired=True)       # (bought now: a lease only on a new car)
+    new["ownership"] = population.draw_ownership(R, vage, acquired=True, new=bought_new)   # (a lease only on a new car)
     p_full = population.full_coverage_probability(vage, p["inc_rel"][pol], p["score_z"][pol], p["tier"][pol])
     new["has_coll"] = (new.ownership.to_numpy() != "Owned") | (R.random(len(pol)) < p_full)
     new["has_comp"] = new.has_coll | (R.random(len(pol)) < C.P_COMP_ONLY)
@@ -2348,7 +2370,7 @@ def _add_vehicles(sim: Sim, pol, day, primary) -> None:
     new["has_umpd"] = _umpd(sim, new.has_coll.to_numpy())
     new["coll_ded_opt"], new["comp_ded_opt"] = population.draw_deductibles(R, p["inc_rel"][pol], p["score_z"][pol])
     new["added_day"] = new["bought_day"] = day
-    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol])
+    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol], new=bought_new)
     _affordable(new, day, cal)
     # ranks are never reused: a car written off keeps its rank for the replacement on its way
     last_rank = np.full(len(p["zi"]), -1)
@@ -2441,22 +2463,26 @@ def _miles_then(sim: Sim, car, s, e) -> np.ndarray:
     return total / span
 
 
-def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndarray, change: np.ndarray) -> None:
+def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndarray, change: np.ndarray,
+                     offer_day: np.ndarray) -> None:
     """The customers' coverage changes at renewal: loans are paid off, older owned cars drop collision, and after a
     large increase some customers raise their deductibles. (A car on a salvage title is not among them: it loses its
-    physical damage cover once the company knows of it, _salvage_at_renewal.)"""
+    physical damage cover once the company knows of it, _salvage_at_renewal.) A loan's last installment or a lease's
+    buyout is recorded with the renewal only if it came by the renewal's offer day (`offer_day`, per policy: the day
+    its terms were first rated), so no row rated before it reflects it; one after is recorded at the next renewal, or
+    when the car or the policy leaves (_settle_buyouts, _settle_at_end)."""
     st, R, cal = sim.st, sim.R, sim.ref.cal
     v = st.v
     idx = np.flatnonzero(v["active"] & renewing[v["pol"]] & ~v["salvage_title"])
     pol = v["pol"][idx]
-    # a loan is paid off with its last instalment (recorded at the first renewal on or after it), and a few are paid
-    # early; the lender's interest ends, and with it gap cover, which only a loan or lease needs
+    # a loan is paid off with its last installment (recorded at the first renewal offered on or after it), and a few are
+    # paid early; the lender's interest ends, and with it gap cover, which only a loan or lease needs
     early = R.random(len(idx)) < 1 - np.exp(-ty[pol] * C.EARLY_PAYOFF_RATE)
-    paid_off = idx[(v["ownership"][idx] == "Financed") & ((v["loan_end"][idx] <= s_all[pol]) | early)]
+    paid_off = idx[(v["ownership"][idx] == "Financed") & ((v["loan_end"][idx] <= offer_day[pol]) | early)]
     v["ownership"][paid_off] = "Owned"
     v["has_gap"][paid_off] = False
-    # a lease bought out by the renewal is recorded with it: owned, or financed with the loan taken to buy it
-    _record_buyouts(sim, idx[(v["ownership"][idx] == "Leased") & (v["lease_until"][idx] <= s_all[pol])
+    # a lease bought out by the renewal's offer is recorded with it: owned, or financed with the loan taken to buy it
+    _record_buyouts(sim, idx[(v["ownership"][idx] == "Leased") & (v["lease_until"][idx] <= offer_day[pol])
                              & np.isin(v["lease_end"][idx], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN])])
     age = cal.year_frac(s_all[pol]) - v["model_year"][idx]
     h = np.interp(age, C.DROP_PD_AGE_KNOTS, C.DROP_PD_RATE)
@@ -2647,15 +2673,33 @@ def _affordable(new: pd.DataFrame, day, cal) -> None:
     new["coll_ded_opt"] = coll
 
 
+def _purchases(sim: Sim, pol: np.ndarray, lessee: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For cars bought by the households of policies `pol` (replacements, or cars added to a policy): whether each is
+    bought new (population.purchase_new; a household whose old car was on a lease, `lessee`, takes a new one more
+    often: config.LEASE_RETURN_REPLACEMENT), a uniform draw for a new car's model year (population.new_model_year),
+    and whether a lessee's new car is leased again. Three draws per car from a stream of their own (sim.R_buy), so the
+    other draws stay where they were."""
+    U = (sim.R if getattr(sim, "R_buy", None) is None else sim.R_buy).random((len(pol), 3))
+    lessee = np.asarray(lessee, dtype=bool)
+    LR = C.LEASE_RETURN_REPLACEMENT
+    new = np.where(lessee, U[:, 0] < LR["new"], population.purchase_new(U[:, 0], sim.st.p["inc_rel"][pol]))
+    return new, U[:, 1], lessee & new & (U[:, 2] < LR["lease"])
+
+
 def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFrame:
     """New vehicles replacing `old`, insured from `day`. They keep the old vehicle's driver, use and deductibles,
-    unless that driver has left: then the car goes to another driver and its mileage and use are theirs."""
+    unless that driver has left: then the car goes to another driver and its mileage and use are theirs. Each is
+    bought new or used (_purchases): a household whose old car was on a lease (handed back, or written off) usually
+    takes a new car, leased again or financed (config.LEASE_RETURN_REPLACEMENT)."""
     st, ref, R = sim.st, sim.ref, sim.R
     cal, v, p = ref.cal, st.v, st.p
     pol = v["pol"][old]
+    lessee = v["ownership"][old] == "Leased"
+    bought_new, u_year, lease_again = _purchases(sim, pol, lessee)
     density = ref.zips.population_density_sqmi.to_numpy()[p["zi"][pol]]
     new = population.draw_vehicles(ref, R, pol, cal.year_frac(day), p["inc_rel"][pol], density,
-                                   age_scale=C.REPLACEMENT_AGE["scale"], age_shape=C.REPLACEMENT_AGE["shape"])
+                                   age_scale=C.REPLACEMENT_AGE["scale"], age_shape=C.REPLACEMENT_AGE["shape"],
+                                   bought_new=bought_new, day=day, u_year=u_year)
     for c in ("rank", "primary_drv", "extra_vehicle", "true_miles", "reported_miles", "use", "parking",
               "coll_ded_opt", "comp_ded_opt"):
         new[c] = v[c][old]
@@ -2677,14 +2721,15 @@ def _draw_replacements(sim: Sim, old: np.ndarray, day: np.ndarray) -> pd.DataFra
             col[left] = x
             new[c] = col
     vage = (cal.year_frac(day) - new.model_year.to_numpy()).clip(0)
-    new["ownership"] = population.draw_ownership(R, vage, acquired=True)
+    own = population.draw_ownership(R, vage, acquired=True, new=bought_new)
+    new["ownership"] = np.where(lessee & bought_new, np.where(lease_again, "Leased", "Financed"), own)
     p_full = population.full_coverage_probability(vage, p["inc_rel"][pol], p["score_z"][pol], p["tier"][pol])
     new["has_coll"] = (new.ownership.to_numpy() != "Owned") | (R.random(len(old)) < p_full)
     new["has_comp"] = new.has_coll | (R.random(len(old)) < C.P_COMP_ONLY)
     new["full_glass"] = new.has_comp & (R.random(len(old)) < C.FULL_GLASS_P)
     new["has_rent"], new["rent_opt"], new["has_tow"] = population.draw_addons(R, new.has_coll.to_numpy(), new.has_comp.to_numpy())
     new["added_day"] = new["bought_day"] = day
-    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol])
+    population.equip_cars(sim.R_car, cal, new, p["score_z"][pol], new=bought_new)
     new["has_umpd"] = _umpd(sim, new.has_coll.to_numpy())
     _affordable(new, day, cal)
     new["veh"] = len(v["pol"]) + np.arange(len(old))

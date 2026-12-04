@@ -83,11 +83,34 @@ EXCLUDED_SHARE_BAND = (0.012, 0.030)
 GAP_MAX_SHARE, GAP_PREMIUM_LOAD = 0.25, 0.06
 PLATE_FORMAT = r"[A-Z]{2} \d{5}|[A-Z]\d{2} \d{4}"     # Illinois passenger plates: AB 12345, and the older A12 3456
 LOAN_TERMS = {"Financed": [36, 48, 60, 72, 84], "Leased": [24, 36, 39, 48]}      # months (config.LOAN_TERM_P, LEASE_TERM_P)
+# the longest loan term (months) lenders write on a car this many years after its model year went on sale, and the
+# smallest loan they write (config.LOAN_MAX_TERM_BY_AGE, LOAN_MIN_AMOUNT)
+LOAN_MAX_TERM_BY_AGE = {0: 84, 5: 72, 8: 60, 10: 48, 13: 36}
+LOAN_MIN_AMOUNT = 5_000
 LOAN_APR_PCT = (1.9, 24.0)                          # config.LOAN_APR: the lowest and highest annual rate
 ODOMETER_MOST_PER_YEAR = 20_000                     # no car joins with more miles for each year since its model year went on
                                                     # sale (twice config.MILEAGE_NORM, rounded up)
 MAILED_ELSEWHERE_BAND = (0.015, 0.045)              # share of policies whose mailing ZIP is not the garaging one (3% assumed)
 WAIVER_UNDER = 5.00                                 # an additional or return premium under this is waived (config.PREMIUM_WAIVER_UNDER)
+# Cars bought and the fleet in force (integrity_audit_v1118_vehicles). A car bought new joins with at most delivery
+# miles (config.DELIVERY_MILES). About a quarter of the cars households buy are new (config.NEW_PURCHASE; Cox
+# Automotive's 2024 retail sales: 13.1 million new, 37.4 million used); each of the two latest full model years is
+# about 5% to 6% of the cars in force (new cars come in at about 5% of the fleet a year; config.FLEET_AGE); the mean
+# age of the cars in force (calendar year less model year) and the share ten or more years old stay in the range of
+# Chicago's crash fleet 2021-25 (City of Chicago Traffic Crashes - Vehicles: 8.9 to 9.8 years, 41% to 48%). A
+# household handing back a lease takes a new car at least four times in five, and leases it about half the time
+# (config.LEASE_RETURN_REPLACEMENT); the share of car-years on a lease moves by at most 0.3 points from the extract's
+# first full year to its last. A telematics trip gets longer as a car is driven more (the correlation of log trip
+# length with log annualized miles over scored periods), and few periods average more than 8 trips a day.
+DELIVERY_MILES_MOST = 150
+NEW_PURCHASE_SHARE_BAND = (0.20, 0.35)
+LATEST_MODEL_YEAR_SHARE_BAND = (0.04, 0.07)
+FLEET_MEAN_AGE_BAND = (8.9, 9.8)
+FLEET_TEN_PLUS_BAND = (0.41, 0.48)
+LESSEE_NEW_BAND, LESSEE_LEASED_BAND = (0.80, 1.00), (0.40, 0.70)
+LEASE_SHARE_DRIFT_BAND = (-0.3, 0.3)
+TRIP_LENGTH_CORR_BAND = (0.40, 1.00)
+TRIPS_PER_DAY_P99_BAND = (2.0, 8.0)
 
 # Each full accident year's actual loss ratio against its expected one (answer key): the claims simulated are
 # consistent with their expectation, give or take claim luck. Calibration itself is held by the expected loss
@@ -1061,7 +1084,12 @@ def integrity_renewals(rep, offers, term, risk, valuation, veh=None, clm=None, f
         ec = pd.DataFrame({"i": np.arange(len(exp)), "policy_id": exp["policy_id"].to_numpy(),
                            "s": exp["effective_date"].to_numpy(), "c": exp["cancel_date"].fillna("").to_numpy(),
                            "request": (exp["cancel_reason"] == "Insured Request").to_numpy()})
-        ec = ec[ec["request"] & (ec["c"] != "")].merge(wk, on="policy_id")
+        ec = ec[ec["request"] & (ec["c"] != "")]
+        # (only a cancellation for want of a car: none left on the policy that day. A customer's own cancellation with
+        # a car still on it is known the day it is made, though a car written off earlier in the term is reported later)
+        vc = veh[["policy_id", "added_date", "removed_date"]].merge(ec[["i", "policy_id", "c"]], on="policy_id")
+        left = vc[(vc["added_date"] <= vc["c"]) & ~(vc["removed_date"] <= vc["c"])]["i"].unique()
+        ec = ec[~ec["i"].isin(left)].merge(wk, on="policy_id")
         # (a renewal cancelled from its first day, the policy having ended before it: by the write-off before it)
         ec = ec[((ec["removed_date"] > ec["s"]) & (ec["removed_date"] <= ec["c"]))
                 | ((ec["c"] == ec["s"]) & (ec["removed_date"] <= ec["c"]) & (ec["known"] > ec["c"]))]
@@ -2700,6 +2728,165 @@ def integrity_audit_v1117(rep, t: dict, valuation, vehicle_truth=None) -> None:
               f"({int((rv['contact_method'] == 'Phone Call').sum())} by phone)")
 
 
+def _car_year_shares(ex: pd.DataFrame, model_year: np.ndarray, years: list, valuation, leased_until=None) -> dict:
+    """For each calendar year, the car-years in force that year (each risk row's days in it, to the valuation date)
+    and, by them, the cars' mean age (the year less the model year, as the City of Chicago's crash data counts it),
+    the share ten or more years old, the shares of the two latest full model years (a year and two years old), and,
+    with `leased_until` (per row: the last day the car was on a lease, NaT if never), the share on a lease."""
+    s_ = pd.to_datetime(ex["coverage_start_date"])
+    e_ = pd.to_datetime(ex["coverage_end_date"]).fillna(pd.Timestamp(valuation) + pd.Timedelta(days=1))
+    e_ = e_.clip(upper=pd.Timestamp(valuation) + pd.Timedelta(days=1))
+    out = {}
+    for y in years:
+        a, b = pd.Timestamp(f"{y}-01-01"), pd.Timestamp(f"{y + 1}-01-01")
+        lo, hi = np.maximum(s_, a), np.minimum(e_, b)
+        w = (hi - lo).dt.days.clip(lower=0).to_numpy(dtype=float)
+        if w.sum() <= 0:
+            continue
+        age = y - np.asarray(model_year)
+        out[y] = {"mean_age": float(np.average(age, weights=w)), "ten_plus": float(w[age >= 10].sum() / w.sum()),
+                  "one": float(w[age == 1].sum() / w.sum()), "two": float(w[age == 2].sum() / w.sum())}
+        if leased_until is not None:
+            on = (np.minimum(hi, leased_until) - lo).dt.days.clip(lower=0).fillna(0)
+            out[y]["leased"] = float(on.to_numpy(dtype=float).sum() / w.sum())
+    return out
+
+
+def integrity_audit_v1118_vehicles(rep, t: dict, valuation, vehicle_truth=None, start=None) -> None:
+    """Checks added for the vehicle findings of the audit of v1.1.18 (tests/test_audit_v1118_vehicles.py): new cars
+    enter the book (about a quarter of the cars bought while insured here, the next model year from 1 October), so
+    the newest model years keep their share and the fleet's age holds; a household handing back a lease takes a new
+    car, leased about half the time, and the share of cars on a lease holds; a lease bought out is recorded at the
+    first renewal offered on or after it, or as the policy ends, and no row rated before it shows it; telematics trips
+    get longer as a car is driven more; and an excluded driver's accidents reported by other insurers all came before
+    the driver was listed here. (Loan terms by the car's age: integrity_vehicle_finance.) `vehicle_truth`: the answer
+    key's insured_vehicle_truth (how and when each lease ended); `start`: the first day of the extract (by default
+    the first 1 January after the earliest term began)."""
+    dt = pd.to_datetime
+    veh, vmy, pol, ex, term = t["insured_vehicle"], t["vehicle_model_year"], t["policy"], t["exposure"], t["policy_term"]
+    val = pd.Timestamp(valuation)
+    start = pd.Timestamp(start) if start is not None else pd.Timestamp(f"{dt(term['effective_date']).min().year + 1}-01-01")
+    my = vmy.set_index("vehicle_model_year_id")["model_year"]
+    v = veh.assign(model_year=my.reindex(veh["vehicle_model_year_id"]).to_numpy(),
+                   inception=pol.set_index("policy_id")["original_inception_date"].reindex(veh["policy_id"]).to_numpy())
+    added = dt(v["added_date"])
+    lease_info = vehicle_truth is not None and "lease_end" in vehicle_truth
+    if lease_info:
+        lt = vehicle_truth.set_index("insured_vehicle_id")
+        v["lease_end"] = lt["lease_end"].reindex(v["insured_vehicle_id"]).to_numpy()
+        v["lease_end_date"] = lt["lease_end_date"].reindex(v["insured_vehicle_id"]).to_numpy()
+
+    # ---- 1. new cars enter the book: of the cars bought while insured here during the extract (replacements, and cars
+    # added after the policy began), about a quarter are new (joined with delivery miles); a car bought new from
+    # 1 October can be the next model year (where the catalog has it); and no car joins before its model year went on
+    # sale, nor is of a model year later than the year after it joined
+    bought = v[(v["added_date"] > v["inception"]) & (added >= start) & (added <= val)]
+    new = bought[bought["odometer_at_inception"] <= DELIVERY_MILES_MOST]
+    rep.band("share of the cars bought while insured here during the extract that were bought new",
+             len(new) / max(len(bought), 1), NEW_PURCHASE_SHARE_BAND, "{:.1%}")
+    on_sale = dt((v["model_year"] - 1).astype(str) + "-10-01")
+    early = v[(added < on_sale) | (v["model_year"] > added.dt.year + 1)]
+    nd = dt(new["added_date"])
+    q4 = new[(nd.dt.month >= 10) & (nd.dt.year < int(vmy["model_year"].max()))]
+    nxt = q4[q4["model_year"] > dt(q4["added_date"]).dt.year]
+    rep.check("no car joins before its model year went on sale (1 October of the year before) or is of a model year later "
+              "than the year after it joined; cars bought new from 1 October include the next model year",
+              early.empty and (len(nxt) > 0 or len(q4) < 20),
+              f"{len(new):,} of {len(bought):,} cars bought during the extract new; of {len(q4):,} bought new from October "
+              f"to December, {len(nxt):,} the next model year")
+
+    # ---- 2. the fleet in force, year by year: the two latest full model years each hold their share (new cars keep
+    # coming), and the mean age and the share ten or more years old stay in the range of Chicago's crash fleet
+    years = [y for y in range(start.year, val.year + 1) if pd.Timestamp(f"{y}-01-01") >= start and pd.Timestamp(f"{y}-12-31") <= val]
+    car_my = v.set_index("insured_vehicle_id")["model_year"].reindex(ex["insured_vehicle_id"]).to_numpy()
+    leased_until = None
+    if lease_info:
+        # (a car on a lease: until the lease ended, if it has; one still shown leased, through all its cover; NaT if
+        # never leased)
+        lv = v.set_index("insured_vehicle_id")
+        ended = dt(lv["lease_end_date"].replace("", None)).reindex(ex["insured_vehicle_id"]).reset_index(drop=True)
+        still = pd.Series((lv["ownership"] == "Leased").reindex(ex["insured_vehicle_id"]).to_numpy()) & ended.isna()
+        leased_until = ended.mask(still, pd.Timestamp("2262-01-01"))
+    fleet = _car_year_shares(ex.reset_index(drop=True), car_my, years, val, leased_until)
+    if fleet:
+        f = pd.DataFrame(fleet).T
+        latest = f.loc[[y for y in f.index if y >= start.year + 2], ["one", "two"]]
+        if len(latest):
+            rep.band(f"lowest share of car-years in a year of one of its two latest full model years ({latest.index.min()}-"
+                     f"{latest.index.max()})", float(latest.min().min()), LATEST_MODEL_YEAR_SHARE_BAND, "{:.1%}",
+                     key="lowest share of the two latest full model years")
+            rep.band("highest share of car-years in a year of one of its two latest full model years",
+                     float(latest.max().max()), LATEST_MODEL_YEAR_SHARE_BAND, "{:.1%}")
+        rep.band(f"lowest mean age of the cars in force in a year, {f.index.min()}-{f.index.max()} (year less model year)",
+                 float(f["mean_age"].min()), FLEET_MEAN_AGE_BAND, key="lowest mean age of the cars in force")
+        rep.band("highest mean age of the cars in force in a year (year less model year)", float(f["mean_age"].max()),
+                 FLEET_MEAN_AGE_BAND)
+        rep.band("lowest share of car-years ten or more model years old in a year", float(f["ten_plus"].min()),
+                 FLEET_TEN_PLUS_BAND, "{:.1%}")
+        rep.band("highest share of car-years ten or more model years old in a year", float(f["ten_plus"].max()),
+                 FLEET_TEN_PLUS_BAND, "{:.1%}")
+        if "leased" in f and len(f) > 1:
+            rep.band(f"change in the share of car-years on a lease from {f.index.min()} ({f['leased'].iloc[0]:.2%}) to "
+                     f"{f.index.max()} ({f['leased'].iloc[-1]:.2%}), points", float(f["leased"].iloc[-1] - f["leased"].iloc[0]) * 100,
+                     LEASE_SHARE_DRIFT_BAND, key="change in the share of car-years on a lease")
+
+    # ---- 3. a household handing back a lease (or losing a leased car) takes a new car, leased again about half the time
+    own = veh.set_index("insured_vehicle_id")["ownership"]
+    repl = v[v["replaces_insured_vehicle_id"].notna() & (added >= start)]
+    lessee = repl[own.reindex(repl["replaces_insured_vehicle_id"]).to_numpy() == "Leased"]
+    if len(lessee):
+        leased = (lessee["ownership"] == "Leased") | (lessee["lease_end"].notna() if lease_info else False)
+        rep.band(f"share of the {len(lessee):,} cars replacing a leased car that were bought new",
+                 float((lessee["odometer_at_inception"] <= DELIVERY_MILES_MOST).mean()), LESSEE_NEW_BAND, "{:.1%}",
+                 key="share of the cars replacing a leased car bought new")
+        rep.band("share of the cars replacing a leased car that were leased", float(leased.mean()), LESSEE_LEASED_BAND, "{:.1%}")
+
+    # ---- 4. a lease bought out is recorded at the first renewal offered on or after the buyout, or as the policy ends:
+    # no car bought out shows leased once its policy has ended (by the valuation date), and no row rated before the
+    # buyout shows it (a car bought with cash drops its gap cover only on a row rated on or after the buyout)
+    if lease_info:
+        last = term.sort_values(["policy_id", "term_number"], kind="stable").groupby("policy_id").tail(1)
+        ends = last["cancel_date"].where(last["cancel_date"].notna(), last["expiration_date"].where(last["nonrenewal_reason"].notna()))
+        pol_end = pd.Series(ends.to_numpy(), index=last["policy_id"].to_numpy())
+        bo = v[v["lease_end"].isin(["Purchased", "Purchased with a Loan"])]
+        end = bo["policy_id"].map(pol_end)
+        stuck = bo[(bo["ownership"] == "Leased") & bo["removed_date"].isna() & end.notna() & (end <= str(val.date()))
+                   & (end >= bo["lease_end_date"])]
+        cash = bo.loc[bo["lease_end"] == "Purchased"].set_index("insured_vehicle_id")["lease_end_date"]
+        r = ex[ex["insured_vehicle_id"].isin(cash.index)].sort_values(["insured_vehicle_id", "coverage_start_date", "exposure_id"])
+        r = r.assign(prev_gap=r.groupby("insured_vehicle_id")["gap_coverage"].shift(),
+                     bought=cash.reindex(r["insured_vehicle_id"]).to_numpy())
+        dropped = r[(r["prev_gap"] == "Y") & (r["gap_coverage"] == "N") & (r["collision_premium"] > 0)]
+        foresight = dropped[dropped["rating_date"] < dropped["bought"]]
+        rep.check("a lease bought out is recorded at the first renewal offered on or after the buyout, or as the policy ends: "
+                  "no car bought out still shows leased after its policy ended, and no row rated before the buyout shows "
+                  "it (a car bought with cash drops its gap cover only on a row rated on or after the buyout)",
+                  stuck.empty and foresight.empty,
+                  f"{len(bo):,} leases bought out, {int((bo['ownership'] == 'Leased').sum()):,} not yet recorded (their "
+                  f"policy still in force); {len(dropped):,} cash buyouts shown by gap cover dropping, {len(foresight)} "
+                  f"on a row rated before the buyout; {len(stuck)} still leased after the policy ended")
+
+    # ---- 5. telematics: a car driven more makes longer trips, not only more of them (trips a day stay few)
+    ts = t["telematics_score"]
+    ts = ts[(ts["days_monitored"] >= 45) & (ts["trips"] > 0) & (ts["miles_driven"] > 0)]
+    if len(ts) >= 50:
+        annual = ts["miles_driven"] / ts["days_monitored"] * 365.25
+        corr = float(np.corrcoef(np.log(ts["miles_driven"] / ts["trips"]), np.log(annual))[0, 1])
+        per_day = ts["trips"] / ts["days_monitored"]
+        rep.band(f"correlation of a scored period's log trip length with its log annualized miles ({len(ts):,} periods of 45 "
+                 "days or more)", corr, TRIP_LENGTH_CORR_BAND, key="correlation of log trip length with log annual miles")
+        rep.band("99th percentile of trips a day in a scored period", float(per_day.quantile(0.99)), TRIPS_PER_DAY_P99_BAND, "{:.1f}")
+
+    # ---- 6. an excluded driver's accidents reported by other insurers (Prior Carrier Report) all came before the driver
+    # was listed on the policy: the company keeps no record of the driver from before then
+    inc, drv = t["driver_incident"], t["driver"]
+    x = inc.merge(drv[["driver_id", "added_date", "driver_status"]], on="driver_id")
+    pc = x[(x["source"] == "Prior Carrier Report") & (x["incident_date"] >= x["added_date"])]
+    rep.check("no incident reported by a prior carrier is dated on or after the day its driver was listed on the policy",
+              pc.empty, f"{int((x['source'] == 'Prior Carrier Report').sum()):,} prior carrier reports; {len(pc)} dated after the "
+              f"driver was listed (statuses {pc['driver_status'].value_counts().to_dict()})")
+
+
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
     """Reinstatement after a cancellation for non-payment: the reinstatement reverses a non-payment cancellation of the
     same term, effective the same day, within the window; the term runs on; everything past due is paid the day of the
@@ -3471,11 +3658,21 @@ def integrity_vehicle_finance(rep, t: dict, valuation, vtruth=None) -> None:
         bought_out = ((ln["lease_end"] == "Purchased with a Loan") & (ln["loan_start_date"] == ln["lease_end_date"])
                       & (ln["ownership"] == "Financed")).to_numpy()
         lease = (ln["ownership"] == "Leased").to_numpy()
-        terms_ok = np.where(lease, ln["loan_term_months"].isin(LOAN_TERMS["Leased"]), ln["loan_term_months"].isin(LOAN_TERMS["Financed"]))
+        # (a loan no longer than lenders write on a car of its age when the loan began, and none under the smallest
+        # they write: an older car's loans are shorter)
+        age = (dt(ln["loan_start_date"]) - dt(on_sale)).dt.days.to_numpy() / 365.25
+        caps = np.array(list(LOAN_MAX_TERM_BY_AGE.values()))
+        cap = caps[np.clip(np.searchsorted(list(LOAN_MAX_TERM_BY_AGE), age, side="right") - 1, 0, len(caps) - 1)]
+        terms_ok = np.where(lease, ln["loan_term_months"].isin(LOAN_TERMS["Leased"]),
+                            ln["loan_term_months"].isin(LOAN_TERMS["Financed"]) & (ln["loan_term_months"] <= cap)
+                            & (ln["loan_original_amount"] >= LOAN_MIN_AMOUNT))
+        by_age = ln[~lease].groupby(pd.cut(age[~lease], [0, 5, 8, 10, 99], right=False, labels=["under 5", "5-8", "8-10", "10+"]),
+                                    observed=True)["loan_term_months"].mean()
         rep.check("the answer key holds a loan or lease for exactly the cars financed or leased at their latest status: "
                   "begun once the model year was on sale, on the day the car joined the policy (or before the policy "
                   "began, or for a loan the day the car was bought at the end of its lease), with a term, rate and amount "
-                  "lenders write, and a residual value only on a lease",
+                  "lenders write (a loan no longer than they write on a car of its age when it began, and none under "
+                  f"${LOAN_MIN_AMOUNT:,}), and a residual value only on a lease",
                   bool((has.to_numpy() == v["ownership"].isin(["Financed", "Leased"]).to_numpy()).all())
                   and bool((ln["loan_start_date"] >= on_sale).all())
                   and bool(((dt(ln["added_date"]).to_numpy() == joined) | bought_out).all())
@@ -3483,17 +3680,20 @@ def integrity_vehicle_finance(rep, t: dict, valuation, vtruth=None) -> None:
                   and bool((ln["loan_original_amount"] > 0).all())
                   and bool(((ln["loan_balloon_amount"] > 0).to_numpy() == lease).all())
                   and bool((ln["loan_balloon_amount"] < ln["loan_original_amount"]).all()),
-                  f"{len(ln):,} loans and leases; average loan term {ln.loc[~lease, 'loan_term_months'].mean():.1f} months, "
-                  f"average rate {ln['loan_apr_pct'].mean():.1f}%; {int(bought_out.sum()):,} loans taken to buy a leased car")
+                  f"{len(ln):,} loans and leases; average loan term {ln.loc[~lease, 'loan_term_months'].mean():.1f} months "
+                  f"(by the car's age when it began, years: {by_age.round(1).to_dict()}), average rate "
+                  f"{ln['loan_apr_pct'].mean():.1f}%; {int(bought_out.sum()):,} loans taken to buy a leased car")
         # ---- a lease's end (the answer key's lease_end and lease_end_date): a car is insured on its lease only until
         # the lease ends. Handed back (in the lease's last weeks, or earlier as a trade): its cover ends that day.
         # Extended: month to month, for at most six months past the lease's end, then handed back. Bought: on the
-        # lease's last day; the policy records it (owned, or financed from that day) at its next renewal, so a car
-        # still recorded as leased has no term beginning after it; a lease that has not ended has no cover past its end
+        # lease's last day; the policy records it (owned, or financed from that day) at the first renewal offered on or
+        # after it (or as the car or the policy leaves), so a car still recorded as leased was on no term offered after
+        # it; a lease that has not ended has no cover past its end
         term = t["policy_term"].set_index("policy_term_id")
-        rows = risk.assign(term_start=term["effective_date"].reindex(risk["policy_term_id"]).to_numpy())
+        rows = risk.assign(term_start=term["effective_date"].reindex(risk["policy_term_id"]).to_numpy(),
+                           term_offer=term["offer_date"].reindex(risk["policy_term_id"]).to_numpy())
         cover = rows.groupby("insured_vehicle_id")["coverage_end_date"].max()
-        start = rows[rows["coverage_start_date"] == rows["term_start"]].groupby("insured_vehicle_id")["term_start"].max()
+        start = rows[rows["coverage_start_date"] == rows["term_start"]].groupby("insured_vehicle_id")["term_offer"].max()
         lv = v.assign(cover_end=cover.reindex(v["insured_vehicle_id"]).to_numpy(),
                       last_term=start.reindex(v["insured_vehicle_id"]).to_numpy())
         lv = lv[(lv["ownership"] == "Leased") & lv["cover_end"].notna()]
@@ -3510,8 +3710,9 @@ def integrity_vehicle_finance(rep, t: dict, valuation, vtruth=None) -> None:
         past = (cover_end - end).dt.days
         owned = v[v["lease_end"].fillna("").str.startswith("Purchased") & (v["ownership"] != "Leased")]
         rep.check("a car is insured on its lease only until the lease ends: handed back (its cover ends that day), extended "
-                  "for at most six months and then handed back, or bought on its last day (recorded at the next renewal: "
-                  "a car still shown leased has no term beginning after it); a car bought shows owned or financed",
+                  "for at most six months and then handed back, or bought on its last day (recorded at the first renewal "
+                  "offered on or after it: a car still shown leased was on no term offered after it); a car bought shows "
+                  "owned or financed",
                   bool(ok.all()) and bool(owned["ownership"].isin(["Owned", "Financed"]).all())
                   and bool((owned.loc[owned["lease_end"] == "Purchased", "ownership"] == "Owned").all()),
                   f"{len(lv):,} cars leased at their latest status, the longest insured {int(max(past.max(), 0)):,} days past "
@@ -4139,6 +4340,7 @@ def main() -> None:
     integrity_audit_v1114(rep, t, valuation, truth)
     integrity_audit_v1115(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
     integrity_audit_v1117(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
+    integrity_audit_v1118_vehicles(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None, start=start)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)
