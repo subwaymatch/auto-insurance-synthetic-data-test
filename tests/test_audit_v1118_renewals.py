@@ -152,7 +152,7 @@ class IssuedAsBookedTest(unittest.TestCase):
                              "x": [cut] * 3 + ([removed, removed] if rerated else []) + [self.S, self.S],
                              "rated_on": [-6] * 3 + ([later, later] if rerated else []) + [later, later],
                              "gone_known": -1})
-        return simulate._unbooked_changes(sim, T, np.array([0]), np.array([1, 3]), np.array([0]), rows, np.array([0]))
+        return simulate._unbooked_changes(sim, T, np.array([0]), np.array([1, 3]), np.array([0]), rows, np.array([0]))[:2]
 
     def test_a_replacement_booked_only_on_the_report_is_not_on_the_renewal_as_issued(self) -> None:
         unbooked, unseen = self.case()
@@ -166,6 +166,63 @@ class IssuedAsBookedTest(unittest.TestCase):
         self.assertEqual([x.tolist() for x in self.case(rerated=False)], [[], []])
         # a car leaving on the renewal date itself, the renewal revised that day: gone, as the books knew
         self.assertEqual([x.tolist() for x in self.case(rerated=False, removed=self.S, rate_day=self.S)], [[], []])
+
+
+class AsBookedTest(unittest.TestCase):
+    """simulate._as_booked: a renewal issued before a loss was reported is written with each car as the books held it
+    on its rating day (the expiring term's row then), not as the live state has it after the loss the company has not
+    heard of; what it did learn by the renewal (a car joining with it, the household's own changes at it) comes from
+    the policy as it now stands. (The case: car 1 written off with its loan paid off by the claim, which ended its gap
+    cover in the live state; the books still show the loan's gap cover.)"""
+
+    S, RATED = 180, 150
+    FIELDS = ("has_coll", "coll_ded_opt", "has_comp", "comp_ded_opt", "full_glass", "has_rent", "rent_opt", "has_tow",
+              "has_umpd", "has_gap")
+
+    def sim(self) -> SimpleNamespace:
+        n = 3
+        v = {"pol": np.zeros(n, dtype=int), "primary_drv": np.array([0, 1, 1]), "zi": np.array([7, 7, 7]),
+             "reported_miles": np.array([12_000.0, 9_000.0, 6_000.0]), "use": np.array(["Commute", "Commute", "Pleasure"]),
+             "rank": np.array([0, 1, 2]), "active": np.array([True, False, True]),
+             "has_coll": np.ones(n, dtype=bool), "coll_ded_opt": np.array([1, 1, 2]), "has_comp": np.ones(n, dtype=bool),
+             "comp_ded_opt": np.array([1, 1, 1]), "full_glass": np.zeros(n, dtype=bool), "has_rent": np.zeros(n, dtype=bool),
+             "rent_opt": np.zeros(n, dtype=int), "has_tow": np.zeros(n, dtype=bool), "has_umpd": np.zeros(n, dtype=bool),
+             "has_gap": np.zeros(n, dtype=bool)}                       # (car 1's gap ended with its loan at the loss)
+        p = {"zi": np.array([7]), "homeowner": np.array([1]), "bi_opt": np.array([2]), "um_opt": np.array([2]),
+             "med_opt": np.array([1]), "pay_plan": np.array([0]), "multi_policy": np.array([0])}
+        drv = pd.DataFrame({"pol": [0, 0], "marital": ["M", "M"], "added_day": [0, 0], "removed_day": [-1, -1],
+                            "dob_day": [born(self.S, 50, 0), born(self.S, 48, 0)]})
+        return SimpleNamespace(st=SimpleNamespace(v=v, p=p), pop=SimpleNamespace(drv=drv), ref=SimpleNamespace(cal=CAL))
+
+    def books(self) -> pd.DataFrame:
+        # the expiring term's rows on the rating day: both cars, car 1 on its loan's gap cover, declared at 4,500 miles
+        return pd.DataFrame({"veh": [0, 1], "drv": [0, 1], "zi": [7, 7], "married": [1, 1], "homeowner": [1, 1],
+                             "reported_miles": [12_000.0, 4_500.0], "use": ["Commute", "Pleasure"], "multi_car": [1, 1],
+                             "coll_ded": [500, 500], "comp_ded": [250, 250], "rent_opt": [-1, -1], "full_glass": [False, False],
+                             "has_tow": [False, False], "has_umpd": [False, False], "has_gap": [False, True],
+                             "bi_opt": [2, 2], "um_opt": [2, 2], "med_opt": [1, 1], "rated_on": [10, 10]})
+
+    def test_a_lost_car_is_written_as_the_books_held_it(self) -> None:
+        sim = self.sim()
+        T = SimpleNamespace(rate_day=np.array([self.RATED]), s=np.array([self.S]))
+        house, cover = simulate._as_booked(sim, T, np.array([0, 1]), self.books())
+        self.assertEqual(cover["has_gap"].tolist(), [False, True])           # the gap cover the books held
+        self.assertEqual(house["reported_miles"].tolist(), [12_000.0, 4_500.0])
+        self.assertEqual(list(house["use"]), ["Commute", "Pleasure"])
+        self.assertEqual(house["multi_car"].tolist(), [1, 1])
+        # the live state alone (the defect) would drop the gap cover before the company knew of the loss
+        self.assertFalse(sim.st.v["has_gap"][1])
+
+    def test_what_the_company_learned_by_the_renewal_comes_from_the_policy_now(self) -> None:
+        sim = self.sim()
+        T = SimpleNamespace(rate_day=np.array([self.S]), s=np.array([self.S]))
+        chosen = simulate._chosen_terms(sim, np.array([True]), np.array([0, 2]))
+        sim.st.v["coll_ded_opt"][0] = 3                                     # a deductible raised at the renewal
+        house, cover = simulate._as_booked(sim, T, np.array([0, 1, 2]), self.books(), chosen)
+        self.assertEqual(cover["coll_ded_opt"].tolist(), [3, 1, 2])          # car 0 as changed, car 2 joining as it is
+        self.assertEqual(cover["has_gap"].tolist(), [False, True, False])
+        self.assertEqual(house["reported_miles"].tolist(), [12_000.0, 4_500.0, 6_000.0])
+        self.assertEqual(house["multi_car"].tolist(), [1, 1, 1])
 
 
 class KeptWreckTest(unittest.TestCase):
