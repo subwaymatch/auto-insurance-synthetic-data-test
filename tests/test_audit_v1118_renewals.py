@@ -168,6 +168,50 @@ class IssuedAsBookedTest(unittest.TestCase):
         self.assertEqual([x.tolist() for x in self.case(rerated=False, removed=self.S, rate_day=self.S)], [[], []])
 
 
+class KeptWreckTest(unittest.TestCase):
+    """simulate._salvage_at_renewal: a car its owner kept after a total loss keeps, on every renewal rated before its
+    claim is reported, the physical damage cover the books held, though the first such renewal runs without it. A
+    six-month policy can renew twice before the report: the second renewal is issued with the cover too, and adjusted
+    back to its start on the report day. (The case: a loss on day 100, reported on day 300; renewals on days 105, 285
+    and 465, rated 35 days before.)"""
+
+    LOSS, REPORT = 100, 300
+
+    def sim(self, held: bool = True) -> SimpleNamespace:
+        v = {"pol": np.array([0]), "active": np.array([True]), "salvage_title": np.array([True]),
+             "salvage_day": np.array([self.LOSS]), "salvage_known": np.array([self.REPORT]), "lost_unknown": np.array([False])}
+        v.update({c: np.array([c in ("has_coll", "has_comp", "has_rent")]) for c in simulate.PHYSICAL_DAMAGE})
+        return SimpleNamespace(st=SimpleNamespace(v=v), ref=SimpleNamespace(cal=CAL), held_cover=[] if held else None)
+
+    def renew(self, sim, s: int) -> list[int]:
+        T = SimpleNamespace(s=np.array([s]), rate_day=np.array([s - 35]))
+        cars = simulate._salvage_at_renewal(sim, T, np.array([0]))
+        # (_issued_before_known: issued with the cover, run without it; what the books held is kept)
+        v = sim.st.v
+        if len(cars) and sim.held_cover is not None:
+            sim.held_cover.append(pd.DataFrame({"car": cars, **{c: v[c][cars].copy() for c in simulate.PHYSICAL_DAMAGE}}))
+        for c in simulate.PHYSICAL_DAMAGE:
+            v[c][cars] = False
+        return cars.tolist()
+
+    def test_every_renewal_before_the_report_is_issued_with_the_cover(self) -> None:
+        sim = self.sim()
+        self.assertEqual(self.renew(sim, 105), [0])
+        cover = {c: bool(sim.st.v[c][0]) for c in simulate.PHYSICAL_DAMAGE}
+        self.assertFalse(any(cover.values()))                    # the first renewal runs without it
+        self.assertEqual(self.renew(sim, 285), [0])               # the second, rated before the report: issued with it
+        # after the report the company knows: the renewal is written without it, nothing to adjust
+        T = SimpleNamespace(s=np.array([465]), rate_day=np.array([430]))
+        self.assertEqual(simulate._salvage_at_renewal(sim, T, np.array([0])).tolist(), [])
+        self.assertFalse(any(bool(sim.st.v[c][0]) for c in simulate.PHYSICAL_DAMAGE))
+
+    def test_without_the_record_the_second_renewal_loses_the_cover_unreported(self) -> None:
+        # (the defect: the second renewal written without the cover, before the company knew of the loss)
+        sim = self.sim(held=False)
+        self.assertEqual(self.renew(sim, 105), [0])
+        self.assertEqual(self.renew(sim, 285), [])
+
+
 class ChangedAtRenewalTest(unittest.TestCase):
     """simulate._chosen_terms and _changed_at_renewal: the renewals whose terms the household changed at the renewal
     (a payment plan, a limit, cover or a deductible as written, a declared use or mileage) are the ones rated on the

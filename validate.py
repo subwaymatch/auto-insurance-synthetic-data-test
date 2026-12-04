@@ -2146,14 +2146,20 @@ def integrity_audit_v1112(rep, t: dict, valuation) -> None:
     plan, months = term.set_index("policy_term_id")["payment_plan"], pol.set_index("policy_id")["term_months"]
     n_inst = lambda pid, tid_: np.where(plan.reindex(tid_).to_numpy() == "Paid in Full", 1, months.reindex(pid).to_numpy())
 
-    # retained salvage: the renewal after the loss, by when the claim was reported
+    # retained salvage: the renewal after the loss, by when the claim was reported, and each later one rated before the
+    # report too (a six-month policy can renew twice before it): every renewal the company issued not knowing of the
+    # loss keeps the cover as issued and is adjusted on the report
     kept = feat[feat["coverage_code"].isin(["COLL", "COMP"]) & (feat["total_loss"] == "Y") & (feat["owner_retained_salvage"] == "Y")]
     k = clm[clm["claim_id"].isin(kept["claim_id"])][["claim_id", "policy_term_id", "insured_vehicle_id", "loss_date", "report_date"]]
-    k = k.merge(offers[offers["outcome"] == "Renewed"][["expiring_policy_term_id", "renewal_policy_term_id", "policy_id"]],
-                left_on="policy_term_id", right_on="expiring_policy_term_id")
+    k = k.merge(term[["policy_term_id", "policy_id", "effective_date"]].rename(columns={"effective_date": "loss_term_start"}),
+                on="policy_term_id")
+    ren = offers[offers["outcome"] == "Renewed"][["expiring_policy_term_id", "renewal_policy_term_id", "policy_id"]]
+    k = k.drop(columns="policy_term_id").merge(ren, on="policy_id")
     k["renewal_policy_term_id"] = tid(k["renewal_policy_term_id"])
     k = k.merge(term[["policy_term_id", "effective_date", "rating_date", "written_premium"]],
                 left_on="renewal_policy_term_id", right_on="policy_term_id", suffixes=("", "_r"))
+    k = k[k["effective_date"] > k["loss_term_start"]].sort_values(["claim_id", "effective_date"], kind="stable")
+    k = k[(k.groupby("claim_id").cumcount() == 0) | (k["rating_date"] < k["report_date"])].reset_index(drop=True)
     e0 = risk[risk["endorsement_number"] == 0]
     car = e0.set_index(["policy_term_id", "insured_vehicle_id"])[["collision_premium", "comprehensive_premium", "rating_date"]]
     car = car.reindex(pd.MultiIndex.from_arrays([k["renewal_policy_term_id"], k["insured_vehicle_id"]]))
