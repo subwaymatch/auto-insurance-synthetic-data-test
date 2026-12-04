@@ -12,7 +12,7 @@ underwriting and billing, and vehicles, drivers and telematics. A research pass 
 Insurance, Illinois and Midwest regional carriers (COUNTRY, Pekin, Auto-Owners, Grange, Westfield, Hastings, SECURA
 and the Chicago non-standard writers), NAIC and Texas Department of Insurance expense data, and Illinois law.
 
-It found 20 defects:
+It found 21 defects:
 
 - **Three high, all hindsight leaks or a missing segment.**
   - A renewal is booked and billed on its offer date only when the customer will later accept it.
@@ -22,7 +22,7 @@ It found 20 defects:
   - Leaks: the customer's renewal changes, a stale surcharge on renewal offers, and claim office routing.
   - Claims handling: total losses valued on first notice, and settlements split around an adjuster's authority.
   - Realism gaps the benchmarks expose: a preferred company with up to 19× net premium to surplus and no capital support, loss adjustment expense at a third of the industry's, and leases replaced by old cars.
-- **Nine lower:** rentals, roadside, IBNR, billing, lease-buyout, loan, telematics and driving-record details, and stale published figures.
+- **Ten lower:** rentals, roadside, IBNR, billing, lease-buyout, loan, telematics and driving-record details, stale published figures, and an Illinois notice period for moves between the group's companies that the benchmark research turned up.
 
 | Priority | Finding | What it changes | Where it matters |
 | --- | --- | --- | --- |
@@ -46,6 +46,7 @@ It found 20 defects:
 | 18 · Lower | Telematics trips are proportional to miles (up to 26 trips a day) | `telematics_score.trips` | Telematics feature engineering |
 | 19 · Lower | Excluded drivers' accidents while on the policy labelled `Prior Carrier Report` | `driver_incident.source` | Driving record analysis |
 | 20 · Lower | Published figures out of date (README, company page, two docstrings) | Documentation only | Users' expectations |
+| 21 · Lower | A move between the group's companies at renewal gets only the 30–45-day renewal offer as notice; Illinois asks 60 days | `customer_contact`, `policy_term.company_id` timing | Regulatory realism (215 ILCS 5/143.11b) |
 
 ## Verified build and realism evidence
 
@@ -133,6 +134,34 @@ On `scripts/compare_real_data.py`:
 
 All four comparisons are unchanged in kind from the last audit and documented in
 [real_data_comparison.md](real_data_comparison.md).
+
+## Benchmarks against regional insurers
+
+The research pass compared the audited book with Erie Insurance, the Illinois and Midwest regionals that write
+Chicago-area auto (COUNTRY, Pekin, Auto-Owners, Grange, Westfield, Hastings, SECURA, the Chicago non-standard
+writers), the NAIC's IRIS ratios and profitability report, the Texas Department of Insurance's Insurance Expense
+Exhibit compilations, and Illinois statute and regulation. Most of Lakefront's operating figures sit inside the real
+ranges. Two fall far outside them, and both are findings here: the preferred company's leverage (finding 9) and loss
+adjustment expense (finding 10).
+
+| Benchmark | Real-world range | Lakefront (default, `30514bc`) | Verdict |
+| --- | --- | --- | --- |
+| Preferred company net premium ÷ surplus | NAIC IRIS flag at 3×; regional groups 0.6–1.2× (2025); every peer pools small companies or puts capital in (Pekin Select +\$2.0m, Grange +\$150m in 2023) | Peak 12.6×; above 3× all 49 months | **Outside** (finding 9) |
+| Loss adjustment expense ÷ earned premium | 10.2% (2022), 9.7% (2023), 8.7% (2024); Illinois 7.9% (2024) | 3.6–5.0% | **Outside** (finding 10) |
+| Accident-year loss ratio 2022–2025 | US 79.8 / 75.2 / 66.0%; Illinois writers about 51–106% | 89.4 / 79.6 / 70.4 / 60.4% | Inside (high in 2022) |
+| Cumulative rate change | Erie personal lines about +45% (2022–2025); US auto costs +46% (2022–2024) | +45% to +48% | Inside |
+| Underwriting expense (commission, general, premium tax) | 19.8–21.5% of premium | About 7.3% + 13% + 0.5% | Inside |
+| Independent-agent commission | 10–16%; Erie 13.4–13.7% with incentives | 10–15% new, 2–3 points less on renewal | Inside (no profit-sharing) |
+| Retention | Industry 78–83%; Erie 87–91% | Renewal offers renewed 92.4 / 88.3 / 91.9 / 93.5 / 93.4% (2022–2026): about 87–89% a year, 81% in 2023 | Inside, with the dip on the 2023 increases |
+| Billing fees and notices | \$1–8 instalment, \$10–25 late, \$25 returned; 10 days' notice for non-payment, 30 for non-renewal (215 ILCS 5/143.15, 143.17) | \$2 / \$5, \$10, \$25; 10 and 30 days | Inside |
+| Moves between a group's companies | 60 days' notice (215 ILCS 5/143.11b) | 30–45 days (the offer) | **Outside** (finding 21) |
+| Telematics take-up and discounts | 12.4–13.2% of policies (Maryland 2022–2023), 17–26% (2025–2026 surveys); up to 30–40% off | 14% of car-years in 2022 to 26% in 2026; up to 30% | Inside (but never a surcharge) |
+| Special investigation referrals | 47% of insurers refer 3% of claims or fewer; files mostly 21–60 days | About 1%; longest 189 days | Inside (lean) |
+| Collision total-loss share | CCC 23.1% (2025); J.D. Power 26% | 25.7% (23.2% in 2022 to 28.1% in 2026) | Inside |
+| Total-loss tax and title | Reimbursed on a purchase or lease within 30 days, capped (50 Ill. Adm. Code 919.80(c)(3)) | The same | Inside |
+| Non-standard quota share | Chicago non-standard writers retain 58–100% net | 75% retained | Inside |
+
+The full comparison, with sources, is in the research report delivered with this audit.
 
 ## 1. Renewals are booked and billed on the offer date only when the customer will accept
 
@@ -601,6 +630,24 @@ dated 2018-04-07.
 
 **Implementation.** Regenerate the figures with `scripts/readme_figures.py` and fix the text.
 
+## 21. A move between the group's companies gets only the renewal offer as notice
+
+**Where it comes from.** The company's pre-renewal review, which refreshes the insurance score and moves a policy up
+or down a company, runs on the renewal offer's rating day ([`simulate.py:2580`][review]), 30 to 45 days before the
+renewal. The move takes effect at that renewal.
+
+**Measure.** About 4,690 renewals per book (2022 on) move company, 3.0% of renewals; from mid-March 2022, when a 60-day notice would fall inside the extract, 4,585 on the default run. Each has 30 to 45 days' notice and none a notice of its own.
+
+**Benchmark.** A transfer between insurers of one group is not a non-renewal under Illinois law, but the named insured
+must be told of it at least 60 days before the renewal date: 215 ILCS 5/143.11b, as the Illinois Department of
+Insurance's private passenger auto review checklist (rev. August 2025) states it.
+
+**Implementation.** Run the company's review at least 60 days before the renewal and send a `Notice of Transfer` that
+day. The renewal offer then rates the policy in its new company.
+
+**Acceptance.** Every renewal written in another company than its expiring term has a notice at least 60 days before
+the renewal date, by the valuation date.
+
 ## Minor observations (no change needed)
 
 - **Revised-offer contacts:**
@@ -632,7 +679,7 @@ python3 scripts/compare_real_data.py --synthetic ../book-101
 python3 scripts/readme_figures.py --out ../book-default
 ```
 
-To reproduce findings 1–19 on either book, save the following script as `audit_replay.py` and run
+To reproduce findings 1–19 and 21 on either book, save the following script as `audit_replay.py` and run
 `python3 audit_replay.py PATH_TO_GENERATED_BOOK` from the repository root. It takes about 20 seconds.
 
 ```python
@@ -864,10 +911,23 @@ def f19_prior_carrier_label():
           f"{int(((x.source == 'Prior Carrier Report') & (x.incident_date >= x.added_date)).sum())}")
 
 
+def f21_transfer_notice():
+    pt, ro, cc = rd("policy_term"), rd("renewal_offer"), rd("customer_contact")
+    r = ro[(ro.outcome == "Renewed") & (ro.renewal_effective_date >= "2022-03-15")]
+    co = pt.set_index("policy_term_id").company_id
+    moved = r[co.reindex(r.renewal_policy_term_id).to_numpy() != co.reindex(r.expiring_policy_term_id).to_numpy()]
+    k = moved.merge(cc[cc.purpose == "Notice of Transfer"][["policy_id", "contact_date"]], on="policy_id", how="left")
+    ok = ((k.renewal_effective_date - k.contact_date).dt.days >= 60).groupby(k.renewal_offer_id).any()
+    lead = (moved.renewal_effective_date - moved.offer_date).dt.days
+    print(f"21. renewals from 2022-03-15 written in another company: {len(moved):,}; with a notice of transfer 60+ days "
+          f"ahead: {int(ok.sum())}; offer lead {lead.min()}-{lead.max()} days")
+
+
 for fn in (f1_renewal_booked_on_offer_day, f2_nominal_injury_reserve, f3_new_cars, f4_renewal_changes_on_offer_day,
            f5_occasional_youthful, f6_office_from_later_injury, f7_total_loss_first_notice, f8_split_settlement_authority,
            f9_capital, f10_lae, f11_lease_returns, f12_total_loss_rental, f13_late_roadside, f14_january_ibnr,
-           f15_pif_late_days, f16_lease_buyouts, f17_loan_terms, f18_telematics_trips, f19_prior_carrier_label):
+           f15_pif_late_days, f16_lease_buyouts, f17_loan_terms, f18_telematics_trips, f19_prior_carrier_label,
+           f21_transfer_notice):
     fn()
 ```
 
@@ -894,6 +954,7 @@ On `main` at `30514bc` the script prints, for the default book:
 17. 72-84 month loans on cars 12+ years old: 196; loans under $3,000: 58; mean term new / 10+ years: 70.3 / 69.2 months
 18. telematics: corr(log trip length, log annual miles) 0.06; periods above 10 trips a day 1,885; 99th percentile 12.9 trips a day
 19. 'Prior Carrier Report' incidents dated on or after the driver joined the policy: 41
+21. renewals from 2022-03-15 written in another company: 4,585; with a notice of transfer 60+ days ahead: 0; offer lead 30-45 days
 ```
 
 [tx_processed]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/30514bc0f7e79f3c424ee76e8de0245b27f9fbb2/autoins/tables.py#L793
@@ -924,4 +985,5 @@ On `main` at `30514bc` the script prints, for the default book:
 [buyout_test]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/30514bc0f7e79f3c424ee76e8de0245b27f9fbb2/autoins/simulate.py#L2450-L2460
 [loan_term]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/30514bc0f7e79f3c424ee76e8de0245b27f9fbb2/autoins/population.py#L720-L724
 [trips]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/30514bc0f7e79f3c424ee76e8de0245b27f9fbb2/autoins/telematics.py#L85-L88
+[review]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/30514bc0f7e79f3c424ee76e8de0245b27f9fbb2/autoins/simulate.py#L2580-L2614
 [prior_acc]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/30514bc0f7e79f3c424ee76e8de0245b27f9fbb2/autoins/population.py#L575-L586
