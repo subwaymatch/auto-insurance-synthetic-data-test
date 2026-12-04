@@ -941,8 +941,14 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     since_of = lambda pol: np.nan_to_num(dead.reindex(pol).to_numpy().astype(float), nan=np.inf)
     # letters go out, and staff call, on business days (calls on Saturdays too, but not on a Saturday holiday);
     # email is sent any day
-    day, wd = c.day.to_numpy(), cal.weekday(c.day.to_numpy())
-    call = np.where((wd != 5) | cal.is_holiday(day), cal.next_business(day), day)
+    day = c.day.to_numpy()
+    calls_on = lambda d: cal.is_business(d) | ((cal.weekday(d) == 5) & ~cal.is_holiday(d))
+    call = day.copy()
+    for _ in range(7):                  # the first day from `day` on which staff call (a holiday Friday: the Saturday)
+        wait = ~calls_on(call)
+        if not wait.any():
+            break
+        call = np.where(wait, call + 1, call)
     c["day"] = np.where(c.kind == "Written Letter", cal.next_business(day), np.where(c.kind == "Phone Call", call, day))
     # a revised renewal offer reaches the customer by the renewal date: one the post would get there only after it (a
     # change on a weekend just before it) is phoned through on a day staff call; one not even a call can get there in

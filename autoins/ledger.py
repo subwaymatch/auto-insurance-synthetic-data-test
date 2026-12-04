@@ -38,9 +38,10 @@ reserving.py and reinsurance.py among them), so every figure can be rebuilt by a
   commissions payable.
 
 How the entries are dated. A premium transaction is booked on its accounting date, the later of its effective
-and processed dates (a renewal keyed in November for January is January's premium; an endorsement keyed late
-is booked when it is keyed). Each transaction is earned evenly from its effective date to the end of its term,
-so unearned premium at a month end is what remains to be earned of everything booked by then. Cash moves on
+and processed dates (an endorsement keyed in November for a change from December is December's premium; one keyed
+late is booked when it is keyed; a renewal is processed on its effective date). Each transaction is earned evenly
+from its effective date to the end of its term, so unearned premium at a month end is what remains to be earned of
+everything booked by then. Cash moves on
 the receipt or payment date, a reserve change on its transaction date, a write-off on its write-off date. A
 month's commission is paid to the agency in the middle of the next month.
 
