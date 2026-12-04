@@ -2700,6 +2700,160 @@ def integrity_audit_v1117(rep, t: dict, valuation, vehicle_truth=None) -> None:
               f"({int((rv['contact_method'] == 'Phone Call').sum())} by phone)")
 
 
+# The claim offices (autoins/payments.py routing): catastrophes, injury, total loss and theft, glass and roadside, Chicago,
+# the suburbs; and how a claim moves between them
+CATASTROPHE_OFFICE, INJURY_OFFICE, TOTAL_LOSS_OFFICE, EXPRESS_OFFICE, CITY_OFFICE, SUBURBAN_OFFICE = 6, 3, 5, 4, 1, 2
+TOTAL_LOSS_APPRAISAL_DAYS = 3  # ASSUMED (payments.py): a car is found a total loss this many business days after its feature opens
+ROADSIDE_DISPATCH_DAYS = 1     # ASSUMED (payments.py): a call the company dispatched is on file the day of the call or the next
+
+
+def claim_routing(t: dict, valuation) -> dict:
+    """Which office the routing rule names for each claim, worked out from the published tables: on its report day, the
+    transfers after it and on its last day (its close, or the valuation date). By the first rule that applies on a day:
+    a catastrophe (6); a bodily injury or uninsured motorist feature open (3); a vehicle theft, or a car found a total
+    loss (at the appraisal TOTAL_LOSS_APPRAISAL_DAYS business days after its feature opened, or sooner when it is paid
+    for or its gap cover is opened) (5); glass or roadside assistance (4); a car garaged in the City of Chicago (1); the
+    rest (2). Something that happens after the report day moves the file on that day, or the next business day.
+    Returns dict(first, final: Series by claim_id; moves: frame of claim_id, day, office)."""
+    clm, feat, pay = t["claim"], t["claim_feature"], t["claim_payment"]
+    V = str(pd.Timestamp(valuation).date())
+    never = "9999-12-31"
+    c = clm.set_index("claim_id")
+    report = c["report_date"]
+    injury = feat[feat["coverage_code"].isin(["BI", "UM"])].groupby("claim_id")["open_date"].min().reindex(c.index).fillna(never)
+    paid = pay[(pay["payment_type"] == "Loss") & (pay["amount"] > 0)
+               & ~pay["transaction_type"].isin(["Void", "Reissue", "Unclaimed Property Remittance"])]
+    first_paid = paid.groupby("claim_feature_id")["payment_date"].min()
+    tl = feat[feat["total_loss"] == "Y"]
+    appraised = business_days_after(tl["open_date"], TOTAL_LOSS_APPRAISAL_DAYS).astype(str)
+    settled = first_paid.reindex(tl["claim_feature_id"]).fillna(never).to_numpy().astype(str)
+    found = np.where(settled < appraised, settled, appraised)
+    gap = feat[feat["coverage_code"] == "GAP"]
+    wreck = pd.concat([pd.Series(found, index=tl["claim_id"].to_numpy()),
+                       pd.Series(gap["open_date"].to_numpy(), index=gap["claim_id"].to_numpy())])
+    wreck = wreck.groupby(level=0).min().reindex(c.index).fillna(never)
+    wreck = wreck.where(c["cause_of_loss"] != "THEFT_TOTAL", report)
+
+    def known(day: pd.Series) -> pd.Series:           # (what happens after the report day moves the file on a business day)
+        later = (day > report) & (day < never)
+        out = day.copy()
+        out[later] = on_or_after_business_day(day[later])
+        return out
+
+    injury, wreck = known(injury).astype(str), known(wreck).astype(str)
+    region = t["location"].set_index("location_id")["region"]
+    city = (region.reindex(t["exposure"].set_index("exposure_id")["location_id"].reindex(c["exposure_id"])).to_numpy()
+            == "City of Chicago")
+    cat, express = c["catastrophe_id"].notna().to_numpy(), c["cause_of_loss"].isin(["GLASS", "ROADSIDE"]).to_numpy()
+
+    def office_on(day) -> np.ndarray:
+        day = np.asarray(day).astype(str)
+        return np.select([cat, injury.to_numpy().astype(str) <= day, wreck.to_numpy().astype(str) <= day, express, city],
+                         [CATASTROPHE_OFFICE, INJURY_OFFICE, TOTAL_LOSS_OFFICE, EXPRESS_OFFICE, CITY_OFFICE], SUBURBAN_OFFICE)
+
+    last = c["close_date"].fillna(V).to_numpy().astype(str)
+    rd = report.to_numpy().astype(str)
+    first = office_on(rd)
+    moves, now = [], first.copy()
+    for d in np.sort(np.column_stack([injury.to_numpy().astype(str), wreck.to_numpy().astype(str)]), axis=1).T:
+        due = (d > rd) & (d <= last)
+        then = np.where(due, office_on(np.where(due, d, rd)), now)
+        moved = due & (then != now)
+        moves.append(pd.DataFrame({"claim_id": c.index.to_numpy()[moved], "day": d[moved], "office": then[moved]}))
+        now = then
+    return dict(first=pd.Series(first, index=c.index), final=pd.Series(office_on(last), index=c.index),
+                moves=pd.concat(moves, ignore_index=True), injury=injury)
+
+
+def integrity_audit_v1118_claims(rep, t: dict, valuation) -> None:
+    """Checks added for the claims-operations findings of the audit of v1.1.18: a claim is routed on what is known on its
+    report day and transferred when an injury feature opens or its car is found a total loss, so no one in the
+    Casualty and Injury Unit holds it before its first injury feature (C2); a feature's loss payments of one day, the
+    legs of a total loss's settlement to the lender and the owner, are approved together within the approver's
+    authority (C4); a roadside call first reported more than a day after it was made is reimbursed to the insured,
+    never paid to a towing company (C6)."""
+    clm, feat, pay, asg, emp, vend = (t[n] for n in ("claim", "claim_feature", "claim_payment", "claim_assignment",
+                                                     "employee", "vendor"))
+    e = emp.set_index("employee_id")
+    never = "9999-12-31"
+
+    # ---- C2. routed on the report day; transferred on the day an injury feature opens or the car is found a total loss
+    r = claim_routing(t, valuation)
+    a = asg.sort_values(["claim_id", "assigned_date", "assignment_id"], kind="stable").reset_index(drop=True)
+    office = e["claim_office_id"].reindex(a["employee_id"]).to_numpy(dtype=float)       # (blank: the claims manager)
+    moved = (a["reason"] == "Transferred").to_numpy()
+    leg = pd.Series(moved.astype(int)).groupby(a["claim_id"].to_numpy()).cumsum().to_numpy()
+    first_leg = pd.DataFrame({"claim_id": a["claim_id"], "office": office})[(leg == 0) & ~np.isnan(office)] \
+        .groupby("claim_id")["office"].first()
+    routed = r["first"].reindex(first_leg.index).to_numpy() == first_leg.to_numpy()
+    final = clm.set_index("claim_id")["claim_office_id"]
+    rep.check("a claim goes on its report day to the office the routing rule names on what is known that day (a "
+              "catastrophe, an injury feature already open, a theft or a car already found a total loss, glass or "
+              "roadside, a car garaged in Chicago, the rest), and is with the office the rule names on its close or the "
+              "valuation date",
+              bool(routed.all() and (final.reindex(r["final"].index).to_numpy() == r["final"].to_numpy()).all()),
+              f"{len(first_leg):,} claims; on the report day {r['first'].value_counts().sort_index().to_dict()}, at the "
+              f"end {final.value_counts().sort_index().to_dict()}")
+    got = a.loc[moved, ["claim_id", "assigned_date"]].assign(office=office[moved]).rename(columns={"assigned_date": "day"})
+    want = r["moves"]
+    both = want.merge(got, on=["claim_id", "day"], how="outer", suffixes=("", "_got"), indicator=True)
+    to = both["office_got"].to_numpy()
+    rep.check("a claim's file is transferred exactly when the rule then names another office: on the day an injury "
+              "feature opens on a claim handled elsewhere (to the Casualty and Injury Unit), or the day its car is found "
+              "a total loss (to the Total Loss and Theft Unit), or the next business day, to a desk of that office",
+              bool((both["_merge"] == "both").all() and (np.isnan(to) | (to == both["office"].to_numpy())).all()),
+              f"{len(got):,} transfers on {got['claim_id'].nunique():,} claims: "
+              f"{pd.Series(want['office']).value_counts().sort_index().to_dict()} by office; "
+              f"{int((both['_merge'] == 'right_only').sum())} unexplained, {int((both['_merge'] == 'left_only').sum())} missing")
+    injury = r["injury"]                     # the day an injury feature opened (moved to a business day), or never
+    opened = feat[feat["coverage_code"].isin(["BI", "UM"])].groupby("claim_id")["open_date"].min()
+    unit = a[office == INJURY_OFFICE]
+    early = unit[unit["assigned_date"].to_numpy() < opened.reindex(unit["claim_id"]).fillna(never).to_numpy()]
+    # as of each year end: crash claims reported by then with no injury feature yet, and how many of those the Casualty
+    # and Injury Unit then held (none: the handler's office says nothing of an injury feature still to come)
+    crash = clm[clm["cause_of_loss"].isin(["AF_MV", "AF_SV", "NAF"])].set_index("claim_id")
+    asof, year = [], pd.Timestamp(valuation).year
+    for y in range(year - 4, year):
+        d = f"{y}-12-31"
+        on = crash[(crash["report_date"] <= d) & (opened.reindex(crash.index).fillna(never).to_numpy() > d)]
+        held = a[a["claim_id"].isin(on.index) & (a["assigned_date"] <= d)].groupby("claim_id").tail(1)
+        in_unit = int((e["claim_office_id"].reindex(held["employee_id"]).to_numpy() == INJURY_OFFICE).sum())
+        later = int((opened.reindex(on.index).fillna(never) < never).sum())
+        asof.append(f"{d}: {len(on):,} ({later} later get one), {in_unit} held by the unit")
+    rep.check("no one in the Casualty and Injury Unit holds a claim before its first bodily injury or uninsured motorist "
+              "feature opened (so on any day, the unit holds only claims with an injury feature already open)",
+              bool(early.empty and (injury.reindex(unit["claim_id"]).to_numpy() <= unit["assigned_date"].to_numpy()).all()),
+              f"{unit['claim_id'].nunique():,} claims held by the unit; crash claims with no injury feature yet as of "
+              + "; ".join(asof))
+
+    # ---- C4. a feature's loss payments of one day (the legs of a settlement) are one approval, within authority
+    loss = pay[(pay["payment_type"] == "Loss") & (pay["transaction_type"] != "Void")]
+    day = loss.groupby(["claim_feature_id", "payment_date"]).agg(total=("amount", "sum"), legs=("amount", "size"),
+                                                                approvers=("approved_by_employee_id", "nunique"),
+                                                                approver=("approved_by_employee_id", "first"))
+    day["authority"] = e["payment_authority"].reindex(day["approver"]).to_numpy()
+    split = day[day["legs"] > 1]
+    rep.check("a feature's loss payments of one day (a settlement paid to the lender and the owner) are approved by one "
+              "person, whose payment authority covers their total",
+              bool((day["approvers"] == 1).all() and (day["total"] <= day["authority"] + 0.005).all()),
+              f"{len(split):,} feature-days paid in more than one check, the largest ${split['total'].max() if len(split) else 0:,.2f}; "
+              f"{int((split['authority'] > 25_000).sum()):,} of them approved above an adjuster")
+
+    # ---- C6. a roadside call reported more than a day after it was made was the insured's own tow, reimbursed to them
+    road = clm[clm["cause_of_loss"] == "ROADSIDE"]
+    lag = (pd.to_datetime(road["report_date"]) - pd.to_datetime(road["loss_date"])).dt.days
+    late = road.loc[(lag > ROADSIDE_DISPATCH_DAYS).to_numpy(), "claim_id"]
+    rp = pay[pay["claim_id"].isin(road["claim_id"]) & (pay["payment_type"] == "Loss")]
+    kind = vend.set_index("vendor_id")["vendor_type"].reindex(rp["vendor_id"]).to_numpy()
+    towed = rp[(kind == "Towing Company")]
+    prompt = rp[~rp["claim_id"].isin(late) & (rp["transaction_type"] == "Final Payment")]
+    rep.check("a roadside call first reported more than a day after it was made was not dispatched by the company: it is "
+              "reimbursed to the insured, never paid to a towing company",
+              bool(not towed["claim_id"].isin(late).any()),
+              f"{len(late):,} of {len(road):,} calls reported later, longest {int(lag.max()) if len(lag) else 0} days; "
+              f"{(prompt['payee_type'] == 'Vendor').mean() if len(prompt) else 0:.0%} of the others paid to the tow operator")
+
+
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
     """Reinstatement after a cancellation for non-payment: the reinstatement reverses a non-payment cancellation of the
     same term, effective the same day, within the window; the term runs on; everything past due is paid the day of the
@@ -2867,7 +3021,7 @@ INJURY_SEVERITY = list(DIAGNOSIS_CODES)                 # least to most severe
 BODY_REGIONS = {"S0": {"Head", "Face"}, "S1": {"Neck"}, "S2": {"Chest", "Upper Back"}, "S3": {"Lower Back", "Pelvis", "Abdomen"},
                 "S4": {"Shoulder", "Upper Arm"}, "S5": {"Forearm"}, "S6": {"Wrist", "Hand"}, "S7": {"Hip", "Thigh"},
                 "S8": {"Knee", "Lower Leg", "Ankle"}, "S9": {"Ankle", "Foot"}, "T0": {"Multiple Body Parts"}}
-ASSIGNMENT_REASONS = ["New Claim", "Desk Vacant", "Desk Filled", "Supervisor Change"]
+ASSIGNMENT_REASONS = ["New Claim", "Desk Vacant", "Desk Filled", "Supervisor Change", "Transferred"]
 SIU_REASONS = ["Vehicle Theft", "Late Report", "Injury Claim", "Other Indicators"]
 SIU_UNPAID_OUTCOMES = ["Claim Denied", "Claim Withdrawn", "Referred to Prosecution"]     # only where nothing was paid
 SIU_OUTCOMES = SIU_UNPAID_OUTCOMES + ["Partial Denial", "No Fraud Found"]
@@ -2882,6 +3036,31 @@ def next_business_day(dates) -> np.ndarray:
     for _ in range(8):                  # no run of closed days is longer than a holiday weekend
         d = d.where(pd.Series(business_day(d), dtype=bool), d + pd.Timedelta(days=1))
     return d.dt.strftime("%Y-%m-%d").to_numpy()
+
+
+def on_or_after_business_day(dates) -> np.ndarray:
+    """Each date (YYYY-MM-DD text) if it is a business day, else the next one, as text (business_day)."""
+    d = pd.Series(np.asarray(dates, dtype=object)).reset_index(drop=True)
+    if d.empty:
+        return np.array([], dtype=object)
+    return np.where(business_day(d), d.to_numpy(), next_business_day(d))
+
+
+def business_days_after(dates, k: int) -> np.ndarray:
+    """The k-th business day after each date (a closed day counts from the business day after it), as text."""
+    d = on_or_after_business_day(dates)
+    for _ in range(k):
+        d = next_business_day(d) if len(d) else d
+    return d
+
+
+def settlement_amounts(pay: pd.DataFrame) -> np.ndarray:
+    """The amount each payment's approval is tested on: a feature's loss payments of one day (voids aside: the legs of a
+    settlement, a lender's payoff and the owner's balance, with anything else paid on the feature that day) are one
+    approval, on their total; any other row on its own amount."""
+    loss = ((pay["payment_type"] == "Loss") & (pay["transaction_type"] != "Void")).to_numpy()
+    total = pay["amount"].where(loss, 0.0).groupby([pay["claim_feature_id"], pay["payment_date"]]).transform("sum").to_numpy()
+    return np.where(loss, total, pay["amount"].abs().to_numpy())
 
 
 def integrity_claim_files(rep, t: dict, valuation) -> None:
@@ -2916,14 +3095,29 @@ def integrity_claim_files(rep, t: dict, valuation) -> None:
     left = who["termination_date"].fillna(never).to_numpy()
     until = np.where(end == "", "9999-12-30", end)                # a running assignment needs someone still employed
     title = who["job_title"].fillna("").to_numpy()
-    home = (who["claim_office_id"].to_numpy() == c["claim_office_id"].reindex(a["claim_id"]).to_numpy()) | (title == "Claims Manager")
+    # the office holding the claim: a transfer to another office's desk starts a new leg of the file. The last leg is at
+    # the claim's office (claim_office_id), each earlier one at one office of its own, another than the next leg's
+    transferred = a["reason"].to_numpy() == "Transferred"
+    leg = pd.Series(transferred.astype(int)).groupby(a["claim_id"].to_numpy()).cumsum().to_numpy()
+    final_leg = leg == pd.Series(leg).groupby(a["claim_id"].to_numpy()).transform("max").to_numpy()
+    office = who["claim_office_id"].to_numpy(dtype=float)               # (blank for the claims manager)
+    manager = title == "Claims Manager"
+    home = np.where(final_leg, office == c["claim_office_id"].reindex(a["claim_id"]).to_numpy(), True) | manager
+    per_leg = pd.DataFrame(dict(claim=a["claim_id"].to_numpy(), leg=leg, office=office))[~manager] \
+        .groupby(["claim", "leg"])["office"].agg(["nunique", "first"]).reset_index()
+    same_claim = per_leg["claim"].to_numpy()[1:] == per_leg["claim"].to_numpy()[:-1]
+    moved_on = per_leg["first"].to_numpy()[1:] != per_leg["first"].to_numpy()[:-1]
+    legs_ok = bool((per_leg["nunique"] <= 1).all() and moved_on[same_claim].all())
     rep.check("everyone was employed over the whole of each assignment, at the claim's office (or as claims manager)",
               bool((who["hire_date"].fillna(never).to_numpy() <= start).all() and np.where(last, until < left, until <= left).all()
-                   and home.all()),
-              f"held by {pd.Series(title).value_counts().to_dict()}")
+                   and home.all() and legs_ok),
+              f"held by {pd.Series(title).value_counts().to_dict()}; {int(transferred.sum()):,} transfers to another office, "
+              f"the earlier assignments at the office the claim was then with")
     adjuster = pd.Series(title).str.contains("Adjuster").to_numpy()
-    expected = np.where(first, "New Claim", np.where(adjuster, "Desk Filled",
-                        np.where(np.r_[False, adjuster[:-1]], "Desk Vacant", "Supervisor Change")))
+    # (a transfer is checked in integrity_audit_v1118_claims: on the day the claim's injury feature opened or its car
+    # was found a total loss)
+    expected = np.where(first, "New Claim", np.where(transferred, "Transferred", np.where(adjuster, "Desk Filled",
+                        np.where(np.r_[False, adjuster[:-1]], "Desk Vacant", "Supervisor Change"))))
     moved = a.loc[~first, "assigned_date"]
     rep.check("an assignment's reason is what happened (the claim was new, its adjuster left and a supervisor or the "
               "manager covers the desk, a new adjuster took the desk, or the person covering changed), and files change "
@@ -2931,13 +3125,15 @@ def integrity_claim_files(rep, t: dict, valuation) -> None:
               bool((a["reason"].to_numpy() == expected).all() and a["reason"].isin(ASSIGNMENT_REASONS).all()
                    and business_day(moved).all()), f"{a['reason'].value_counts().to_dict()}")
     # the handler in force on a payment's date approves it when it is within their authority, and someone else when not
-    p = pay[["claim_id", "payment_date", "amount", "approved_by_employee_id"]].assign(day=pd.to_datetime(pay["payment_date"]))
+    # (a feature's loss payments of one day, the legs of a settlement, are one approval: on their total)
+    p = pay[["claim_id", "payment_date", "amount", "approved_by_employee_id"]].assign(
+        day=pd.to_datetime(pay["payment_date"]), approval=settlement_amounts(pay))
     held = a[["claim_id", "employee_id"]].assign(day=pd.to_datetime(a["assigned_date"]))
     m = pd.merge_asof(p.sort_values("day", kind="stable"), held.sort_values("day", kind="stable"), on="day", by="claim_id")
     # (a recovery banked after the claim closed is approved by whoever holds the desk then: the history ends at the close)
     during = (m["payment_date"].to_numpy() <= c["close_date"].reindex(m["claim_id"]).fillna(never).to_numpy())
     h = m[during & m["employee_id"].notna().to_numpy()].astype({"employee_id": "int64"})
-    within = h["amount"].abs().to_numpy() <= e["payment_authority"].reindex(h["employee_id"]).to_numpy()
+    within = h["approval"].to_numpy() <= e["payment_authority"].reindex(h["employee_id"]).to_numpy()
     by_handler = h["approved_by_employee_id"].to_numpy() == h["employee_id"].to_numpy()
     rep.check("the assignment in force on a payment's date is the handler the approval went by (they approve what is "
               "within their authority, and someone above them the rest)",
@@ -4139,6 +4335,7 @@ def main() -> None:
     integrity_audit_v1114(rep, t, valuation, truth)
     integrity_audit_v1115(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
     integrity_audit_v1117(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
+    integrity_audit_v1118_claims(rep, t, valuation)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)

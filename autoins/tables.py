@@ -366,9 +366,15 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
                                    total=("total", "any")).reindex(claims.claim_id)
     zi_at_loss = rows.set_index("row").zi.reindex(claims.row).to_numpy()
     city = (z.region.to_numpy() == "City of Chicago")[zi_at_loss]
-    peril = claims.peril.to_numpy()
-    branch = np.select([claims.cat.to_numpy() >= 0, cg.injury.to_numpy(), (peril == "THEFT_TOTAL") | cg.total.to_numpy(),
-                        np.isin(peril, ["GLASS", "ROADSIDE"]), city], [6, 3, 5, 4, 1], default=2)
+    # which office handles each claim, from when (payments.routing): routed on its report day on what is known that
+    # day, and transferred when an injury feature opens or the car is found a total loss. `branch` is each claim's home
+    # office, where its handling ends once its features are known: the offices are staffed for these
+    first_paid = pays[(pays.kind.to_numpy() == "Loss") & (pays.amount.to_numpy() > 0)
+                      & ~pays.txn.isin(["Void", "Reissue"]).to_numpy()].groupby("feature_id").day.min()
+    last_day = np.minimum(np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), V)
+    route = payments.routing(cal, claims, f, first_paid.reindex(f.feature_id)
+                             .fillna(np.iinfo(np.int64).max // 4).to_numpy().astype(np.int64), city, last_day)
+    branch = route["home"]
     # A loss with no driver (a parked car, a theft, the weather) is recorded against the named insured on the loss
     # date, and a payment to the insured is made out to the named insured on the payment date: the policy's named
     # insured can change later (a surviving spouse takes the policy over), and that does not rewrite the past.
@@ -413,7 +419,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     pays, detail, adjuster, unclaimed = payments.details(
         cfg, cal, ref, pays, feats, claims, branch, zi_at_loss, insured, party,
         np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), emp, desks, vend, lender,
-        same_person=claim_files.same_people(cfg, ref, feats, claims, zi_at_loss), renamed=renamed)
+        same_person=claim_files.same_people(cfg, ref, feats, claims, zi_at_loss), renamed=renamed, route=route)
     T["employee"], T["vendor"] = _employee_table(emp, desks, V, D), _vendor_table(vend)
     # a crash whose driver died by the next day had the police there, whatever the death is put down to
     crash = np.isin(claims.peril.to_numpy(), ["AF_MV", "AF_SV", "NAF"])
@@ -428,7 +434,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "close_date": np.where(cg.open.to_numpy(), "", D(cg.close_day.clip(upper=V))),
         "claim_status": np.where(cg.open.to_numpy(), "Open", "Closed"), "cause_of_loss": claims.peril,
         "at_fault": YN[claims.at_fault.astype(int)], "catastrophe_id": cat_id,
-        "claim_office_id": branch, "adjuster_id": adjuster + 1, "police_report": YN[police.astype(int)],
+        "claim_office_id": route["final"], "adjuster_id": adjuster + 1, "police_report": YN[police.astype(int)],
         "insured_fault_pct": pd.array(np.where(claims.fault_pct >= 0, claims.fault_pct, 0), dtype="Int64"),
         "siu_referral_date": claim_date(claims.siu_day),
         # why coverage was denied on the whole claim: an excluded driver was at the wheel (config.EXCLUDED)
@@ -457,7 +463,7 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     feats = feats.assign(paid_day=loss_paid.groupby("feature_id").day.min().reindex(feats.feature_id).fillna(NO_DAY)
                          .to_numpy().astype(np.int64))
     T.update(claim_files.build(cfg, cal, ref, T["claim_feature"], feats, claims, cg.open.to_numpy(), cg.close_day.to_numpy(),
-                               branch, zi_at_loss, emp, desks, vend, detail["files"]))
+                               route["first"], zi_at_loss, emp, desks, vend, detail["files"]))
 
     T.update(_telematics_tables(res.tele, terms, V, D, polno))
     of = res.offers.sort_values(["offer_day", "pol"], kind="stable").reset_index(drop=True)

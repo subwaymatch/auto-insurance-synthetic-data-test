@@ -6,6 +6,9 @@ bank record around those payments, without changing an amount or a date:
 * Employees. Each claim office has adjusters' desks, a supervisor, and above them a claims manager. People
   are hired and leave over time; a claim belongs to a desk, so when an adjuster leaves, whoever takes the desk
   takes the files. Every position has a payment authority.
+* Routing. A claim goes to an office on its report day, on what is known that day, and its file moves to the
+  Casualty and Injury Unit when an injury feature is opened later, or to the Total Loss and Theft Unit when the
+  car is found a total loss (routing).
 * Vendors. Body shops, glass, rental and towing companies, medical providers, appraisers, defence and
   plaintiffs' law firms, salvage auctions, lienholders and other insurers: fictional organisations, the local
   ones placed in the area's ZIP codes, with a few large ones taking most of the business as in real vendor
@@ -13,8 +16,9 @@ bank record around those payments, without changing an amount or a date:
 * Payment detail. Each payment's payee (the insured, a claimant, a claimant jointly with an attorney, a
   vendor, a lienholder, another insurer), how it was paid (cheque or electronic transfer), a cheque number
   from one unbroken sequence, when it cleared the bank (or that it is still outstanding at the valuation
-  date, or was voided), and who approved it: the adjuster on the file if the amount is within their authority,
-  otherwise the supervisor or the claims manager.
+  date, or was voided), and who approved it: the adjuster on the file that day if the amount is within their
+  authority, otherwise the supervisor or the claims manager (a settlement paid in several checks the same day, a
+  lender's payoff and the owner's balance, is approved as one amount).
 
 Every share and amount here is ASSUMED. Names are made up; any resemblance to a real business is accidental.
 """
@@ -36,6 +40,16 @@ GLASS_DESK_AUTHORITY = 2_500
 TURNOVER = {"Claims Adjuster": 0.12, "Senior Claims Adjuster": 0.08, "Claims Supervisor": 0.06, "Claims Manager": 0.04,
             "SIU Investigator": 0.07}                               # share leaving each year
 VACANCY_DAYS = (5, 45)                                              # a desk stays empty this long before it is filled
+
+# ------------------------------------------------------------------------------------------- routing
+# Which office handles a claim, by the first rule that applies on a day (routing): a catastrophe, an injury feature
+# open, a vehicle theft or a car found a total loss, glass or roadside assistance, a car garaged in Chicago, the rest
+CATASTROPHE_OFFICE, INJURY_OFFICE, TOTAL_LOSS_OFFICE, EXPRESS_OFFICE, CITY_OFFICE, SUBURBAN_OFFICE = 6, 3, 5, 4, 1, 2
+INJURY_FEATURES = ("BI", "UM")              # bodily injury and uninsured motorist bodily injury (medical payments stays)
+# ASSUMED: a car is found a total loss at its appraisal, this many business days after its physical damage feature is
+# opened (the appraisal claims._schedule waits for before an interim repair payment); sooner if the car is paid for,
+# or its gap cover set up, before then (either is done only once it has been found one)
+TOTAL_LOSS_APPRAISAL_DAYS = 3
 
 # ------------------------------------------------------------------------------------------- vendors
 WORDS = ["Lakeland", "Prairie", "Midwest", "Heartland", "Great Lakes", "Tri-State", "Windy City", "Fox Valley", "North Shore",
@@ -68,10 +82,14 @@ LOCAL_REACH_MILES = 5.0                                             # a claimant
 # share of a coverage's payments made to a vendor rather than to the person (first-party physical damage is
 # often paid straight to the shop; glass almost always to the glass company)
 VENDOR_SHARE = {"COLL": 0.55, "COMP": 0.50, "GLASS": 0.85, "MED": 0.60, "RENT": 0.70, "TOW": 0.50,
-                # a roadside assistance call is dispatched by the company and paid to the tow operator; the rest are
-                # insureds who called a tow themselves and are reimbursed (ASSUMED). Uninsured motorist property
-                # damage is paid like a collision repair
+                # a roadside assistance call reported promptly (ROADSIDE_DISPATCH_DAYS) is dispatched by the company and
+                # paid to the tow operator; the rest are insureds who called a tow themselves and are reimbursed
+                # (ASSUMED). Uninsured motorist property damage is paid like a collision repair
                 "ROADSIDE": 0.90, "UMPD": 0.55}
+# ASSUMED: a roadside call the company dispatches is on file the day of the call or the next day (the call is the first
+# notice). A call first reported later was not dispatched by the company: the insured had a tow of their own and
+# claims it back, so it is reimbursed to the insured, whenever the receipt comes in
+ROADSIDE_DISPATCH_DAYS = 1
 PD_PAYEE = {"Claimant": 0.45, "Vendor": 0.20, "Other Insurer": 0.35}  # the other party, their body shop, their insurer
 # A single-vehicle crash damages property, not another car (a fence, a guardrail, a pole, a building): its owner is
 # paid, or the owner's property insurer, which has paid them, recovers from the company; no body shop (ASSUMED shares)
@@ -190,6 +208,132 @@ class Roster:
         return out
 
 
+def routing(cal, claims: pd.DataFrame, feats: pd.DataFrame, paid_day: np.ndarray, city: np.ndarray,
+            last_day: np.ndarray) -> dict:
+    """Which office handles each claim, and from when, decided each day on what is known that day.
+
+    The rule, by the first that applies: a catastrophe claim to the Catastrophe Response Team (6); a claim with a
+    bodily injury or uninsured motorist bodily injury feature open to the Casualty and Injury Unit (3); a vehicle theft,
+    or a car found a total loss, to the Total Loss and Theft Unit (5); glass and roadside assistance to the Express and
+    Glass Desk (4); a car garaged in Chicago to the Chicago City Field Office (1); the rest to the Suburban Auto Damage
+    Center (2). On the report day it reads what is known then: the cause, the catastrophe, where the car is garaged, the
+    features opened by that day. A theft is known from the report. A car is found a total loss at its appraisal,
+    TOTAL_LOSS_APPRAISAL_DAYS business days after its physical damage feature opened, or sooner if it is paid for or
+    its gap cover set up before then. When an injury feature opens later on a claim handled elsewhere, or a car on a
+    claim handled elsewhere is found a total loss, the file is transferred that day (the next business day, if that day
+    is not one) to the office the rule then names, if that changes; an injury claim stays with the Casualty and Injury
+    Unit, and a catastrophe claim with its team. Nothing after `last_day` (the claim's close, or the valuation date
+    while it is open) is known, so no transfer is made after it.
+
+    claims: the reported claims in claim_id order (peril, cat, report_day); feats: their features (claim_id, cvg,
+    open_day, total); paid_day: by feature, the day it first paid a loss (a large number if it has not); city: by
+    claim, whether the car was garaged in Chicago at the loss.
+
+    Returns dict(first: the office on the report day; moves: the transfers, a frame of (claim, day, office) in claim
+    and day order; final: the office on `last_day`; home: the office the rule names once every feature known at the
+    valuation date is known, which the claim reaches unless it is still to be found a total loss at its last day: the
+    offices are staffed for these)."""
+    nC = len(claims)
+    never = np.iinfo(np.int64).max // 4
+    ci = feats.claim_id.to_numpy() - 1                        # claims are numbered 1..n in order
+    cvg, opened = feats.cvg.to_numpy(), feats.open_day.to_numpy().astype(np.int64)
+    report = claims.report_day.to_numpy().astype(np.int64)
+    last = np.asarray(last_day, dtype=np.int64)
+    cat = claims.cat.to_numpy() >= 0
+    peril = claims.peril.to_numpy()
+    express, theft, city = np.isin(peril, ["GLASS", "ROADSIDE"]), peril == "THEFT_TOTAL", np.asarray(city, dtype=bool)
+
+    def first_by_claim(mask, day) -> np.ndarray:
+        out = np.full(nC, never, dtype=np.int64)
+        np.minimum.at(out, ci[mask], np.asarray(day, dtype=np.int64)[mask])
+        return out
+
+    injury = first_by_claim(np.isin(cvg, INJURY_FEATURES), opened)
+    total = feats.total.to_numpy().astype(bool)
+    found = np.full(len(feats), never, dtype=np.int64)
+    if total.any():
+        appraisal = cal._offset(opened[total], TOTAL_LOSS_APPRAISAL_DAYS)
+        found[total] = np.minimum(appraisal, np.asarray(paid_day, dtype=np.int64)[total])
+    found = np.where(cvg == "GAP", opened, found)
+    wreck = np.minimum(first_by_claim(found < never, found), np.where(theft, report, never))
+    # (what happened by the report day is known on it; anything later moves the file on a business day)
+    def business(d) -> np.ndarray:
+        later = (d > report) & (d < never)
+        out = d.copy()
+        out[later] = cal.next_business(d[later])
+        return out
+
+    injury, wreck = business(injury), business(wreck)
+
+    def office_on(day) -> np.ndarray:
+        return np.select([cat, injury <= day, wreck <= day, express, city],
+                         [CATASTROPHE_OFFICE, INJURY_OFFICE, TOTAL_LOSS_OFFICE, EXPRESS_OFFICE, CITY_OFFICE], SUBURBAN_OFFICE)
+
+    first = office_on(report)
+    home = np.select([cat, injury < never, wreck < never, express, city],
+                     [CATASTROPHE_OFFICE, INJURY_OFFICE, TOTAL_LOSS_OFFICE, EXPRESS_OFFICE, CITY_OFFICE], SUBURBAN_OFFICE)
+    # the days the rule may name another office, in order: an injury feature opening, a car found a total loss
+    days = np.sort(np.column_stack([injury, wreck]), axis=1)
+    moves, now = [], first.copy()
+    for k in range(days.shape[1]):
+        d = days[:, k]
+        due = (d > report) & (d <= last)
+        then = np.where(due, office_on(np.where(due, d, report)), now)
+        moved = due & (then != now)
+        moves.append(pd.DataFrame(dict(claim=np.flatnonzero(moved), day=d[moved], office=then[moved])))
+        now = then
+    moves = pd.concat(moves, ignore_index=True).sort_values(["claim", "day"], kind="stable").reset_index(drop=True)
+    return dict(first=first, moves=moves.astype(np.int64), final=office_on(last), home=home)
+
+
+def file_legs(route: dict, report_day: np.ndarray, first_desk: np.ndarray, move_desk: np.ndarray) -> pd.DataFrame:
+    """Each claim's file as legs (claim, start, desk, office), in claim and start order: the desk it was routed to on
+    its report day, and each desk it was transferred to (routing)."""
+    nC, mv = len(report_day), route["moves"]
+    return pd.DataFrame(dict(
+        claim=np.r_[np.arange(nC), mv.claim.to_numpy()], start=np.r_[np.asarray(report_day, dtype=np.int64), mv.day.to_numpy()],
+        desk=np.r_[first_desk, move_desk], office=np.r_[route["first"], mv.office.to_numpy()])).astype(np.int64) \
+        .sort_values(["claim", "start"], kind="stable").reset_index(drop=True)
+
+
+def leg_on(legs: pd.DataFrame, claim: np.ndarray, day: np.ndarray) -> np.ndarray:
+    """For each (claim, day), the row of `legs` (file_legs) in force: the claim's latest leg begun on or before the day (its
+    first, for a day before the report)."""
+    claim, day = np.asarray(claim, dtype=np.int64), np.asarray(day, dtype=np.int64)
+    lc, ls = legs.claim.to_numpy(), legs.start.to_numpy()
+    if len(claim) == 0:
+        return np.zeros(0, dtype=np.int64)
+    lo = min(int(ls.min()), int(day.min()))
+    width = max(int(ls.max()), int(day.max())) - lo + 2
+    j = np.searchsorted(lc * width + (ls - lo), claim * width + (day - lo), side="right") - 1
+    first = np.searchsorted(lc, claim, side="left")
+    return np.where((j >= 0) & (lc[np.clip(j, 0, len(lc) - 1)] == claim), j, first)
+
+
+def approvals(roster: Roster, legs: pd.DataFrame, claim, feature, kind, txn, day, amount) -> np.ndarray:
+    """Who approves each payment (claim index, feature, kind, transaction type, day, signed amount): whoever works the
+    desk of the office holding the claim that day (`legs`: file_legs) if the amount is within their authority, else
+    the office supervisor, else the claims manager (Roster.approver). A feature's loss payments of one day, voids aside,
+    are one approval tested on their total: the legs of a settlement (a lender's payoff and the owner's balance, with
+    anything else paid on the feature that day) go out under one signature whose authority covers them all, so a
+    settlement over the adjuster's authority is not split into checks under it. Any other row is approved on its own
+    amount."""
+    day, amount = np.asarray(day, dtype=np.int64), np.asarray(amount, dtype=float)
+    leg = leg_on(legs, claim, day)
+    loss = (np.asarray(kind, dtype=object) == "Loss") & (np.asarray(txn, dtype=object) != "Void")
+    together = pd.Series(np.where(loss, amount, 0.0)).groupby([np.asarray(feature), day]).transform("sum").to_numpy()
+    return roster.approver(legs.desk.to_numpy()[leg], legs.office.to_numpy()[leg], day, np.where(loss, together, amount))
+
+
+def own_tow_reimbursed(cvg, peril, call_day, report_day) -> np.ndarray:
+    """Which features are a roadside call the company did not dispatch: a roadside assistance call (`TOW` on cause
+    `ROADSIDE`) first reported more than ROADSIDE_DISPATCH_DAYS after the call. A call the company dispatches is on
+    file the day it is made or the next day, so one that reaches the company later was a tow the insured arranged and
+    paid for, and is reimbursed to the insured rather than paid to a towing company."""
+    late = np.asarray(report_day, dtype=np.int64) - np.asarray(call_day, dtype=np.int64) > ROADSIDE_DISPATCH_DAYS
+    return (np.asarray(cvg, dtype=object) == "TOW") & (np.asarray(peril, dtype=object) == "ROADSIDE") & late
+
+
 def vendors(cfg: C.Config, ref) -> pd.DataFrame:
     """The vendor file: one row per organisation the company pays or collects from."""
     R = stream(cfg.seed, "vendors")
@@ -270,13 +414,18 @@ def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray)
 def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, claims: pd.DataFrame, office: np.ndarray,
             claim_zi: np.ndarray, insured_name: np.ndarray, party_name: np.ndarray, close_day: np.ndarray, emp: pd.DataFrame,
             desks: pd.DataFrame, vend: pd.DataFrame, lender: np.ndarray = None, same_person: np.ndarray = None,
-            renamed=None) -> tuple[dict, np.ndarray]:
+            renamed=None, route: dict = None) -> tuple[dict, np.ndarray]:
     """Payee, method, cheque number, clearing and approval for every payment row of `pays` (as cut off at the
     valuation date and sorted for the claim_payment table), and each claim's current adjuster.
 
     feats: the reported features (feature_id, claim_id, cvg, claimant, attorney, attorney_day, litigated, total).
-    claims: the reported claims in claim_id order (peril, veh), with `office`, `claim_zi` (ZIP index at the loss)
-    and `close_day` (the claim's close, or beyond the horizon if open) aligned to them. `insured_name` is aligned to
+    claims: the reported claims in claim_id order (peril, veh, day, report_day), with `office` (the home office of
+    routing), `claim_zi` (ZIP index at the loss) and `close_day` (the claim's close, or beyond the horizon if open)
+    aligned to them; `route` (routing) says which office holds the claim from when (without it, its home office from
+    the report). A payment is approved by whoever works the claim's desk on its day, the desk of the office then
+    handling it: the handler if the amount is within their authority, else the office supervisor, else the claims
+    manager. A feature's loss payments of one day (a settlement paid to a lender and the owner, with anything else paid
+    on it that day) are approved together, by one person whose authority covers their total. `insured_name` is aligned to
     the payments: the policy's named insured on each payment's date, so a later change of named insured leaves an
     earlier payment alone. `party_name`, aligned the same way, is the policy's own person the payment is for: the
     listed driver a feature is for (feats.injured: the driver, or a household member riding along), else the driver
@@ -287,20 +436,41 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     `same_person` (claim_files.same_people), when
     given, names for each person of claimant_person the person they are: themselves, or an earlier claim's claimant,
     whose name they then carry. Returns (columns for the payment table, adjuster employee index per claim); the
-    columns' "files" entry holds what the claim files are built from (claim_files.build): each claim's desk, each
-    feature's person and law firm, and the people's names, sex, birth year and ZIP."""
+    columns' "files" entry holds what the claim files are built from (claim_files.build): each claim's desk on its
+    report day and the desks it was transferred to, each feature's person and law firm, and the people's names, sex,
+    birth year and ZIP."""
     R = stream(cfg.seed, "payment detail")
     V = cal.valuation_day
     nC, nF = len(claims), len(feats)
     roster = Roster(emp, desks)
 
-    # ---- each claim's desk, and who holds it now
+    # ---- each claim's desk, and who holds it now. The desk at the claim's home office (routing: where its handling
+    # ends once its features are known) is drawn here; the desks of the offices it passes through before a transfer
+    # come from their own stream, so the transfers leave every other draw as it was
     desk = np.zeros(nC, dtype=np.int64)
     adj = desks[desks.title.str.contains("Adjuster")]
     for o, d in adj.groupby("office"):
         m = office == o
         desk[m] = d.desk.to_numpy()[R.integers(0, len(d), m.sum())]
-    adjuster = roster.handler(desk, office, np.minimum(close_day, V))
+    if route is None:                                    # (no transfers: each claim stays at its office)
+        route = dict(first=np.asarray(office), moves=pd.DataFrame(dict(claim=[], day=[], office=[]), dtype=np.int64))
+    U = stream(cfg.seed, "claim transfers").random((nC, 3))
+    adj_desks = {o: d.desk.to_numpy() for o, d in adj.groupby("office")}
+
+    def desk_in(claim, where, leg) -> np.ndarray:
+        """The desk of each claim at office `where`: its home desk there, else one of that office's own (U[:, leg])."""
+        out, leg = desk[claim].copy(), np.broadcast_to(leg, claim.shape)
+        for o in np.unique(where[where != office[claim]]):
+            m = (where == o) & (where != office[claim])
+            out[m] = adj_desks[o][np.floor(U[claim[m], leg[m]] * len(adj_desks[o])).astype(np.int64)]
+        return out
+
+    mv = route["moves"]
+    leg_no = mv.groupby("claim").cumcount().to_numpy() + 1 if len(mv) else np.zeros(0, dtype=np.int64)
+    legs = file_legs(route, claims.report_day.to_numpy(), desk_in(np.arange(nC), np.asarray(route["first"]), 0),
+                     desk_in(mv.claim.to_numpy(), mv.office.to_numpy(), np.minimum(leg_no, 2)))
+    at_end = leg_on(legs, np.arange(nC), np.minimum(close_day, V))
+    adjuster = roster.handler(legs.desk.to_numpy()[at_end], legs.office.to_numpy()[at_end], np.minimum(close_day, V))
 
     # ---- each feature's usual payee
     f = feats.reset_index(drop=True)
@@ -342,6 +512,10 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     m = np.isin(kind, ["Claimant and Attorney", "Insured and Attorney"])
     vendor[m] = _pick_vendor(vend, "Plaintiff Law Firm", zi[m], ref, R)
     firm = np.where(m, vendor, -1)                       # the law firm of each represented injury feature
+    # a roadside call first reported after the dispatch window was the insured's own tow, reimbursed to them. (Decided
+    # after the vendors are drawn, so every draw after them stays as it was; the operator drawn for it is not used.)
+    own_tow = own_tow_reimbursed(cvg, peril, claims.day.to_numpy()[ci], claims.report_day.to_numpy()[ci])
+    kind[own_tow], vendor[own_tow] = "Insured", -1
 
     # claimants are people: the same person for every coverage they claim under on one claim
     who = claimant_person(f.claim_id.to_numpy(), cvg, f.claimant.to_numpy())
@@ -508,7 +682,8 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     is_cleared = ~voided & ~q.never.to_numpy() & (q.cleared.to_numpy() <= V)
     incoming = np.isin(q.kind.to_numpy(), ["Salvage Recovery", "Subrogation Recovery"])
     status = np.where(voided, "Voided", np.where(incoming, "Deposited", np.where(is_cleared, "Cleared", "Outstanding")))
-    approver = roster.approver(desk[pc][src], office[pc][src], q.day.to_numpy(), q.amount.to_numpy())
+    approver = approvals(roster, legs, pc[src], p.feature_id.to_numpy()[src], q.kind.to_numpy(), q.txn.to_numpy(),
+                         q.day.to_numpy(), q.amount.to_numpy())
     out = p.iloc[src].reset_index(drop=True).assign(day=q.day.to_numpy(), txn=q.txn.to_numpy(), amount=q.amount.to_numpy(),
                                                     payment_id=np.arange(1, m + 1))
     cols = dict(payee_type=q.payee.to_numpy(), payee_name=q.name.to_numpy(), vendor=q.pv.to_numpy(), method=q.method.to_numpy(),
@@ -517,7 +692,11 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     # has no contact record here
     told = remit & (payee == "Insured") & (amount >= UNCLAIMED["notice_min"]) & (notice_day <= V)
     notices = pd.DataFrame(dict(claim_id=p.claim_id.to_numpy()[told], day=notice_day[told]))
-    cols["files"] = dict(desk=desk, person=who, people=people, firm=firm)          # for claim_files.build
+    # for claim_files.build: each claim's desk on its report day, and its transfers (claim, day, desk, office)
+    first_leg = ~legs.claim.duplicated().to_numpy()
+    cols["files"] = dict(desk=legs.desk.to_numpy()[first_leg],
+                         moves=legs[~first_leg].rename(columns={"start": "day"}).reset_index(drop=True),
+                         person=who, people=people, firm=firm)
     return out, cols, adjuster, notices
 
 
