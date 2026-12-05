@@ -671,3 +671,13 @@ No table or column was added, renamed or removed. New values and accounts:
 | `gl_account` | all | 37 accounts (were 33): 1400 Investments in affiliates, 3010 Gross paid in and contributed surplus, 3020 Unrealized gains and losses on affiliates and 5120 Claims staff salaries and benefits are new |
 | `gl_journal` | `journal_type` | "Claims staff expenses" (`CS`), "Capital contribution" (`CC`) and "Change in carrying value of affiliates" (`AV`) are new |
 | `premium_transaction` | `processed_date` | A renewal is processed on its effective date (was its offer date) |
+
+## Added after the realism audit of a43648e
+
+Two columns are new, both on `claim_feature`, after the column whose event they date. No table or column was renamed
+or removed.
+
+| Table | Column | Meaning |
+|---|---|---|
+| `claim_feature` | `other_insurer_payment_date` | The day the at-fault driver's insurer tendered its limit (`other_insurer_payment`), once for the accident: blank until then and on every feature that is not underinsured motorist |
+| `claim_feature` | `total_loss_date` | The day the company valued the car as a total loss (`total_loss`): its reserve was set to the settlement and the claim moved to the Total Loss and Theft Unit that day. Blank on a total loss not yet valued and on every other feature |

@@ -22,8 +22,9 @@ HEADER = """# Sample CSV files
 The first {rows} rows of every CSV file, so the data can be browsed on GitHub without downloading anything.
 They are written by `.github/workflows/samples.yml` (`scripts/make_samples.py`); do not edit them by hand.
 
-- `data/` is the default build of this repository's generator (`python generate.py`), the same data as the
-  `latest` release. `data/answer_key/` is the instructor answer key.
+- `data/` is the default build of the generator on `main` (`python generate.py`), rebuilt whenever the generator
+  changes there: after such a change it is newer than the `latest` release's data until the next release.
+  `data/answer_key/` is the instructor answer key.
 - `real_data/` is the real motor insurance portfolio kept in `real_data/` for comparison (see its README).
 
 Rows are simply the first ones in each file, so samples of different tables do not join up: the first 100

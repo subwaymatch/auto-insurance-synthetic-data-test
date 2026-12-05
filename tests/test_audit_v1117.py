@@ -148,8 +148,8 @@ class CommunicationsTest(unittest.TestCase):
     @staticmethod
     def seed(paperless: bool) -> int:
         """A seed whose one household takes its mail on paper (or by email)."""
-        from autoins.refdata import stream
-        return next(k for k in range(1, 100) if (stream(k, "communications").random(1)[0] < 0.62) == paperless)
+        from autoins.refdata import keyed
+        return next(k for k in range(1, 100) if (keyed(k, "communications:paperless", 0) < 0.62) == paperless)
 
     def weekday(self, want: int, after: int) -> int:
         d = after

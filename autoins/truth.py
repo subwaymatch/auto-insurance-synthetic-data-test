@@ -907,12 +907,14 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
 
     def add(cov, ids, gross, paid, cwp, claimant=1, total=False, salvage=0.0, subro=0.0, retained=False, nominal=False,
             um_type="", offset=0.0, cap=np.inf, room=np.inf, rent_days=0, death=False, injured=-1, ded_back=0.0,
-            rated=np.nan):
+            rated=np.nan, cap_gross=np.nan, room_gross=np.nan):
         """cap: the most the feature could pay under the policy (its per-person or per-claim limit, or the car's
         value less the deductible); rated: for the car's own physical damage covers, that cap as the company reckons
         it before the car is valued (rated_cap: the value on its exposure row); room: for injury coverages, what the
         per-accident limit allows for all the accident's claimants under the coverage together. Case reserves obey both, the second shared among the
-        claimants from what the adjuster knows at each review (claims._share_accident_limit). rent_days: how long a
+        claimants from what the adjuster knows at each review (claims._share_accident_limit). cap_gross and room_gross:
+        for underinsured motorist, the policy's own limits before what the at-fault driver's insurer paid comes off
+        them (cap and room are after), which bound the reserves until that insurer tenders (claims.tender_days). rent_days: how long a
         rental car was kept (the rental is paid once it is returned). injured: the policy's listed driver the
         feature is for (its own people's medical payments and uninsured motorist claims), -1 for anyone else. death:
         that person died in the crash (simulate._crash_deaths takes them off the policy). subro: the company's own
@@ -923,7 +925,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
                                        cwp=cwp, total=total, salvage=salvage, subro=subro, retained=retained,
                                        nominal=nominal, um_type=um_type, offset=offset, cap=cap, room=room,
                                        rent_days=rent_days, death=death, injured=injured, ded_back=ded_back,
-                                       repair_days=0.0, rated=rated)))
+                                       repair_days=0.0, rated=rated, cap_gross=cap_gross, room_gross=room_gross)))
 
     def in_shop(slot, keep, paid_now, total, rented, damage=None):
         """Set the repair days of the physical damage features just added as feats[slot] (the losses in mask
@@ -1187,7 +1189,7 @@ def simulate(c: dict, st: Static, cal: Calendar, rng: np.random.Generator, occ_o
         keep = (excess > 0) & (cwp | (paid > 0))
         add("UM", ids[o][keep], gross[keep], paid[keep], cwp[keep], claimant=claimant[keep], um_type="Underinsured",
             offset=np.round(other[keep], 2), cap=cap[keep], room=np.maximum(room, 0.0)[o][keep], death=death[keep],
-            injured=injured[keep])
+            injured=injured[keep], cap_gross=c["um_pp"][vi][o][keep], room_gross=c["um_pa"][vi][o][keep])
 
     def unpaid(cov, ids, p, cap, room=np.inf):
         """Claims opened and closed without payment: liability denied, or an injury claim never pursued. `cap` and

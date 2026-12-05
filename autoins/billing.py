@@ -39,7 +39,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from .refdata import stream
+from .refdata import keyed
 
 ISSUE_LEAD_DAYS = 20                       # an instalment is billed this many days before it falls due
 # ASSUMED (no market source): a renewal's first bill (paid in full, or the first monthly instalment) is issued on the
@@ -134,6 +134,7 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     en = tx[tx.kind == "Endorsement"]
     order = np.lexsort((en.processed.to_numpy(), en.term.to_numpy()))
     et, ep = en.term.to_numpy()[order], en.processed.to_numpy()[order]
+    ed = en.day.to_numpy()[order]        # the day each took effect: with its term, what identifies it (tables._transactions)
     ea = amount[(tx.kind == "Endorsement").to_numpy()][order]
     crumbs = np.zeros(len(et), dtype=np.int64)       # a balance under the waiver amount an endorsement would leave
     waive = int(round(C.PREMIUM_WAIVER_UNDER * 100))
@@ -159,17 +160,21 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
         last = idx == np.repeat(first + L - 1, L)
         prem[idx] = np.where(lump[row], np.where(idx == first[row], bal[row], 0),
                              np.where(last, bal[row] - per[row] * (L[row] - 1), per[row]))
-    extra = pd.DataFrame(dict(term=et[~spread], day=ep[~spread], cents=ea[~spread]))    # billed or refunded on their own
-    extra = pd.concat([extra, pd.DataFrame(dict(term=et[back < 0], day=ep[back < 0], cents=back[back < 0]))], ignore_index=True)
+    extra = pd.DataFrame(dict(term=et[~spread], day=ep[~spread], cents=ea[~spread], src=ed[~spread]))    # billed or refunded on their own
+    extra = pd.concat([extra, pd.DataFrame(dict(term=et[back < 0], day=ep[back < 0], cents=back[back < 0], src=ed[back < 0]))],
+                      ignore_index=True)
     extra = extra[extra.day.to_numpy() < pc[extra.term.to_numpy()]]       # after a cancellation, the settlement covers it
     assert (prem >= 0).all()
-    refunds = [pd.DataFrame(dict(term=extra.term[extra.cents < 0], day=extra.day[extra.cents < 0], cents=-extra.cents[extra.cents < 0]))]
+    neg = extra.cents < 0
+    refunds = [pd.DataFrame(dict(term=extra.term[neg], day=extra.day[neg], cents=-extra.cents[neg], src=extra.src[neg], settle=False))]
 
+    # `src`: with the term and instalment, what identifies a bill (build draws its payment by it): 0 for an
+    # instalment, the day the endorsement took effect for an endorsement's own bill
     inv = pd.DataFrame(dict(term=I, inst=j + 1, kind=np.where(n_inst[I] == 1, "Paid in Full", np.where(j == 0, "Down Payment", "Installment")),
-                            issue=issue, due=due, prem=prem, fee=np.where(j > 0, np.vectorize(INSTALLMENT_FEE.get)(plan[I]), 0)))
+                            issue=issue, due=due, prem=prem, fee=np.where(j > 0, np.vectorize(INSTALLMENT_FEE.get)(plan[I]), 0), src=0))
     bill = extra[extra.cents > 0]
     inv = pd.concat([inv, pd.DataFrame(dict(term=bill.term, inst=0, kind="Endorsement", issue=bill.day,
-                                            due=bill.day + ISSUE_LEAD_DAYS, prem=bill.cents, fee=0))], ignore_index=True)
+                                            due=bill.day + ISSUE_LEAD_DAYS, prem=bill.cents, fee=0, src=bill.src))], ignore_index=True)
     inv = inv[(inv.prem > 0) & (inv.issue < pc[inv.term.to_numpy()])].reset_index(drop=True)     # never issued once cancelled
     left = crumbs != 0
     return t, inv, refunds, net, pc, pd.DataFrame(dict(term=et[left], day=en.day.to_numpy()[order][left], cents=crumbs[left]))
@@ -242,7 +247,11 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     pol: policies (pay_plan, term_months, dom, channel, stab). terms: one row per term (term, pol, s, e,
     offer_day, new_business, month0, missed_installment). tx: the premium ledger before formatting (term, kind,
     day, processed, amount), already cut off at the valuation date."""
-    R = stream(cfg.seed, "billing")
+    # Every draw is keyed to what it is for (refdata.keyed): a household's way of paying to the policy, a bill's payment
+    # to the bill (term, instalment, and for an endorsement's own bill the day the endorsement took effect), a
+    # settlement to the term, a refund to the change or settlement it repays. So billing activity added later (an
+    # endorsement, a cancellation) leaves the bills, payments, returned drafts and refunds before it as they were
+    key = lambda name, *k: keyed(cfg.seed, "billing:" + name, *k)
     V = cal.valuation_day
     t, inv, refunds, net, pc, crumbs = _schedule(cal, pol, terms, tx)
     nt = len(t)
@@ -257,14 +266,16 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     it = inv.term.to_numpy()
     ip, idue, iissue = plan[it], inv.due.to_numpy(), inv.issue.to_numpy()
     first = inv.inst.to_numpy() == 1
-    pick = lambda p_: R.choice(len(METHODS), len(pol), p=p_)
+    u_own = key("method", np.arange(len(pol)))
+    pick = lambda p_: np.minimum(np.searchsorted(np.cumsum(p_) / np.sum(p_), u_own, side="right"), len(METHODS) - 1)
     own = np.where(pol.channel.to_numpy() == 2, pick(METHOD_P["direct"]), pick(METHOD_P["agent"]))     # each household's habit
     method = np.where((ip == 1) & ~(first & t.new_business.to_numpy()[it]), "EFT", np.array(METHODS)[own[tp[it]]])
-    u, v = R.random(n), R.random(n)
+    bill_id = (it, inv.inst.to_numpy(), inv.src.to_numpy())
+    u, v = key("late", *bill_id), key("early", *bill_id)
     lp, rp = LATE_P, RETURNED_P
     p_late = np.clip(lp["base"] * np.exp(lp["stability"] * stab[it]), lp["low"], lp["high"])
     late = (u < p_late) & (method != "EFT")
-    lateness = R.exponential(LATE_MEAN_DAYS, n)
+    lateness = -LATE_MEAN_DAYS * np.log1p(-key("days-late", *bill_id))           # exponential
     late_days = 1 + np.minimum(np.floor(lateness), MAX_DAYS_LATE - 1).astype(np.int64)
     # a household paying in full never lets cover lapse: a late renewal payment arrives within the grace period,
     # before a notice of cancellation would go out. How late follows the same falling distribution, cut at that last
@@ -280,9 +291,9 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     late &= ~bind
     eft = method == "EFT"
     paid = np.where(eft, cal.next_business(idue), np.where(method == "Check", cal.next_business(paid), paid))
-    returned = eft & (R.random(n) < np.clip(rp["base"] * np.exp(rp["stability"] * stab[it]), rp["low"], rp["high"]))
-    bounce = cal._offset(paid, 1 + R.integers(1, 4, n))                           # the bank returns the draft
-    redraft = cal.next_business(bounce + R.integers(3, 8, n))
+    returned = eft & (key("returned", *bill_id) < np.clip(rp["base"] * np.exp(rp["stability"] * stab[it]), rp["low"], rp["high"]))
+    bounce = cal._offset(paid, 2 + np.floor(3 * key("bounce", *bill_id)).astype(np.int64))      # the bank returns the draft
+    redraft = cal.next_business(bounce + 3 + np.floor(5 * key("redraft", *bill_id)).astype(np.int64))
     fee2 = np.where(returned, RETURNED_PAYMENT_FEE, np.where(late & (paid - idue > LATE_FEE_AFTER_DAYS), LATE_FEE, 0))
     final = np.where(returned, redraft, paid)                                     # the day the bill is settled
 
@@ -356,26 +367,31 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     # or not the household will in fact come back, so a final balance (or a refund) is never a sign of who will not
     booked = np.where(reason == "Non-Payment", np.maximum(booked, reinstatement_window_closes(cal, pc)), booked)
     fb_issue = cal.next_business(booked[c] + 1)          # the next business day after
-    collect = R.random(len(c)) < np.where(reason[c] == "Non-Payment", COLLECT_P["Non-Payment"], COLLECT_P["other"])
-    fb_paid = fb_issue + 3 + np.floor(R.exponential(12.0, len(c))).astype(np.int64)
+    collect = key("collect", c) < np.where(reason[c] == "Non-Payment", COLLECT_P["Non-Payment"], COLLECT_P["other"])
+    fb_paid = fb_issue + 3 + np.floor(-12.0 * np.log1p(-key("final-paid", c))).astype(np.int64)
     fb_method = np.array(METHODS)[own[tp[c]]]
     fb_paid = np.where(fb_method == "Check", cal.next_business(fb_paid), fb_paid)     # as for any bill: a cheque is banked on a business day
     fb = pd.DataFrame(dict(term=c[bal], inst=0, kind="Final Balance", issue=fb_issue[bal], due=fb_issue[bal] + FINAL_BALANCE_DUE_DAYS,
-                           prem=owed[bal], fee=0, late_fee=0, total=owed[bal], paid_day=np.where(collect[bal], fb_paid[bal], NO_DAY),
+                           prem=owed[bal], fee=0, src=NO_DAY, late_fee=0, total=owed[bal], paid_day=np.where(collect[bal], fb_paid[bal], NO_DAY),
                            status=np.where(collect[bal], "Paid", "Written Off"),
                            method=np.where(collect[bal], fb_method[bal], ""),
                            try_day=NO_DAY, bounce_day=NO_DAY, stop=10 ** 9, missed=False, draft=False, quiet_from=10 ** 9, quiet_to=10 ** 9,
                            write_off=np.where(collect[bal], NO_DAY, cal.next_business(fb_issue[bal] + WRITE_OFF_DAYS))))
     inv = pd.concat([inv, fb], ignore_index=True)
     back = owed < 0
-    refunds.append(pd.DataFrame(dict(term=c[back], day=booked[c][back], cents=-owed[back])))
+    refunds.append(pd.DataFrame(dict(term=c[back], day=booked[c][back], cents=-owed[back], src=0, settle=True)))
     ref = pd.concat(refunds, ignore_index=True)
-    ref["day"] = cal.spread_business(ref.day.to_numpy() + 3 + R.integers(0, 8, len(ref)), R.random(len(ref)))
+    ref_id = (ref.term.to_numpy(), ref.settle.to_numpy().astype(np.int64), ref.src.to_numpy())
+    ref["day"] = cal.spread_business(ref.day.to_numpy() + 3 + np.floor(8 * key("refund-lag", *ref_id)).astype(np.int64),
+                                     key("refund-day", *ref_id))
 
     # ---- what the extract shows: nothing after the valuation date
     inv = inv[inv.issue <= V].sort_values(["issue", "term", "inst"], kind="stable").reset_index(drop=True)
     inv["invoice"] = np.arange(len(inv))
-    number = 100_000 + np.cumsum(R.geometric(1 / 4.0, len(inv)))                  # other regions' bills fall between
+    # other regions' bills fall between (a geometric gap, mean 4, keyed to the bill: a bill issued later does not
+    # renumber the ones before it)
+    gap = 1 + np.floor(np.log1p(-key("number", inv.term.to_numpy(), inv.inst.to_numpy(), inv.src.to_numpy())) / np.log1p(-1 / 4.0))
+    number = 100_000 + np.cumsum(gap.astype(np.int64))
     yy = (cal.date(inv.issue.to_numpy()).astype("M8[Y]").astype(int) + 1970) % 100
     inv["number"] = [f"INV-{y:02d}-{x:09d}" for y, x in zip(yy, number)]
     ok, rt = inv[inv.status == "Paid"], inv[inv.try_day != NO_DAY]

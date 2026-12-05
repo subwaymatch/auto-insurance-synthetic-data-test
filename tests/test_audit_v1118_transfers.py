@@ -26,7 +26,7 @@ import validate  # noqa: E402
 from autoins import simulate, tables  # noqa: E402
 from autoins import config as C  # noqa: E402
 from autoins.pipeline import generate  # noqa: E402
-from autoins.refdata import Calendar, stream  # noqa: E402
+from autoins.refdata import Calendar, keyed  # noqa: E402
 
 CAL = Calendar(start=np.datetime64("2022-01-01"), valuation_day=1000, horizon=1001)
 
@@ -130,7 +130,7 @@ class NoticeTest(unittest.TestCase):
         cg = pd.DataFrame({"open": pd.Series([], dtype=bool), "close_day": pd.Series([], dtype=int)})
         rows = pd.DataFrame({"term": [0], "s": [eff - 365], "pol": [0]})
         notices = pd.DataFrame({"term": [0], "day": [eff - 200], "purpose": ["Past Due Notice"]})
-        seed = next(k for k in range(1, 100) if (stream(k, "communications").random(1)[0] < 0.62) == paperless)
+        seed = next(k for k in range(1, 100) if (keyed(k, "communications:paperless", 0) < 0.62) == paperless)
         D = lambda d: pd.Series(CAL.date(np.asarray(d))).astype(str).to_numpy()
         out = tables._communications(C.Config(seed=seed), CAL, pd.DataFrame({"pol": [0]}), terms, rows, empty, cg, None,
                                      offers, notices, D, lambda p: np.asarray(p) + 1, transfers=transfers)

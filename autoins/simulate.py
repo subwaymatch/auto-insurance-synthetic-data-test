@@ -339,7 +339,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
 
     sim = Sim(ref=ref, pop=pop, st=st, plan=plan, R=stream(cfg.seed, "simulate"),
               dev=claims.Development(cal, stream(cfg.seed, "claims"), stream(cfg.seed, "claim detail"),
-                                     stream(cfg.seed, "total loss valuation"), stream(cfg.seed, "injury claims presented")),
+                                     stream(cfg.seed, "total loss valuation"), stream(cfg.seed, "injury claims presented"),
+                                     stream(cfg.seed, "underinsured tender")),
               recs=recs,
               R_renew=stream(cfg.seed, "renewal"), R_conv=stream(cfg.seed, "convictions of drivers added"),
               R_fault=stream(cfg.seed, "fault share"), R_repair=stream(cfg.seed, "repair days"),
@@ -351,7 +352,8 @@ def run(cfg: C.Config, ref, pop) -> Result:
         sim.warm = Warm(cal=wcal, off=off, R=stream(cfg.seed, "warm-up losses"),
                         dev=claims.Development(wcal, stream(cfg.seed, "warm-up claims"), stream(cfg.seed, "warm-up claim detail"),
                                                stream(cfg.seed, "warm-up total loss valuation"),
-                                               stream(cfg.seed, "warm-up injury claims presented")),
+                                               stream(cfg.seed, "warm-up injury claims presented"),
+                                               stream(cfg.seed, "warm-up underinsured tender")),
                         R_fault=stream(cfg.seed, "warm-up fault share"), R_repair=stream(cfg.seed, "warm-up repair days"),
                         R_side=stream(cfg.seed, "warm-up roadside and excluded drivers"))
         sim.warm.dev.n_feat = 10 ** 9           # feature numbers apart from the extract's own
@@ -1337,16 +1339,16 @@ def _crash_deaths(T: Term, ni, vp, b, nb, fresh, occ, feat, deaths, stop_day, ho
 
 
 WARM_DAYS = ["day", "report_day", "chargeable_day", "siu_day", "open_day", "close_day", "attorney_day", "suit_day",
-             "reopen_day", "final_close_day", "tax_shown_day"]
+             "reopen_day", "final_close_day", "tax_shown_day", "value_day", "tender_day"]
 
 
 def _shifted(frame: pd.DataFrame, by: int) -> pd.DataFrame:
-    """The warm-up's records with their day numbers moved by `by` (claims.NO_DAY stays NO_DAY)."""
+    """The warm-up's records with their day numbers moved by `by` (claims.NO_DAY and claims.NEVER stay as they are)."""
     frame = frame.copy()
     for c in WARM_DAYS:
         if c in frame:
             d = frame[c].to_numpy().astype(np.int64)
-            frame[c] = np.where(d > claims.NO_DAY, d + by, claims.NO_DAY)
+            frame[c] = np.where((d > claims.NO_DAY) & (d < claims.NEVER), d + by, d)
     return frame
 
 

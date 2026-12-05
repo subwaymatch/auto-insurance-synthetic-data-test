@@ -439,7 +439,7 @@ column of the previous layout (`risk_fact`, `claims_fact`, "Policy Number" and s
 | `telematics_score` | Vehicle, driver and scoring period | Miles, trips, hard braking, rapid acceleration, speeding, phone use, night driving, the driving score and the discount it earned, and the term it applies to |
 | `renewal_offer` | Renewal evaluated (renewed or not) | Offer date, vehicles offered, expiring and renewal premium for a full term, telematics opt-in, underwriting decision, revised offer date, outcome, and the term it renewed into |
 | `claim` | Claim | Claim number, loss date and time, report and close dates, status, cause, catastrophe, police report, the insured's share of fault, fraud referral date, denial reason, and the office and adjuster holding it at its close (or on the valuation date) |
-| `claim_feature` | Coverage (and injured claimant) on a claim | Feature number, coverage, claimant number and claimant (and the listed driver injured, for the policy's own people), status, open, close and reopen dates, uninsured or underinsured motorist type and the other insurer's payment, injury type, diagnosis code and body part, attorney and suit dates and the attorney's firm, total loss and owner-retained salvage |
+| `claim_feature` | Coverage (and injured claimant) on a claim | Feature number, coverage, claimant number and claimant (and the listed driver injured, for the policy's own people), status, open, close and reopen dates, uninsured or underinsured motorist type and the other insurer's payment and its date, injury type, diagnosis code and body part, attorney and suit dates and the attorney's firm, total loss, the day the car was valued, and owner-retained salvage |
 | `claim_payment` | Payment or recovery | Loss and expense payments (expense split into DCC and A&O) and salvage and subrogation recoveries, including the tax and fees on a total loss, a deductible passed back to the insured and checks remitted as unclaimed property; payee type and name, vendor, method (check, EFT or deposit), check number, status (cleared, outstanding, voided) and cleared date, and who approved it; supports paid development triangles |
 | `claim_reserve_transaction` | Reserve change | Every change to a feature's loss or expense reserve, with the balance after it; with the payments, supports incurred development triangles |
 | `claim_assignment`, `claim_status_history` | Handler of a claim over a period; status change of a feature | Who held each claim from its report to its close and why it changed hands (a new claim, a transfer to another office, a desk vacated or filled); each feature's opens, closes and reopenings |
@@ -1057,9 +1057,9 @@ every figure can be traced back to rows a student can see.
   that fits: a catastrophe, an injury, a theft or a total loss, glass or a roadside call, a car garaged in
   Chicago, and the suburbs for the rest. It moves to the Casualty and Injury Unit the day a bodily injury or
   uninsured motorist feature opens, and to the Total Loss and Theft Unit the day the car is found a total
-  loss: at its appraisal, an assumed three business days after the damage feature opens, or sooner if the car
-  is paid for or its gap claim set up first. One claim in ten is transferred (3,047 in the default run), nine
-  in ten of them within two weeks of the report. `claim.adjuster_id` and `claim.claim_office_id` are the holder
+  loss: the day the company values it (`claim_feature.total_loss_date`), an assumed 3 to 10 business days after
+  the damage feature opens, before anything is paid for it. One claim in ten is transferred (3,131 transfers in
+  the default run), more than four in five of them within two weeks of the report. `claim.adjuster_id` and `claim.claim_office_id` are the holder
   and office at the close, or on the valuation date for a claim still open.
 - **Approval.** Each payment is approved by the adjuster on the file if it is within their authority,
   otherwise by the supervisor or the manager of the office holding the claim that day, and always by someone
@@ -1297,7 +1297,9 @@ every figure can be traced back to rows a student can see.
   motorist, as in Illinois (`um_uim_type` tells the two apart): when the at-fault driver's limit is
   too low, the policy pays each claimant's damages up to its per-person limit less what that
   driver's insurer paid (`other_insurer_payment`), and for the accident no more than its
-  per-accident limit less everything that insurer paid. Rental reimbursement (daily limit and
+  per-accident limit less everything that insurer paid. That insurer tenders once for the accident, before the
+  company pays anything (`other_insurer_payment_date`); until then the claim is reserved within the policy's own
+  limits, and on the day of the tender reviewed against what is left. Rental reimbursement (daily limit and
   per-claim maximum) pays for the days a car is repaired or replaced, once the rental is returned (on a total
   loss, for the days until the car is settled and at most five more), and towing and labor pays for tows
   after crashes and for roadside calls. Liability limits can change at renewal.

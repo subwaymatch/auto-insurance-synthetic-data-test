@@ -45,7 +45,7 @@ OPEN_LAG = {"BI": (0.80, 8.0, 0.045, 160.0), "UM": (0.78, 12.0, 0.05, 170.0), "M
             # gap cover is set up once the car is found a total loss and the lender has quoted its payoff (ASSUMED)
             "GAP": (0.0, 10.0, 0.0, 1.0)}
 OPEN_LAG_SIGMA = 1.0
-UIM_TENDER_SPAN = (0.2, 0.9)       # ASSUMED: where between a UIM feature's opening and first payment the other insurer tenders
+UIM_TENDER_SPAN = (0.2, 0.9)       # ASSUMED: where between an accident's first UIM opening and first payment the other insurer tenders
 OPEN_LAG_CAP = {"BI": 700, "UM": 700, "MED": 700, "PD": 1800}      # days after the accident, inside the statute
 # The formula (average) reserve set at first notice, at 2024 cost levels (ASSUMED), moved with each coverage's own
 # severity trend (RESERVE_TREND, config.SEVERITY_TREND: 2024 = 1.00); rental and towing, paid within fixed dollar
@@ -167,14 +167,17 @@ class Development:
     random stream; reserve estimates and claim detail from another, so they never move the amounts paid.
     The one link back is a litigated feature's close, which waits for its suit (litigation_timeline).
     A total loss's valuation and settlement days and the end of its rental come from a third stream (`rng_value`),
-    and the day an injury claimant presents or is given up on from a fourth (`rng_presented`): streams of their own,
-    so their draws move nothing else (without them, fixed default streams)."""
+    the day an injury claimant presents or is given up on from a fourth (`rng_presented`), and the day the at-fault
+    driver's insurer tenders its limits on an underinsured motorist claim from a fifth (`rng_tender`): streams of their
+    own, so their draws move nothing else (without them, fixed default streams)."""
 
     def __init__(self, cal, rng: np.random.Generator, rng_detail: np.random.Generator,
-                 rng_value: np.random.Generator = None, rng_presented: np.random.Generator = None) -> None:
+                 rng_value: np.random.Generator = None, rng_presented: np.random.Generator = None,
+                 rng_tender: np.random.Generator = None) -> None:
         self.cal, self.R, self.R2 = cal, rng, rng_detail
         self.R3 = np.random.default_rng(3) if rng_value is None else rng_value
         self.R4 = np.random.default_rng(4) if rng_presented is None else rng_presented
+        self.R5 = np.random.default_rng(5) if rng_tender is None else rng_tender
         self.occs, self.feats, self.pays, self.reserves = [], [], [], []
         self.n_feat = 0
         self.rentals = []           # paid rentals: batch, feature, policy, loss day, days kept (stop_rentals)
@@ -352,6 +355,9 @@ class Development:
             self.rentals.append(pd.DataFrame(dict(b=len(self.feats), fid=f.fid.to_numpy()[rent],
                                                   pol=pol_of.reindex(f.occ.to_numpy()[rent]).to_numpy(),
                                                   day=f.day.to_numpy()[rent], days=rent_days[rent])))
+        # the day the at-fault driver's insurer tenders its limits on an underinsured motorist claim: drawn with the
+        # payments, before the reserves, which know what that insurer paid only from then on
+        f["tender_day"] = tender_days(f, pays, self.cal, self.R5)
         self.reserves.append(_reserve_history(f, pays, self.cal, self.R2, self.R4))
         self.occs.append(occ)
         self.feats.append(f.drop(columns=["notice", "at_fault", "settle_day"]
@@ -622,8 +628,16 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     cap_rated = np.floor(np.nan_to_num(rated) / RESERVE_ROUNDING) * RESERVE_ROUNDING
     value_day = f["value_day"].to_numpy() if "value_day" in f else np.full(n, NEVER)
     exact_from = np.where(np.isnan(rated), NO_DAY, value_day)
-    cap_on = lambda rows, day: np.where(day >= shown[rows], cap[rows],
-                                        np.where(day >= exact_from[rows], cap_early[rows], cap_rated[rows]))
+    # an underinsured motorist claim is excess over what the at-fault driver's insurer pays, which the company learns
+    # when that insurer tenders its limits (tender_days): until then it reserves within its own limits (cap_gross, and
+    # room_gross for the accident), from then on within those less what that insurer paid (cap, room), with a review
+    # that day. What that insurer will pay never shapes a reserve before it is known
+    tender = f["tender_day"].to_numpy().astype(np.int64) if "tender_day" in f else np.full(n, NO_DAY, dtype=np.int64)
+    gross = f["cap_gross"].to_numpy(dtype=float) if "cap_gross" in f else np.full(n, np.nan)
+    cap_pre = np.where(np.isnan(gross), cap, gross - passed_on)
+    cap_on = lambda rows, day: np.where(day < tender[rows], cap_pre[rows],
+                                        np.where(day >= shown[rows], cap[rows],
+                                                 np.where(day >= exact_from[rows], cap_early[rows], cap_rated[rows])))
     main = U - (f.supp.to_numpy() if "supp" in f else 0.0) - tax_fees
     loss = pays[(pays.kind == "Loss") & (pays.txn != DEDUCTIBLE_REIMBURSEMENT)]
     last_leg = loss[loss.txn.to_numpy() == "Final Payment"]
@@ -670,6 +684,10 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     tv = np.flatnonzero((value_day < settled) & (value_day > od))
     parts.append(pd.DataFrame(dict(fid=fid[tv], day=value_day[tv], order=0, est=np.minimum(main[tv], cap_on(tv, value_day[tv])),
                                    pay=0.0, txn="Reserve Review")))
+    # the review the day the at-fault driver's insurer tenders on an underinsured motorist claim: the estimate stands,
+    # within the limits now net of what that insurer paid (and the accident's room shared again: _share_accident_limit)
+    tt = np.flatnonzero((tender > od) & (tender < settled))
+    parts.append(pd.DataFrame(dict(fid=fid[tt], day=tender[tt], order=0, est=np.nan, pay=0.0, txn="Reserve Review")))
     # (a feature can be cut and raised again: given up on, then represented)
     pc = np.flatnonzero(cut & (nom_start > od) & (nom_start < settled))
     pr = np.flatnonzero(raised & (nom_end > od) & (nom_end < settled))
@@ -698,11 +716,14 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     parts.append(pd.DataFrame(dict(fid=loss.fid, day=loss.day, order=np.where(settles, 2, 1), est=np.nan,
                                    pay=loss.amount, txn="Payment")))
     room = f["room"].fillna(np.inf).to_numpy() if "room" in f else np.full(n, np.inf)
-    shared = pd.DataFrame(dict(occ=f.occ.to_numpy(), cvg=cvg, room=room), index=fid)
+    room_gross = f["room_gross"].to_numpy(dtype=float) if "room_gross" in f else np.full(n, np.nan)
+    shared = pd.DataFrame(dict(occ=f.occ.to_numpy(), cvg=cvg, room=room, room_before=np.where(np.isnan(room_gross), room, room_gross),
+                               net_from=tender), index=fid)
     out = [_outstanding(pd.concat(parts, ignore_index=True), "Loss", MIN_RESERVE, pd.Series(cap, index=fid),
                         lambda ev, bal, paid: _share_accident_limit(ev, bal, paid, shared, cal),
                         early=[(pd.Series(cap_early, index=fid), pd.Series(shown, index=fid)),
-                               (pd.Series(cap_rated, index=fid), pd.Series(exact_from, index=fid))])]
+                               (pd.Series(cap_rated, index=fid), pd.Series(exact_from, index=fid)),
+                               (pd.Series(cap_pre, index=fid), pd.Series(tender, index=fid))])]
 
     # expense reserve on litigated features: set when the suit is filed, eroded by legal bills, closed with the
     # feature's first close (the legal bills are all paid by then; a reopening pays no further expense)
@@ -753,7 +774,8 @@ def _share_accident_limit(ev: pd.DataFrame, bal: np.ndarray, paid: np.ndarray, f
     """Keep the case reserves of an accident's claimants within its per-accident limit, using only what is known
     on each day. `ev` holds each feature's loss reserve events in order, `bal` the reserve each sets within the
     feature's own limit and `paid` its payments to date; `feat` (by feature id) gives each feature's accident,
-    coverage and the room the coverage's per-accident limit allows. A reserve set during the day takes no more
+    coverage and the room the coverage's per-accident limit allows (`room`; optionally `room_before` it, on days before
+    `net_from`: an underinsured motorist claim's whole limit until the at-fault driver's insurer has tendered). A reserve set during the day takes no more
     than the room the accident's payments and other reserves leave. At the end of each business day on which
     something happened, the adjuster rebalances: if the accident's paid to date plus the reserves wanted would
     exceed the room, the room left after payments is shared among the open reserves in proportion to the
@@ -762,6 +784,8 @@ def _share_accident_limit(ev: pd.DataFrame, bal: np.ndarray, paid: np.ndarray, f
     f = feat.reindex(ev.fid.to_numpy())
     key = f.groupby(["occ", "cvg"], sort=False).ngroup().to_numpy()          # the accident and coverage
     room = f.room.to_numpy()
+    room_before = f.room_before.to_numpy() if "room_before" in f else room
+    net_from = f.net_from.to_numpy() if "net_from" in f else np.full(len(f), NO_DAY)
     many = (pd.Series(ev.fid.to_numpy()).groupby(key).transform("nunique").to_numpy() > 1) & np.isfinite(room)
     if not many.any():
         return ev, bal
@@ -773,10 +797,12 @@ def _share_accident_limit(ev: pd.DataFrame, bal: np.ndarray, paid: np.ndarray, f
     new_bal = bal.copy()
     added = []                                          # (fid, day, order, pt, balance) of changes made to other claimants
     for _, grp in sub.groupby("g", sort=False):
-        lim = float(room[grp.row.iloc[0]])
+        r0 = grp.row.iloc[0]
+        lim_after, lim_before, switch = float(room[r0]), float(room_before[r0]), int(net_from[r0])
         want, got, spent = {}, {}, {}                   # each feature's own estimate, its reserve after sharing, paid
         for r, fid, day, order, pt, end in zip(grp.row.to_numpy(), grp.fid.to_numpy(), grp.day.to_numpy(),
                                                grp.order.to_numpy(), grp.pt.to_numpy(), grp.end.to_numpy()):
+            lim = lim_before if day < switch else lim_after
             want[fid], spent[fid] = float(bal[r]), float(paid[r])
             free = max(lim - sum(spent.values()), 0.0)
             if end:
@@ -1101,20 +1127,30 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
 
 
 def tender_days(f: pd.DataFrame, pay_all: pd.DataFrame, cal, R: np.random.Generator) -> np.ndarray:
-    """The day the at-fault driver's insurer tenders its limit on each underinsured motorist feature (NO_DAY for any
-    other feature). The company's cover is excess over that payment, so it pays nothing before it: the tender comes on
-    a business day after the feature opens (on its opening day when it pays the next day) and before its first loss
-    payment, or its close when it pays nothing, ASSUMED uniform over the middle of that span (UIM_TENDER_SPAN)."""
+    """The day the at-fault driver's insurer tenders its limits on an accident's underinsured motorist features (NO_DAY
+    for any other feature): once for the accident, for all its claimants, whose payments share its per-accident limit.
+    The company's cover is excess over those payments, so it pays nothing before them: the tender comes on a business
+    day after the accident's first underinsured motorist feature opens (on that day when one pays that day or the next) and
+    before the company's first loss payment on any of them, or the first close of one that pays nothing, ASSUMED
+    uniform over the middle of that span (UIM_TENDER_SPAN). A claimant who presents after it knows the amount from the
+    opening. One draw from R for each such accident, in accident order."""
     n = len(f)
+    out = np.full(n, NO_DAY, dtype=np.int64)
     uim = (f.cvg.to_numpy() == "UM") & (f.um_type.fillna("").to_numpy() == "Underinsured") if "um_type" in f else np.zeros(n, dtype=bool)
-    u = R.random(n)
+    if not uim.any():
+        return out
     first = f.fid.map(pay_all[(pay_all.kind == "Loss") & (pay_all.amount > 0)].groupby("fid").day.min()).to_numpy(dtype=float)
-    od = f.open_day.to_numpy()
     end = np.where(np.isnan(first), f.close_day.to_numpy(), np.nan_to_num(first)).astype(np.int64)
+    occ = f.occ.to_numpy() if "occ" in f else f.fid.to_numpy()
+    acc = pd.DataFrame(dict(occ=occ[uim], od=f.open_day.to_numpy()[uim], end=end[uim])).groupby("occ", sort=True) \
+        .agg(od=("od", "min"), end=("end", "min"))
+    od, end = acc.od.to_numpy().astype(np.int64), acc.end.to_numpy().astype(np.int64)
+    u = R.random(len(acc))
     lo, hi = UIM_TENDER_SPAN
     want = od + np.floor((lo + u * (hi - lo)) * np.maximum(end - od, 0)).astype(np.int64)
-    day = cal.business_between(want, od, np.maximum(end - 1, od))
-    return np.where(uim, np.minimum(day, np.maximum(end - 1, od)), NO_DAY)
+    day = np.minimum(cal.business_between(want, od, np.maximum(end - 1, od)), np.maximum(end - 1, od))
+    out[uim] = pd.Series(day, index=acc.index).reindex(occ[uim]).to_numpy()
+    return out
 
 
 def develop(cfg: C.Config, ref, res) -> dict:
@@ -1135,8 +1171,8 @@ def develop(cfg: C.Config, ref, res) -> dict:
     occ, pay_all = occ[occ.occ.isin(f.occ)], pay_all[pay_all.fid.isin(f.fid)]
     n = len(f)
     pos = pd.Series(np.arange(n), index=f.fid.to_numpy())
-    # what the at-fault driver's insurer paid an underinsured motorist claimant is known once it tenders its limit
-    f["tender_day"] = tender_days(f, pay_all, cal, stream(cfg.seed, "underinsured tender"))
+    # (what the at-fault driver's insurer paid an underinsured motorist claimant is known once it tenders its limits:
+    # f.tender_day, drawn as the claim developed, Development.add)
 
     known = pay_all[pay_all.day <= V]
     idx = pos.reindex(known.fid).to_numpy()

@@ -17,6 +17,30 @@ def stream(seed: int, name: str) -> np.random.Generator:
     return np.random.default_rng([seed, zlib.crc32(name.encode())])
 
 
+_M64 = (1 << 64) - 1
+
+
+def _mix64(z: np.ndarray) -> np.ndarray:
+    """SplitMix64's finaliser on uint64 arrays (they wrap on overflow, as the hash needs)."""
+    z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+    return z ^ (z >> np.uint64(31))
+
+
+def keyed(seed: int, name: str, *keys) -> np.ndarray:
+    """Uniform numbers in [0, 1), one for each row of `keys` (integer arrays of one length, or scalars): a hash of
+    (seed, name, the row's keys). Unlike a stream, where each draw depends on how many were taken before it, a
+    keyed draw belongs to the thing it is drawn for: the same event gets the same number however many other events
+    there are, so adding a later event leaves the earlier ones as they were."""
+    rows = np.broadcast_arrays(*[np.asarray(k, dtype=np.int64) for k in keys])
+    h0 = (seed * 0x9E3779B97F4A7C15 + (zlib.crc32(name.encode()) << 17)) & _M64
+    with np.errstate(over="ignore"):            # (scalar keys warn on the wrap-around arrays make silently)
+        h = _mix64(np.full(rows[0].shape, h0, dtype=np.uint64))
+        for k in rows:
+            h = _mix64(h + np.uint64(0x9E3779B97F4A7C15) + np.ascontiguousarray(k).view(np.uint64))
+    return (h >> np.uint64(11)).astype(np.float64) * 2.0 ** -53
+
+
 def normal_grid(k: int) -> np.ndarray:
     """k standard-normal quantile midpoints, used for deterministic expected-value integration."""
     nd = NormalDist()

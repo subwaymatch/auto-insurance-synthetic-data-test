@@ -97,7 +97,7 @@ About a fifth of new customers joined in 2022, rising to 30% by 2025, and enroll
 
 ## How it handles claims
 
-Each claim goes to the first office in this list that fits it on the day it is reported. A claim moves to the Casualty and Injury Unit when an injury feature opens, and to the Total Loss and Theft Unit when the car is found a total loss; about one claim in ten is transferred this way, most within two weeks (`claim_assignment`). `claim.claim_office_id` is the office holding the claim at its close, or at the end of 2026 if it is still open.
+Each claim goes to the first office in this list that fits it on the day it is reported. A claim moves to the Casualty and Injury Unit when an injury feature opens, and to the Total Loss and Theft Unit when the car is found a total loss, the day the company values it (`claim_feature.total_loss_date`); about one claim in ten is transferred this way, most within two weeks (`claim_assignment`). `claim.claim_office_id` is the office holding the claim at its close, or at the end of 2026 if it is still open.
 
 | Office | Where | Handles |
 |---|---|---|
