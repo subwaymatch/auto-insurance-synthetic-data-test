@@ -375,8 +375,17 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     r = stream(cfg.seed, "vehicle" + tag)
     vp = np.repeat(np.arange(n), n_veh)
     nv = len(vp)
+    # a household shopping because it has just bought a car new: a new-business policy's first car may be one bought
+    # that day (config.NEW_BUSINESS_NEW_CAR), of the model year then on sale
+    rn = stream(cfg.seed, "new business new cars" + tag)
+    u_new, u_year, u_own, u_term = rn.random(n), rn.random(nv), rn.random(nv), rn.random(nv)
+    first_car = np.r_[True, vp[1:] != vp[:-1]] if nv else np.zeros(0, dtype=bool)
+    written = (pol.tenure_terms.to_numpy() == 0) & (pol.first_day.to_numpy() >= 0)
+    fresh = first_car & (written & purchase_new(u_new, inc_rel, C.NEW_BUSINESS_NEW_CAR))[vp]
     veh = draw_vehicles(ref, r, vp, cal.year_frac(pol.first_day.to_numpy()[vp]), inc_rel[vp],
-                        zr.population_density_sqmi.to_numpy()[vp], age_scale=C.FLEET_AGE["scale"], age_shape=C.FLEET_AGE["shape"])
+                        zr.population_density_sqmi.to_numpy()[vp], age_scale=C.FLEET_AGE["scale"], age_shape=C.FLEET_AGE["shape"],
+                        bought_new=fresh, day=pol.first_day.to_numpy()[vp], u_year=u_year)
+    veh["fresh"], veh["u_own"], veh["u_term"] = fresh, u_own, u_term
     model_year = veh.model_year.to_numpy()
     # rank vehicles within the policy by value (most valuable first) and assign primary drivers
     veh["neg_value"] = -truth.actual_cash_value(veh.msrp.to_numpy(), model_year, pol.first_day.to_numpy()[vp], cal)
@@ -392,6 +401,10 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     model_year = veh.model_year.to_numpy()
     age0 = (cal.year_frac(pol.first_day.to_numpy()[vp]) - model_year).clip(0)
     veh["ownership"] = draw_ownership(r, age0)
+    # (a car just bought new is leased by NEW_PURCHASE's `lease` share, or financed or paid for as any new car)
+    fresh = veh.fresh.to_numpy()
+    veh["ownership"] = np.where(fresh, draw_ownership(None, np.zeros(nv), acquired=True, new=fresh, u=veh.u_own.to_numpy()),
+                                veh.ownership.to_numpy())
     veh["true_miles"], veh["reported_miles"], veh["use"] = draw_mileage(
         r, drv.commute_miles.to_numpy()[pd_], drv.age.to_numpy()[pd_], drv.employed.to_numpy()[pd_],
         veh.extra_vehicle.to_numpy(), in_city[vp])
@@ -482,8 +495,16 @@ def build(cfg: C.Config, ref: Reference, tag: str = "", channel_w=None, shoppers
     # handed back or bought before the extract, and a car bought out is the household's own, or financed)
     months, elapsed = running_loans(fr, veh.ownership.to_numpy(), (first - on_sale) / 365.25, np.maximum(1 - first, 0) / 365.25)
     loan_start = np.where(months > 0, np.maximum(first - np.round(elapsed * 365.25).astype(np.int64), on_sale), truth.NO_LOAN)
+    # a car bought new on the policy's first day: its loan or lease begins that day, on a term written for a new car
+    own, fresh, u_term = veh.ownership.to_numpy(), veh.fresh.to_numpy(), veh.u_term.to_numpy()
+    new_months = np.where(own == "Leased", _pick(C.LEASE_TERM_P, u_term),
+                          np.where(own == "Financed", np.minimum(_pick(C.LOAN_TERM_P, u_term), loan_term_cap(0.0)), 0))
+    months = np.where(fresh, new_months, months)
+    loan_start = np.where(fresh, np.where(new_months > 0, first, truth.NO_LOAN), loan_start)
     _opening_book_added_days(cfg, cal, pol, drv, veh, tag, loan_start)
-    equip_cars(fr, cal, veh, zscore[vp], loan_start, months)
+    veh["bought_day"] = np.where(fresh, first, veh.bought_day.to_numpy())
+    equip_cars(fr, cal, veh, zscore[vp], loan_start, months, fresh=fresh)
+    veh.drop(columns=["fresh", "u_own", "u_term"], inplace=True)
     # a deductible worth insuring over, on the car's own value (drawn above, with the coverages)
     worth = truth.car_value({c: veh[c].to_numpy() for c in truth.VALUE_COLUMNS}, slice(None), first, cal)
     veh["coll_ded_opt"] = affordable_deductible(veh.coll_ded_opt.to_numpy(), worth)
@@ -740,7 +761,8 @@ def loan_term_cap(years) -> np.ndarray:
     return caps[np.clip(np.searchsorted(ages, np.asarray(years, dtype=float), side="right") - 1, 0, len(caps) - 1)]
 
 
-def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_start=None, loan_months=None, new=None) -> None:
+def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_start=None, loan_months=None, new=None,
+               fresh=None) -> None:
     """Gives each car what makes it one car and not just a model year, in place: the day it was first sold, its
     condition factor and its odometer (truth.car_factor values it with them), the loan or lease it was bought with
     (truth.loan_balance), and whether it carries gap cover. All the config parameters behind them are ASSUMED.
@@ -753,7 +775,8 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     smaller than config.LOAN_MIN_AMOUNT is not written: the car was paid for in cash, and is owned outright
     (`ownership` is set so). `new`: for cars bought during the simulation, whether each was bought new (first sold
     the day the household bought it) or used (first sold before); without it, a car counts as bought new when its
-    first sale, drawn over the year after its model year went on sale, would come after the household bought it.
+    first sale, drawn over the year after its model year went on sale, would come after the household bought it;
+    `fresh` marks cars among those known to have been bought new (first sold the day the household bought them).
     `score_z`: the household's insurance score in standard deviations, per car, as a stand-in for its credit. The
     same draws are made for every car, whatever it is, so the stream does not depend on the fleet's mix."""
     n = len(veh)
@@ -773,6 +796,8 @@ def equip_cars(r: np.random.Generator, cal, veh: pd.DataFrame, score_z, loan_sta
     if new is not None:
         new = np.asarray(new, dtype=bool)
         first_sale = np.where(new, bought, on_sale + np.floor(u_sold * np.clip(bought - on_sale, 1, 365)).astype(np.int64))
+    elif fresh is not None:
+        first_sale = np.where(np.asarray(fresh, dtype=bool), bought, first_sale)
     sold = np.where(new_lease, start, np.minimum(first_sale, bought))
     sigma = C.CAR_CONDITION_SIGMA
     veh["condition"] = np.exp(sigma * z_cond - sigma ** 2 / 2)
@@ -965,10 +990,11 @@ def draw_lag(r: np.random.Generator, m: int, min_days: float, shape: float = 1.0
     return (min_days + np.floor(extra)).astype(int)
 
 
-def purchase_new(u, inc_rel) -> np.ndarray:
+def purchase_new(u, inc_rel, N: dict = None) -> np.ndarray:
     """Whether each car a household buys (a replacement, or a car added to its policy) is bought new, for uniform
-    draws u: about a quarter are, more often in richer households (config.NEW_PURCHASE)."""
-    N = C.NEW_PURCHASE
+    draws u: about a quarter are, more often in richer households (config.NEW_PURCHASE; or the chances N, as
+    config.NEW_BUSINESS_NEW_CAR)."""
+    N = C.NEW_PURCHASE if N is None else N
     logit = np.log(N["p"] / (1 - N["p"])) + N["income"] * np.log(np.clip(np.asarray(inc_rel, dtype=float), 0.25, 5))
     return np.asarray(u) < np.clip(1 / (1 + np.exp(-logit)), N["low"], N["high"])
 
@@ -1075,14 +1101,15 @@ def lease_running_share(years_on_sale) -> np.ndarray:
     return (still * np.array(list(C.LEASE_TERM_P.values()))).sum(axis=-1)
 
 
-def draw_ownership(r: np.random.Generator, vehicle_age, acquired: bool = False, new=None) -> np.ndarray:
+def draw_ownership(r: np.random.Generator, vehicle_age, acquired: bool = False, new=None, u=None) -> np.ndarray:
     """How a car is held, by its age. Of the cars a household already has, a share are leased: the share of new cars
     leased (config.LEASE_SHARE_NEW) times the share of those leases still running at the car's age (a model year goes
     on sale about a quarter of a year before its calendar year: lease_running_share), so leases a few years into
     their term are among them. A car the household has just acquired is leased only if (nearly) new, or, when
     whether it was bought new is known (`new`, a car bought during the simulation: purchase_new), only if it was, by
-    config.NEW_PURCHASE's `lease` share (its household not coming off a lease: simulate._purchases). One draw per car."""
-    u = r.random(len(vehicle_age))
+    config.NEW_PURCHASE's `lease` share (its household not coming off a lease: simulate._purchases). One draw per car
+    (or the uniform draws u, given)."""
+    u = r.random(len(vehicle_age)) if u is None else np.asarray(u)
     p_fin = np.interp(vehicle_age, [0, 3, 6, 10, 15], [0.62, 0.55, 0.30, 0.08, 0.01])
     p_lease = C.LEASE_SHARE_NEW * lease_running_share(np.asarray(vehicle_age, dtype=float) + 0.25)
     if new is not None:

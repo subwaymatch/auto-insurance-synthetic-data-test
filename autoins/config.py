@@ -134,6 +134,12 @@ FLEET_AGE = dict(shape=1.4, scale=11.0, cap=45.0, scrap_from=18.0, scrap_years=5
 # years old; here about 43%), as this book's own fleet is older and aging (the Chicago crash shares above).
 # `lease`: the chance a car bought new is leased (LEASE_SHARE_NEW).
 NEW_PURCHASE = dict(p=0.22, income=0.6, low=0.05, high=0.70, launch_share=0.35, all_by_days=92, lease=0.18)
+# A household often shops for cover because it has just bought a car, and some of those cars are new: a new-business
+# policy's first car is one bought new on the policy's first day with this chance (ASSUMED: a vehicle purchase is
+# among the commonest reasons to shop, roughly one bind in eight, and about a quarter of the cars bought are new, as
+# NEW_PURCHASE; tilted by income the same way, within `low` and `high`). Its model year, odometer (delivery miles),
+# loan or lease are those of any car bought new (population.new_model_year, equip_cars).
+NEW_BUSINESS_NEW_CAR = dict(p=0.05, income=0.6, low=0.01, high=0.15)
 REPLACEMENT_AGE = dict(shape=2.5, scale=3.8)   # age of a used vehicle bought as a replacement (gamma, years)
 # A household handing a leased car back (at the lease's end or before, as a trade) or losing it in a total loss
 # usually takes another new car, and leases again about half the time, financing it otherwise. S&P Global Mobility

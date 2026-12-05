@@ -5,10 +5,11 @@ billing system sends and the cash it receives:
 
 * A term on the paid-in-full plan gets one bill. A term on a monthly plan gets one instalment a month (six or
   twelve), the first due with the term's first bill and the rest on the anniversary day of each following month,
-  each issued about three weeks ahead. Instalments after the first carry an instalment fee. A new policy's first
-  bill goes out with the quote and is due on its effective date (paid when the policy is bound); a renewal's goes
-  out on the renewal date, when the renewal is written (tables._transactions), and is due RENEWAL_DUE_DAYS later:
-  nothing of a renewal is billed before the customer has taken it up.
+  each issued about three weeks ahead but never before the one before it has fallen due. Instalments after the first
+  carry an instalment fee. A new policy's first bill goes out with the quote and is due on its effective date (paid
+  when the policy is bound); a renewal's goes out on the renewal date, when the renewal is written
+  (tables._transactions), and is due RENEWAL_DUE_DAYS later, or that day on the bank-draft plan: nothing of a renewal
+  is billed before the customer has taken it up.
 * A mid-term change (an endorsement) is spread over the instalments not yet issued; with none left (or on the
   paid-in-full plan) an additional premium is billed on its own and a return premium is refunded.
 * Customers pay by automatic bank draft (the EFT plan), card, online bank payment, cheque or through their
@@ -19,10 +20,12 @@ billing system sends and the cash it receives:
   fee; no bill is issued and no notice sent while the policy stands cancelled.
 * A cancellation for non-payment is the instalment that was never paid (simulate._missed_installment). A bill
   gets a past-due notice and then a notice of cancellation; a bank draft is attempted and returned, and its
-  returned-payment notice and notice of cancellation go out the day it comes back. Either way the notice of
-  cancellation is mailed at least ten days before cover ends, as Illinois requires. When any cancellation is
-  processed, bills still unpaid are cancelled and the account is settled against the premium earned: a balance still owed is billed (and, after a non-payment cancellation, mostly never
-  collected and written off), and money paid ahead is refunded.
+  returned-payment notice and notice of cancellation go out the day it comes back (as for every returned draft:
+  whether the draft taken again will clear is not known that day). Either way the notice of cancellation is mailed at
+  least ten days before cover ends, as Illinois requires. When any cancellation is processed, bills still unpaid are
+  cancelled and the account is settled against the premium earned: a balance still owed is billed (and, after a
+  non-payment cancellation, mostly never collected and written off), and money paid ahead is refunded. After a
+  non-payment cancellation the account is settled only once the household can no longer be reinstated.
 
 For every finished term, the premium on its bills (less cancelled ones) minus the premium refunded equals its
 written, endorsement and return premium in the ledger. Nothing dated after the valuation date is shown: a bill
@@ -40,9 +43,10 @@ from .refdata import stream
 
 ISSUE_LEAD_DAYS = 20                       # an instalment is billed this many days before it falls due
 # ASSUMED (no market source): a renewal's first bill (paid in full, or the first monthly instalment) is issued on the
-# renewal date, when the renewal is written, and due this many days later: time to pay by post, and short enough that a
-# monthly renewal has one bill out at a time (its second instalment, due on the next anniversary day, is issued
-# ISSUE_LEAD_DAYS ahead, about when the first falls due)
+# renewal date, when the renewal is written, and due this many days later: time to pay by post. On the bank-draft plan
+# the first instalment is drafted on the renewal date itself (the next business day), as every later one is drafted on
+# its due date: an automatic payment has no post to wait for. Either way one bill is out at a time: an instalment is
+# billed ISSUE_LEAD_DAYS before it falls due but never before the one before it has fallen due (_issue_days)
 RENEWAL_DUE_DAYS = 10
 MIN_INSTALLMENT = 2_500                    # cents: a balance that would split into smaller instalments is billed at once
 INSTALLMENT_FEE = {0: 0, 1: 200, 2: 500}   # cents per instalment after the first, by plan (paid in full, EFT, bill)
@@ -76,6 +80,14 @@ def _truncated_days(x, days: int, mean: float = LATE_MEAN_DAYS) -> np.ndarray:
     return np.minimum(np.floor(y), days - 1).astype(np.int64)
 
 
+def _issue_days(due: np.ndarray, j: np.ndarray, first_due: np.ndarray) -> np.ndarray:
+    """The day instalment j (0 = the first) is billed, for one falling due on `due`, of a term whose first instalment
+    falls due on `first_due`: ISSUE_LEAD_DAYS ahead, but after the instalment before it has fallen due, so a customer
+    has one bill out at a time. (Instalments after the second are a month apart, so only the second can be held back:
+    a renewal's first bill is due RENEWAL_DUE_DAYS after the renewal date, and its second a month after that date.)"""
+    return np.where(j == 1, np.maximum(due - ISSUE_LEAD_DAYS, first_due + 1), due - ISSUE_LEAD_DAYS)
+
+
 def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     """The bills each term is sent before anyone pays: its instalments (with endorsements spread over those not yet
     issued) and endorsement bills, none issued once a cancellation is processed. Returns (terms in term order, bills,
@@ -91,11 +103,11 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     s, offer = t.s.to_numpy(), t.offer_day.to_numpy()
     # a new policy's first bill goes out when it is quoted (and is paid when it is bound), due on its first day; a
     # renewal's on the renewal date, when it is written with the premium rated last (a revised offer's, or the one
-    # rated that day for the customer's own changes), due RENEWAL_DUE_DAYS later
+    # rated that day for the customer's own changes), due RENEWAL_DUE_DAYS later, or that day on the bank-draft plan
     rated = t.rate_day.to_numpy() if "rate_day" in t else offer
     nb = t.new_business.to_numpy().astype(bool) if "new_business" in t else np.ones(nt, dtype=bool)
     first_issue = np.where(nb, np.maximum(offer, rated), s)
-    first_due = np.where(nb, s, s + RENEWAL_DUE_DAYS)
+    first_due = np.where(nb | (plan == C.PAY_PLANS.index("Monthly EFT")), s, s + RENEWAL_DUE_DAYS)
 
     amount = _cents(tx.amount)
     start = tx.kind.isin(["New Business", "Renewal"]).to_numpy()
@@ -110,7 +122,7 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     I = np.repeat(np.arange(nt), n_inst)
     j = np.arange(len(I)) - base[I]
     due = np.where(j == 0, first_due[I], cal.day_of(t.month0.to_numpy()[I] + j, pol.dom.to_numpy()[tp][I]))
-    issue = np.where(j == 0, first_issue[I], due - ISSUE_LEAD_DAYS)
+    issue = np.where(j == 0, first_issue[I], _issue_days(due, j, first_due[I]))
     lapse, back = _lapse(t)
     issue = np.where((issue >= lapse[I]) & (issue < back[I]), back[I], issue)     # none while the policy stands cancelled
     prem = w0[I] // n_inst[I]
@@ -127,7 +139,8 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     waive = int(round(C.PREMIUM_WAIVER_UNDER * 100))
     k = np.arange(1, 12)
     later_due = cal.day_of(t.month0.to_numpy()[et][:, None] + k[None, :], pol.dom.to_numpy()[tp][et][:, None])
-    j0 = 1 + ((later_due - ISSUE_LEAD_DAYS <= ep[:, None]) & (k[None, :] < n_inst[et][:, None])).sum(axis=1)
+    later_issue = _issue_days(later_due, k[None, :], first_due[et][:, None])
+    j0 = 1 + ((later_issue <= ep[:, None]) & (k[None, :] < n_inst[et][:, None])).sum(axis=1)
     left = np.maximum(n_inst[et] - j0, 0)
     spread = left > 0
     rank = np.arange(len(et)) - np.searchsorted(et, et)
@@ -160,6 +173,13 @@ def _schedule(cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.DataFrame):
     inv = inv[(inv.prem > 0) & (inv.issue < pc[inv.term.to_numpy()])].reset_index(drop=True)     # never issued once cancelled
     left = crumbs != 0
     return t, inv, refunds, net, pc, pd.DataFrame(dict(term=et[left], day=en.day.to_numpy()[order][left], cents=crumbs[left]))
+
+
+def reinstatement_window_closes(cal, cancel_day) -> np.ndarray:
+    """The last day a household cancelled for non-payment on `cancel_day` can pay its way back (simulate.run posts a
+    reinstatement's payment on a business day at most config.REINSTATEMENT['window_days'] after the cancellation)."""
+    d = np.asarray(cancel_day, dtype=np.int64)
+    return np.where(d < 10 ** 9, cal.next_business(np.minimum(d, 10 ** 8) + C.REINSTATEMENT["window_days"]), d)
 
 
 def _lapse_rows(tx: pd.DataFrame) -> np.ndarray:
@@ -331,6 +351,10 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
     # (and once any bank draft still in flight has come back: the balance is not known before)
     back_day = pd.Series(inv.bounce_day.to_numpy()).groupby(it).max().reindex(np.arange(nt)).fillna(NO_DAY).to_numpy().astype(np.int64)
     booked = np.maximum(booked, back_day)
+    # A cancellation for non-payment can be reinstated for config.REINSTATEMENT's window (the payment posted on a
+    # business day, as simulate.run draws it): until that window has closed the account is held, not settled, whether
+    # or not the household will in fact come back, so a final balance (or a refund) is never a sign of who will not
+    booked = np.where(reason == "Non-Payment", np.maximum(booked, reinstatement_window_closes(cal, pc)), booked)
     fb_issue = cal.next_business(booked[c] + 1)          # the next business day after
     collect = R.random(len(c)) < np.where(reason[c] == "Non-Payment", COLLECT_P["Non-Payment"], COLLECT_P["other"])
     fb_paid = fb_issue + 3 + np.floor(R.exponential(12.0, len(c))).astype(np.int64)
@@ -384,8 +408,8 @@ def build(cfg: C.Config, cal, pol: pd.DataFrame, terms: pd.DataFrame, tx: pd.Dat
 def _notices(cal, inv: pd.DataFrame, V: int, ended=None) -> pd.DataFrame:
     """What billing sent the customer: a past-due notice when a bill is still unpaid some days after its due
     date, a notice of cancellation after that (rescinded if the customer pays), and a notice when a bank draft
-    comes back unpaid. A bank draft for the instalment that is never paid gets its notice of cancellation the
-    day the bank returns it, as well as the returned-payment notice. `ended`: for each term, the day the policy ended
+    comes back unpaid. A returned bank draft gets its notice of cancellation the day the bank returns it, as well as
+    the returned-payment notice, whether or not it will clear when taken again. `ended`: for each term, the day the policy ended
     with it, not renewed (or a day that never comes): from then on there is no cover to cancel, so a bill still unpaid
     (an endorsement billed late in the last term) gets its past-due notice but no notice of cancellation.
     Returns (term, day, purpose)."""
@@ -402,6 +426,11 @@ def _notices(cal, inv: pd.DataFrame, V: int, ended=None) -> pd.DataFrame:
         out.append(pd.DataFrame(dict(term=reg.term[m], day=d[m], purpose=purpose)))
     rt = reg[(reg.bounce_day != NO_DAY) & (reg.bounce_day <= V)]
     out.append(pd.DataFrame(dict(term=rt.term, day=rt.bounce_day, purpose="Returned Payment Notice")))
-    lost = rt[rt.missed & rt.draft.astype(bool) & (rt.bounce_day.to_numpy() < end[reg.index.get_indexer(rt.index)])]
+    # Every draft the bank returns leaves the bill unpaid past its due date, so billing mails the notice of
+    # cancellation with the returned-payment notice, whether the draft taken again a few days later will clear or the
+    # household has stopped paying: on the day the draft comes back nobody knows which (a draft that clears rescinds it)
+    bd = rt.bounce_day.to_numpy()
+    lost = rt[rt.draft.astype(bool) & (bd < end[reg.index.get_indexer(rt.index)]) & (bd < rt.stop.to_numpy())
+              & ~((bd >= rt.quiet_from.to_numpy()) & (bd < rt.quiet_to.to_numpy()))]
     out.append(pd.DataFrame(dict(term=lost.term, day=lost.bounce_day, purpose="Notice of Cancellation")))
     return pd.concat(out, ignore_index=True)

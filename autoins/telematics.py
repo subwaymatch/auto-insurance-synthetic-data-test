@@ -160,11 +160,15 @@ def earned_discount(s) -> np.ndarray:
 
 
 def dropout(r: np.random.Generator, s, days, device_type) -> np.ndarray:
-    """Day offsets (within each window) at which a customer leaves the programme, or -1."""
+    """Day offsets (within each window) at which a customer leaves the programme, or -1. Never the window's first
+    day: that is the previous window's last, the offer day it was scored and its discount applied on, so a customer
+    leaving then would have left a window already scored; one leaves on a later day of the window (a window of a
+    single day has none, and no one leaves in it). The draws are the same whatever the window."""
+    days = np.asarray(days)
     rate = DROPOUT_RATE * np.exp(0.035 * (60 - np.asarray(s))) * np.where(device_type == 0, 1.3, 1.0)
-    p = 1 - np.exp(-rate * np.asarray(days) / 365.25)
-    leave = r.random(len(p)) < p
-    return np.where(leave, np.floor(r.random(len(p)) * np.maximum(days, 1)).astype(int), -1)
+    p = 1 - np.exp(-rate * days / 365.25)
+    leave = (r.random(len(p)) < p) & (days > 1)
+    return np.where(leave, 1 + np.floor(r.random(len(p)) * np.maximum(days - 1, 1)).astype(int), -1)
 
 
 def split_windows(log_veh, log_day, log_drv, veh, ws, we):

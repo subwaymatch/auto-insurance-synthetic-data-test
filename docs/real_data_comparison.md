@@ -26,14 +26,14 @@ a rating plan fitted to simulated experience with credibility).
 > comparison. Since the audit of v1.1.16 the script reads each term's own payment plan and insurance score (not
 > the policy's latest), and counts synthetic claim persistence and claim cost by calendar year (each vehicle's
 > exposure split at January 1, claims by the accident's year), the grain closest to the real annual periods. On the
-> current default run (`python scripts/compare_real_data.py`; content hash `3e92e80f97e88422`): installment payers claim 1.07 times as often as
-> others, other things equal (real 1.61); customers of ten years or more 0.84 times (real 0.69);
-> independent-agent business 1.05 times (real brokers 1.02); the costliest 1% of vehicle calendar years with a
-> claim make up 18.2% of cost (real 23.8% of annual periods); a claim this calendar year goes with 1.24 times the
-> next year's frequency; the model on the shared factors has a Gini of 0.073 on held-out synthetic claims (real
-> 0.222), lower than before because roadside calls depend on the car's age alone; drivers under 25 claim 1.20
-> times the average (real 1.37), drivers licensed under five years 1.21 times (1.37) and urban vehicles 1.11 times
-> (1.14); a term with a claim is 1.43 times as likely to end the policy (real 1.45).
+> current default run (`python scripts/compare_real_data.py`; content hash `b2bc9cdb365df5ef`): installment payers claim 1.10 times as often as
+> others, other things equal (real 1.61); customers of ten years or more 0.85 times (real 0.69);
+> independent-agent business 1.02 times (real brokers 1.02); the costliest 1% of vehicle calendar years with a
+> claim make up 18.7% of cost (real 23.8% of annual periods); a claim this calendar year goes with 1.29 times the
+> next year's frequency; the model on the shared factors has a Gini of 0.074 on held-out synthetic claims (real
+> 0.222), lower than before because roadside calls depend on the car's age alone; drivers under 25 claim 1.22
+> times the average (real 1.37), drivers licensed under five years 1.21 times (1.37) and urban vehicles 1.12 times
+> (1.14); a term with a claim is 1.40 times as likely to end the policy (real 1.45).
 
 ## Verdict
 

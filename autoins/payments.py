@@ -428,6 +428,25 @@ def claimant_person(claim_id: np.ndarray, cvg: np.ndarray, claimant: np.ndarray)
     return pd.MultiIndex.from_arrays([np.asarray(claim_id), side, num]).factorize()[0]
 
 
+# The age of a claimant outside the policy (an injured person, the owner of the other car) at their first loss here, by
+# band of years: ASSUMED from the ages of drivers involved in crashes (NHTSA Traffic Safety Facts: the twenties to the
+# forties most, tapering after 65), 16 and over (claim_files.CLAIMANT_MIN_AGE), even within a band. The same in every
+# year, so the claimants do not age as the extract goes on.
+CLAIMANT_AGE_BANDS = {(16, 21): 0.09, (21, 25): 0.09, (25, 35): 0.21, (35, 45): 0.17, (45, 55): 0.15, (55, 65): 0.14,
+                      (65, 75): 0.10, (75, 90): 0.05}
+
+
+def claimant_age(u) -> np.ndarray:
+    """Ages in years (fractional) at the first loss, for uniform draws u (CLAIMANT_AGE_BANDS)."""
+    u = np.asarray(u, dtype=float)
+    lo, hi = (np.array([b[k] for b in CLAIMANT_AGE_BANDS], dtype=float) for k in (0, 1))
+    cum = np.cumsum(list(CLAIMANT_AGE_BANDS.values()))
+    cum = cum / cum[-1]
+    k = np.clip(np.searchsorted(cum, u, side="right"), 0, len(cum) - 1)
+    start = np.r_[0.0, cum[:-1]][k]
+    return lo[k] + (hi[k] - lo[k]) * (u - start) / (cum[k] - start)
+
+
 def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, claims: pd.DataFrame, office: np.ndarray,
             claim_zi: np.ndarray, insured_name: np.ndarray, party_name: np.ndarray, close_day: np.ndarray, emp: pd.DataFrame,
             desks: pd.DataFrame, vend: pd.DataFrame, lender: np.ndarray = None, same_person: np.ndarray = None,
@@ -539,7 +558,14 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     n_who = who.max() + 1 if nF else 0
     first_zi = np.zeros(n_who, dtype=np.int64)
     first_zi[who] = zi
-    born = R.integers(1945, 2006, n_who)
+    # born so many years before their first loss here (CLAIMANT_AGE_BANDS), so the claimants are as old in every year
+    # of the extract. (The draw that used to give a fixed range of birth years is still made, so the draws after it
+    # are the same.)
+    R.integers(1945, 2006, n_who)
+    first_loss = np.full(n_who, np.iinfo(np.int64).max)
+    np.minimum.at(first_loss, who, claims.day.to_numpy()[ci])
+    age = claimant_age(stream(cfg.seed, "claimant ages").random(n_who))
+    born = np.floor(cal.year_frac(np.minimum(first_loss, cal.horizon)) - age).astype(np.int64)
     fn, ln, _, male = _people_and_sex(ref, R, first_zi, born)
     # a few people outside the policy are the same person as a claimant of an earlier claim (claim_files.same_people):
     # they carry that person's name, sex, birth year and ZIP
@@ -706,8 +732,10 @@ def details(cfg: C.Config, cal, ref, pays: pd.DataFrame, feats: pd.DataFrame, cl
     cols = dict(payee_type=q.payee.to_numpy(), payee_name=q.name.to_numpy(), vendor=q.pv.to_numpy(), method=q.method.to_numpy(),
                 check=check, cleared=np.where(is_cleared, q.cleared.to_numpy(), NO_DAY), status=status, approver=approver)
     # the notice to the owner before a cheque is reported as unclaimed: to an insured (a policy contact); a claimant
-    # has no contact record here
-    told = remit & (payee == "Insured") & (amount >= UNCLAIMED["notice_min"]) & (notice_day <= V)
+    # has no contact record here. Mailed on its day while the cheque stands uncashed, whether or not the report it warns
+    # of falls by the valuation date
+    told = never & ~reissue & (amount < STALE_REISSUE_MIN) & (payee == "Insured") & (amount >= UNCLAIMED["notice_min"]) \
+        & (notice_day <= V)
     notices = pd.DataFrame(dict(claim_id=p.claim_id.to_numpy()[told], day=notice_day[told]))
     # for claim_files.build: each claim's desk on its report day, and its transfers (claim, day, desk, office)
     first_leg = ~legs.claim.duplicated().to_numpy()

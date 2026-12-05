@@ -44,7 +44,7 @@ TRANSFERRED = "Transferred"      # the file moved to another office's desk (paym
 REPEAT_CLAIMANT_P = 0.015        # ASSUMED: share of people outside the policy who were a claimant of an earlier claim
 REPEAT_REACH_MILES = 10.0        # ASSUMED: the earlier claim is likelier the nearer its ZIP (people crash near home)
 REPEAT_MIN_GAP_DAYS = 180        # ASSUMED: the two accidents are at least six months apart (no overlapping injury claims)
-CLAIMANT_MIN_AGE = 16            # ASSUMED: claimants are born from 1945 to 2005 (payments.details), 16 or older at the loss
+CLAIMANT_MIN_AGE = 16            # ASSUMED: claimants are 16 or older at their first loss (payments.CLAIMANT_AGE_BANDS)
 
 # ------------------------------------------------------------------------------------------- special investigations
 # Why a claim was referred: one of the signals claims._claim_detail raises the referral probability for, drawn in
@@ -69,6 +69,7 @@ SIU_CLEARED, SIU_PARTIAL = "No Fraud Found", "Partial Denial"
 SIU_UNPAID_ONLY = ["Claim Denied", "Claim Withdrawn", "Referred to Prosecution"]     # only where no feature paid a loss
 SIU_CLOSE_AFTER_CLAIM_DAYS = (0, 10)   # ASSUMED: a file is closed this long after the claim stands closed
 SIU_MAX_DAYS = 180                     # ASSUMED: no investigation runs longer; one that has found nothing by then is cleared
+SIU_MAX_HANDOVERS = 4                  # the most times an open file changes hands (draws kept for each referral)
 
 # ------------------------------------------------------------------------------------------- diagnoses
 # ICD-10-CM codes by injury type: (code, body part, weight). Real, billable codes of the injury chapter (S00-T88),
@@ -390,6 +391,34 @@ def status_history(cal, f: pd.DataFrame) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------------------------------- special investigations
+def _siu_holder(cal, emp: pd.DataFrame, day: int, until: int, u: float, u_hand: np.ndarray, never: int) -> int:
+    """Who holds a special investigations file referred on `day` when it closes (or at the valuation date): `until`.
+    Taken on the referral day by an SIU investigator at work that day and the next business day (someone on their
+    last day takes no new file), at random (u); the claims manager, to whom the unit reports, while both SIU desks are
+    vacant. A holder who leaves before `until` hands the file over on their last working day, chosen the same way
+    (u_hand, one draw a handover). Each choice uses only who is at work that day."""
+    def pick(t: int, x: float) -> tuple[int, int]:
+        nxt = int(cal.next_business(t + 1))
+        for title in ("SIU Investigator", "Claims Manager"):
+            pool = emp[emp.title == title].sort_values("emp", kind="stable")
+            s, e = pool.start.to_numpy(), np.where(pool.end.to_numpy() < 0, never, pool.end.to_numpy())
+            on = np.flatnonzero((s <= t) & (nxt < e))
+            if len(on):
+                j = on[min(int(np.floor(x * len(on))), len(on) - 1)]
+                return int(pool.emp.to_numpy()[j]), int(e[j])
+        # (no manager at work on both days: the manager changed that day; the one of the day)
+        mgr = emp[emp.title == "Claims Manager"].sort_values("start", kind="stable")
+        j = int(np.clip(np.searchsorted(mgr.start.to_numpy(), t, side="right") - 1, 0, len(mgr) - 1))
+        return int(mgr.emp.to_numpy()[j]), never
+    who, leaves = pick(day, u)
+    for k in range(len(u_hand)):
+        last = int(cal.prev_business(leaves - 1)) if leaves < never else never
+        if last >= until:
+            break
+        who, leaves = pick(max(last, day), u_hand[k])
+    return who
+
+
 def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd.DataFrame, claim_open: np.ndarray,
               claim_close: np.ndarray) -> pd.DataFrame:
     """The special investigations unit's file on each referred claim: columns claim (index), day (the referral),
@@ -416,10 +445,10 @@ def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd
     is partly denied in SIU_PARTIAL_DENIAL_P of files; the rest are cleared (SIU_CLEARED). A decision made stays as
     it was when later features, payments or days are added.
     Investigator: one of the SIU investigators at work on the referral day and the next business day (someone on
-    their last day takes no new file), at random among those still employed when the file closes (or at the
-    valuation date, for an open file). If none of them stays that long, the one who stays longest takes it and
-    closes it on their last working day, deciding it on the claim as it then stood. While both SIU desks are vacant
-    the claims manager, to whom the unit reports, takes the file on the same terms.
+    their last day takes no new file), at random: when they will leave, and when the file will close, are not known
+    then. While both SIU desks are vacant the claims manager, to whom the unit reports, takes the file. One who
+    leaves while the file is open hands it over on their last working day, to someone chosen the same way that day
+    (_siu_holder); the file shows its holder when it closed, or at the valuation date for an open one.
 
     The random draws are one row per referral, so adding referrals after the others leaves theirs as they were."""
     V = cal.valuation_day
@@ -427,6 +456,7 @@ def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd
     n = len(at)
     r = claims.siu_day.to_numpy()[at].astype(np.int64)
     U = stream(cfg.seed, "special investigations").random((n, 8))
+    U_hand = stream(cfg.seed, "special investigations: handovers").random((n, SIU_MAX_HANDOVERS))
     u_reason, u_outcome, u_partial, u_who, u_day = U[:, 0], U[:, 1], U[:, 2], U[:, 3], U[:, 4]
     z = np.sqrt(-2 * np.log(1 - U[:, 5])) * np.cos(2 * np.pi * U[:, 6])           # a standard normal draw
     length = SIU_DAYS["min"] + np.floor(SIU_DAYS["median"] * np.exp(SIU_DAYS["sigma"] * z)).astype(np.int64)
@@ -487,30 +517,12 @@ def siu_files(cfg: C.Config, cal, emp: pd.DataFrame, claims: pd.DataFrame, f: pd
                     break
         plan[i] = e2
 
-    # ---- who: an investigator at work that day who stays until the file closes
-    who, closed = np.full(n, -1, dtype=np.int64), plan.copy()
-    nxt = cal.next_business(r + 1)
-    need = np.where(plan <= V, plan, never - 1)              # an open file needs someone still there at the valuation date
-    for title in ("SIU Investigator", "Claims Manager"):
-        pool = emp[emp.title == title].sort_values("emp", kind="stable")
-        todo = who < 0
-        if len(pool) == 0 or not todo.any():
-            continue
-        s, e, ids = pool.start.to_numpy(), np.where(pool.end.to_numpy() < 0, never, pool.end.to_numpy()), pool.emp.to_numpy()
-        on = (s[None, :] <= r[:, None]) & (nxt[:, None] < e[None, :])
-        stays = on & (need[:, None] < e[None, :])
-        k = np.floor(u_who * stays.sum(axis=1)).astype(np.int64)
-        col = np.argmax(stays & (np.cumsum(stays, axis=1) - 1 == k[:, None]), axis=1)
-        m = todo & stays.any(axis=1)
-        who[m] = ids[col[m]]
-        # nobody stays that long: whoever stays longest closes the file out on their last working day
-        col = np.argmax(np.where(on, e[None, :], -1), axis=1)
-        m = todo & ~stays.any(axis=1) & on.any(axis=1)
-        who[m], closed[m] = ids[col[m]], np.minimum(plan[m], cal.prev_business(e[col[m]] - 1))
-    if (who < 0).any():        # (no manager at work on both days: the manager changed that day; the one of the referral day)
-        mgr = emp[emp.title == "Claims Manager"].sort_values("start", kind="stable")
-        m = who < 0
-        who[m] = mgr.emp.to_numpy()[np.clip(np.searchsorted(mgr.start.to_numpy(), r[m], side="right") - 1, 0, len(mgr) - 1)]
+    # ---- who: an investigator at work that day, at random; nothing about how long the file or the investigator will
+    # last is known then. An investigator who leaves while the file is open hands it over on their last working day,
+    # the same way, and the file shows whoever holds it when it closes (or at the valuation date)
+    closed = plan
+    who = np.array([_siu_holder(cal, emp, int(r[i]), int(min(closed[i], V)), u_who[i], U_hand[i], never)
+                    for i in range(n)], dtype=np.int64).reshape(n)
     done = closed <= V
     # ---- how it ended: from the claim as it stood the day the file closed
     names, cuts = np.array(list(SIU_UNPAID_OUTCOME), dtype=object), np.cumsum(list(SIU_UNPAID_OUTCOME.values()))

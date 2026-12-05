@@ -132,6 +132,12 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
    in; a quarter of the cars bought are new and returned leases are leased again; a move between the group's
    companies is noticed 60 days ahead; and a dozen smaller fixes, benchmarked against Erie and Illinois regional
    carriers.
+27. **Unreleased, An audit of v1.1.19 ([PR #33](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/33)).**
+   Bills, notices and reserves no longer tell what will happen next: every returned bank draft gets its notice of
+   cancellation, a canceled account is settled only once it can no longer be reinstated, and injury reserves follow
+   attorneys, suits and payments; a change keyed after the valuation date is not booked by it; one bill is out at a
+   time; renewals are priced with the company's own changes and numbered when they take effect; and a dozen smaller
+   fixes, from claimants' ages to the catastrophe treaty's cost.
 
 ### Releases
 
@@ -164,6 +170,60 @@ published files; it is given where the changelog recorded it.
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
+
+## Unreleased: An audit of v1.1.19 ([PR #33](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/33))
+
+An audit of the state after PR #27 to #30 ([docs/realism-audit-v1.1.19.md](docs/realism-audit-v1.1.19.md)) looked
+deeper into chronology, hindsight, point-in-time truncation, billing and reserve mechanics, statutory boundaries and
+the order of surrogate keys, on the default run, seed 101 and one simulation cut at two valuation dates.
+
+It found 23 issues (six high, eleven medium, six lower), and all are fixed.
+
+Figures are for the default run after these changes (content hash `b2bc9cdb365df5ef`): 30,317 claims, an overall loss ratio
+of 69.7%, 406 checks, passed by seeds 101, 7, 11, 23 and 42 as well. `docs/review_response.md` ("Audit of v1.1.19") answers each
+finding with before and after counts for both seeds.
+
+- **Notices that do not know the outcome.** A returned bank draft got a notice of cancellation only when the
+  household would go on to lapse. Every returned draft now gets one the day it comes back, withdrawn when the draft
+  taken again clears.
+- **Accounts settled once they can no longer be reinstated.** A final balance went out the day after a
+  non-payment cancellation only when the policy would not be reinstated. The account is now held for the 30-day
+  reinstatement window, reinstated or not.
+- **Changes booked when keyed.** A change that took effect by the valuation date but would be keyed after it was
+  pulled onto the valuation date, tripling the endorsements of December 31, 2026. It is now on the policy records
+  from its effective date and booked when keyed, after the extract, as at every other year end.
+- **One bill out at a time.** A monthly renewal's second instalment no longer goes out before the first falls
+  due, and a bank-draft renewal's first instalment is drafted on the renewal date.
+- **Reserves that follow the file.** An at-fault injury reserve is raised within three business days of an
+  attorney's letter or a suit, and by the first payment; a precautionary one is not cut while the claimant is
+  represented. A claim denied at the desk opens on its coverage's ordinary reserve, not a fixed $250.
+- **Underinsured motorist claims.** They open weeks after the crash, and the other insurer's payment shows only
+  once it has tendered its limit.
+- **The bulk reserve.** Deductible reimbursements, which pass a subrogation recovery on to the insured, no longer
+  count as reported losses.
+- **Cars.** About one new policy in twenty starts with a car bought new that day. A loan that matured is paid off
+  when the car or the policy leaves. The company's own changes at a renewal (a loan's payoff, a lease's buyout, a
+  deductible stepped down as the car loses value) are priced in the offer, so a renewal taken as offered keeps it,
+  even one issued before the company learned that a car on it had been written off.
+- **Keys and timing.** Terms and their exposure rows are numbered when issued (a renewal when it takes effect);
+  claims and features of a day are numbered in no order of peril or coverage. A special investigations file goes
+  to someone at work that day, and changes hands only when they leave.
+- **Smaller fixes.**
+  - A quote revision that takes a driver off changes the premium.
+  - Claimants are 16 to 90 at their first loss, drawn the same way every year (their mean age had drifted up four
+    years).
+  - A policy flagged for non-renewal is not first moved to another company.
+  - A customer never leaves telematics on the day a renewal score was taken.
+  - The five-year non-renewal protection is judged on the renewal date (215 ILCS 5/143.19.1).
+  - Unclaimed-property notices no longer depend on the valuation date.
+  - The catastrophe treaty's cost is shared by the physical damage premium each company has in force, net of the
+    quota share.
+  - An open total loss shows the owner keeping the wreck, and the car removed as a total loss, only once the car
+    has been valued.
+- **Documentation.** The README (vehicle values, license plates, billing), the data dictionary and
+  `docs/limitations.md` are brought up to date.
+- **Validator and tests.** `validate.py` adds `integrity_audit_v1119_billing`, `_claims` and `_policies`.
+  `tests/test_audit_v1119_*.py` cover the fixes.
 
 ## 2026-12-04, [v1.1.19](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.19): An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/27))
 

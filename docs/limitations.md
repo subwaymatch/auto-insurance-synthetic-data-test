@@ -74,23 +74,23 @@ in the synthetic, newly licensed drivers 1.37 and 1.26 times, urban vehicles 1.1
 claim costs and premiums spread alike. These differences remain:
 
 1. **Tenure protects less.** Long-standing customers are safer than new ones, but less than in the real book
-   (0.69 times the claim frequency after ten years in the real data, 0.86 in the synthetic, other things
+   (0.69 times the claim frequency after ten years in the real data, 0.85 in the synthetic, other things
    equal). Claims do cost customers as in the real book: a real contract with a claim is 1.45 times as
-   likely to end as one without, a synthetic one 1.45 times, and 533 of 12,018 synthetic non-renewals are the
+   likely to end as one without, a synthetic one 1.40 times, and 527 of 11,964 synthetic non-renewals are the
    company's decision.
 2. **Payment plan carries less risk.** Real half-yearly payers claim 1.61 times as often as annual payers,
-   other things equal; synthetic installment payers 1.08 times. The links from a household's stability to its
+   other things equal; synthetic installment payers 1.10 times. The links from a household's stability to its
    payment plan and tenure were strengthened after the audit of v1.1.14; little moved, because the gap is
    structural: stability acts on at-fault crashes, and half of the claims with a cost are comprehensive losses
    or roadside calls that no household trait predicts.
 3. **The largest claims are smaller.** The costliest 1% of claim-years make up 24% of real claim cost and
-   20% of synthetic (it was 16% before roadside calls added many small claims). Of paid bodily injury claims on
+   19% of synthetic (it was 16% before roadside calls added many small claims). Of paid bodily injury claims on
    25/50 policies, about a third pay exactly the $25,000 limit: the severity shape is assumed. US policy limits explain part of this; the synthetic large-loss tail is not
    checked against US data (no US figure on comparable terms is published; see [benchmarks.md](benchmarks.md)).
 4. **Channel makes less difference.** Real broker business runs 12% above average frequency and synthetic
-   independent-agent business 2% above; with other things equal the two are alike (1.02 and 1.04 times).
+   independent-agent business 1% above; with other things equal the two are alike (both 1.02 times).
 5. **Shared factors carry less predictive signal.** A simple model on the factors both books record ranks
-   held-out real claims better (Gini 0.22) than synthetic ones (0.087; 0.108 before roadside calls, which
+   held-out real claims better (Gini 0.22) than synthetic ones (0.074; 0.108 before roadside calls, which
    depend on the car's age alone, were counted as claims), because of points 1, 2 and 4 and
    because 30% of synthetic claims are comprehensive (glass, theft, weather), which the driver's
    characteristics barely predict.
@@ -137,8 +137,8 @@ Those synthetic figures are plausible but unverified.
 - What a claim does to a renewal is assumed and sized to one real portfolio from another market: a claim
   since the last offer lowers the chance of renewing, an at-fault or second claim more. The underwriting
   rule for company non-renewals (a driver with two at-fault accidents, two major violations, or one of each, in
-  three years; half of those flagged) is assumed. A policy in force five years or more is non-renewed only on a
-  ground 215 ILCS 5/143.19.1 lists that the driver's record shows (a DUI or leaving-the-scene conviction, by its
+  three years; half of those flagged) is assumed. A policy in force five years or more by the renewal date is
+  non-renewed only on a ground 215 ILCS 5/143.19.1 lists that the driver's record shows (a DUI or leaving-the-scene conviction, by its
   court date, in the 36 calendar months before the notice, a license under suspension or convictions for three
   moving violations in 12). The statute's three-violations ground is read as convictions in the 12 months, and the
   suspension as the driving-while-suspended violation's date. The statute's other route, non-renewal on other
@@ -201,12 +201,14 @@ Those synthetic figures are plausible but unverified.
   are flattered. A crash in the warm-up that wrote off the car is dropped with its liability claims, since the car
   is in the opening book.
 - A crash can kill the insured at the wheel and the household's other listed drivers riding along (assumed rates
-  sized on NHTSA's counts; how often each rides along is assumed). Children under 16 and passengers from outside the
-  household are not people the data follows: they can be among a claim's unnamed claimants, but are never shown
-  killed, and a household member riding along appears in the data only when killed (their lesser injuries are not
-  claims of their own). A bodily injury claimant outside the insured car can be a fatality (coded from the damages,
-  not from a modeled death, so no death date is shown): every payment to them goes to their estate, by check. A death claim is valued simply at the policy's limit. Deaths in crashes come on top of
-  general mortality, which already includes road deaths (about 1% of deaths), a negligible overlap. The answer
+  sized on NHTSA's counts; how often each rides along is assumed). Children under 16 are not people the data
+  follows: every claimant (`claimant`, a named person outside the policy) is 16 or older at their first loss here,
+  so a child hurt in a crash is not among them, and none is ever shown killed; passengers from outside the household
+  are claimants like anyone else outside the policy, and a household member riding along appears in the data only
+  when killed (their lesser injuries are not claims of their own). A bodily injury claimant outside the insured car
+  can be a fatality (coded from the damages, not from a modeled death, so no death date is shown): every payment to
+  them goes to their estate, by check. A death claim is valued simply at the policy's limit. Deaths in crashes come
+  on top of general mortality, which already includes road deaths (about 1% of deaths), a negligible overlap. The answer
   key's expected losses leave out the crash deaths' own claims (a small amount).
 - A car in the shop for a paid collision or comprehensive repair (glass aside) has no crash or animal strike
   until the repair is done, about 12 days on average; it can still be hit where it stands, stolen or caught in
@@ -237,10 +239,16 @@ Those synthetic figures are plausible but unverified.
   delays, endorsement processing) are judgment calls. So are the newer ones, none anchored to a source: a total
   loss is valued 3 to 10 business days after its feature opens (and taken to be one, for routing the claim, 3
   business days after); a total-loss rental is paid for up to 5 days after the settlement; 65% of precautionary
-  injury claims open on the formula reserve and are cut to the nominal one 30 to 90 days in; half of the pursued
-  at-fault injury claims set up at first notice open on the nominal reserve and are raised 30 to 150 days in. The
-  answer key's expected rental cost on a total loss does not reflect the cap at the settlement plus 5 days, so
-  rental runs a few percent below expected.
+  injury claims open on the formula reserve and are cut to the nominal one 30 to 90 days in (never while the
+  claimant has an attorney); half of the pursued at-fault injury claims set up at first notice open on the nominal
+  reserve and are raised 30 to 150 days in, or sooner: within 3 business days of an attorney's letter or a suit,
+  and by the first payment; an underinsured motorist claim is opened weeks or months after the crash (a median of
+  about two months, an eighth within a week), and the other driver's insurer tenders its limit between the opening
+  and the company's first payment; after a cancellation for non-payment the account is held for the 30-day
+  reinstatement window before a final balance is billed; and about one new policy in twenty starts with a car
+  bought new the day the policy was written. A total loss whose valuation leaves the reserve where it was writes no
+  reserve transaction, so a valued total loss can show no review. The answer key's expected rental cost on a total
+  loss does not reflect the cap at the settlement plus 5 days, so rental runs a few percent below expected.
 - Case reserves are capped so that paid plus reserve stays within each limit. Where an accident's
   injury claimants share a per-accident limit, the room is shared from what is known each day (payments to
   date and current estimates), rebalanced at the end of each business day with news
@@ -289,7 +297,7 @@ Those synthetic figures are plausible but unverified.
 - The claims department is sized to the book's claims at assumed caseloads, but every one of the six claim offices
   keeps a supervisor and at least two adjusters, with two investigators and a manager besides, whatever the book's
   size. Six offices are more than a $35 to $57 million book needs, so adjustment expenses run 1 to 2 points of
-  earned premium above the industry's (11.6% in 2022 falling to 9.3% in 2026 in the default run, against 8.7% to
+  earned premium above the industry's (12.0% in 2022 falling to 9.3% in 2026 in the default run, against 8.7% to
   10.2% in 2022 to 2024). A small book (`--policies` well under the default) still staffs all six offices, so its
   adjustment expenses and the capital its companies need are not representative; `validate.py` warns on them.
 - Claim payment detail is stylized: who is paid (shop, person, lienholder, other insurer), by check or
@@ -298,7 +306,7 @@ Those synthetic figures are plausible but unverified.
   assumed terms (term, rate, loan-to-value; the answer key has them); a total loss pays the lender the
   amortized balance on the loss date. The vehicle table shows only each car's latest ownership, and a loan
   is recorded as paid off at the first renewal offered on or after its last installment (a renewal offered before
-  it, even one that begins after it, still shows the loan). Lenders write no loan under an assumed $5,000 (the car
+  it, even one that begins after it, still shows the loan), or when the car or the policy leaves before then. Lenders write no loan under an assumed $5,000 (the car
   is paid for in cash) and cap a loan's term by the car's age (assumed caps, from 84 months on a car under five
   years old to 36 from thirteen). A lease ends when it matures: the car is handed back and replaced, kept a few
   months on an extension, or bought (with cash or a new loan), in assumed shares; a household handing back a lease
@@ -331,6 +339,12 @@ Those synthetic figures are plausible but unverified.
 - The extract ends at the valuation date: renewals offered for January and February 2027 are pending and not
   yet billed, and quotes are only those for policies starting by 31 December 2026, so bills and quotes thin out
   over the last weeks of December 2026. Leave the last month out of time series.
+- A change is booked when staff key it, a few days after it takes effect. One that takes effect by the valuation
+  date but is keyed after it is on the policy records from its effective date (exposure rows, vehicles, drivers, as
+  the household told the company), but not yet in `premium_transaction`, the ledger or the commission statements,
+  as in a real extract taken that day. So written premium for the last days of December 2026 is a little short, and
+  earned premium rebuilt from the exposure rows runs a few thousand dollars ahead of the ledger's. Every other
+  year end books its late-December changes in January.
 
 **Vehicles**
 
@@ -426,10 +440,10 @@ Those synthetic figures are plausible but unverified.
   appraisals that are not paid and third-party ones, which are more often repairable, so part of the gap
   is definition; the rest is the damage model, in which an old car totals more easily than real ones seem
   to (see [benchmarks.md](benchmarks.md)).
-- **Claim luck is real.** A year of this book has about 180 to 320 paid bodily injury claims, and one
-  standard deviation of their total is 1.3 to 2.6 loss-ratio points (the default seed and seed 101). In the
-  default run each full year comes within 8% of its expected loss ratio, without catastrophes (2022: 84.3%
-  against 78.5%; 2024: 69.1% against 64.2%); on seed 101 a year's actual runs 0.93 to 1.06 times its
+- **Claim luck is real.** A year of this book has about 200 to 300 paid bodily injury claims, and one
+  standard deviation of their total is 1.2 to 2.5 loss-ratio points (the default seed and seed 101). In the
+  default run each full year comes within 7% of its expected loss ratio, without catastrophes (2022: 83.9%
+  against 78.9%); on seed 101 a year's actual runs 0.97 to 1.05 times its
   expected. Other seeds and
   sizes give other years their luck; `validate.py` holds each year's actual, without catastrophes, to 0.85
   to 1.15 times its expected.
