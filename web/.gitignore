@@ -1,0 +1,14 @@
+node_modules/
+build/
+.react-router/
+.wrangler/
+.dev.vars*
+worker-configuration.d.ts
+# written by scripts/export_content.py on every dev and build
+app/generated/
+# copied from brand/logo/ by scripts/export_content.py
+public/static/
+public/favicon.svg
+public/favicon.ico
+public/apple-touch-icon.png
+*.tsbuildinfo

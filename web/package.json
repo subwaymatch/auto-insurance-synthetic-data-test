@@ -1,0 +1,53 @@
+{
+  "name": "lakefront-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "content": "python3 scripts/export_content.py",
+    "dev": "npm run content && react-router dev",
+    "build": "npm run content && react-router build",
+    "typecheck": "npm run content && wrangler types && react-router typegen && tsc -b",
+    "test": "node --test \"workers/**/*.test.ts\" \"app/**/*.test.ts\"",
+    "preview": "npm run build && vite preview",
+    "deploy": "npm run build && wrangler deploy",
+    "d1:sql": "python3 scripts/build_d1_sql.py",
+    "d1:load:local": "python3 scripts/load_d1.py --local",
+    "cf-typegen": "wrangler types",
+    "postinstall": "wrangler types"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.6.0",
+    "@codemirror/autocomplete": "^6.20.1",
+    "@codemirror/commands": "^6.10.3",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.12.3",
+    "@codemirror/search": "^6.7.0",
+    "@codemirror/state": "^6.6.0",
+    "@codemirror/view": "^6.41.1",
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@lezer/highlight": "^1.2.1",
+    "@tanstack/react-table": "^9.0.0",
+    "@tanstack/react-virtual": "^3.13.24",
+    "@uiw/codemirror-theme-github": "^4.25.10",
+    "isbot": "^5.1.36",
+    "lucide-react": "^1.29.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-icons": "^5.7.0",
+    "react-router": "^8.5.3",
+    "sql-formatter": "^15.7.4",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.0",
+    "@react-router/dev": "^8.5.3",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.3",
+    "wrangler": "^4.171.0"
+  }
+}

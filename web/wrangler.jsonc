@@ -1,0 +1,35 @@
+/**
+ * The Lakefront website on Cloudflare Workers, with the student data in D1.
+ * https://developers.cloudflare.com/workers/wrangler/configuration/
+ *
+ * The D1 databases are found by name, so there is no database_id here: each deploy binds the
+ * databases named below and creates them, empty, if there are none (Wrangler's automatic
+ * provisioning). The data is loaded separately; see "Loading the data" in web/README.md.
+ */
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "lakefront-dataset-docs",
+	"compatibility_date": "2026-12-01",
+	"main": "./workers/app.ts",
+	"observability": {
+		"enabled": true
+	},
+	"upload_source_maps": true,
+	"d1_databases": [
+		// Two databases take turns holding the student tables, so a new load never touches the one the
+		// site is serving: scripts/load_d1.py loads the other one, and the API reads whichever holds the
+		// newest complete load (workers/liveDb.ts). The answer key is never loaded into either.
+		{ "binding": "DB_A", "database_name": "lakefront-a" },
+		{ "binding": "DB_B", "database_name": "lakefront-b" }
+	],
+	"ratelimits": [
+		{
+			// Queries per IP address per minute on /api/query. A class on one campus network can share
+			// an address, so this is set for a room of people, not one person; a run is one query per
+			// statement, and each page of results is one more.
+			"name": "QUERY_LIMITER",
+			"namespace_id": "1001",
+			"simple": { "limit": 300, "period": 60 }
+		}
+	]
+}

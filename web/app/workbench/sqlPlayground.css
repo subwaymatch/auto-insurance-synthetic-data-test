@@ -1,0 +1,6507 @@
+/* ─── SQLite playground, layout-specific overrides ───────────────────
+ * Only adds the layout primitives unique to the SQL playground (sidebar
+ * + horizontally-resized panes + result table). Every color is sourced
+ * from the same CSS custom properties (--bg, --bg2, --bg3, --border,
+ * --text, --text-dim, --text-muted) that the editor-theme system
+ * writes via `applyThemePalette`, so picking a different theme retints
+ * this entire UI in lockstep with the rest of the playgrounds.
+ */
+
+/* The ER diagram's own rules, shared with the learn-route SQL cards'
+   "ER Diagram" dialog, which loads that file alone. */
+/* Lakefront: the ER diagram is not part of the SQL viewer, so erDiagram.css is not imported. */
+
+.sql-shell {
+  display: grid;
+  /* The middle track holds the sidebar's drag handle, which overlaps the
+     sidebar's border instead of taking width of its own. */
+  grid-template-columns: var(--sql-sidebar-width, 270px) 0 1fr;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ─── Sidebar resizer (vertical bar between sidebar and panes) ─── */
+.sql-sidebar-resizer {
+  background: var(--border);
+  cursor: col-resize;
+  transition: background 120ms ease;
+}
+
+.sql-sidebar-resizer:hover,
+.sql-sidebar-resizer.dragging {
+  background: var(--primary);
+}
+
+/* ─── Sidebar ─── */
+.sql-sidebar {
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sql-db-selector-wrap {
+  position: relative;
+  z-index: 2;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  /* background: var(--bg); */
+}
+
+.sql-db-selector-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+
+.sql-db-selector-row .sql-database-selector {
+  flex: 1;
+  min-width: 0;
+}
+
+.sql-database-selector {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  /* Per UI request the selector reads as a plain field rather than a
+     bordered control; drop the border but keep a transparent ring so
+     focus styles still have something to mount on if needed. */
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sql-database-selector:hover {
+  background: color-mix(in srgb, var(--bg) 80%, var(--bg3) 20%);
+}
+
+.sql-db-selector-icon {
+  /* Tint the leading database glyph with the playground accent so it
+     reads as the page's primary affordance rather than chrome. */
+  color: var(--primary, #f0b400);
+  flex-shrink: 0;
+}
+
+.sql-db-selector-value {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Transparent full-screen backdrop behind the open database dropdown.
+   The SQL playground is a fixed `overflow:hidden` layout whose scrolling
+   lives in inner panes (schema tree, results), not on `body`, so Base
+   UI's modal body-scroll-lock has nothing to lock and the panes behind
+   the dropdown stay touch-scrollable on mobile. Sitting above those panes
+   and one step below the popup, this backdrop swallows touch gestures
+   (`touch-action: none`) so the background can't scroll while the dropdown
+   is open. Kept transparent so it doesn't dim the page. */
+.sql-db-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 499;
+  background: transparent;
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+
+/* Base UI positions the popup with `position: absolute; left/top: 0` plus a
+   `transform: translate(x, y)`, so its containing block is the viewport: an
+   unconstrained popup shrink-to-fits to the *full* viewport width and the
+   translate then pushes it past the right edge, giving the document a few
+   pixels of horizontal scroll (very visible inside the mobile drawer menu,
+   where the whole page — sheet included — could be dragged sideways). Cap
+   both axes to the space Base UI publishes on the positioner
+   (`--available-width` / `--available-height`, seeded to 100vw/100vh) so the
+   dropdown always fits on screen and scrolls internally instead. */
+.sql-db-positioner {
+  z-index: 500;
+  max-width: var(--available-width, 100vw);
+}
+
+/* Capped at 320px so one long description can't stretch the whole menu
+   across the editor; longer text wraps inside it. The descriptions are
+   written to fit that width on one line, so wrapping is the fallback. */
+.sql-db-popup {
+  min-width: 260px;
+  max-width: min(320px, var(--available-width, 100vw));
+  max-height: var(--available-height, 100vh);
+  overflow-y: auto;
+  /* A long sample list scrolls inside the popup; don't chain that scroll
+     out to the page (or the drawer) behind it. */
+  overscroll-behavior: contain;
+  z-index: 500;
+  /* Both the database and schema selector dropdowns use this popup; pin
+     it to the base surface so it reads a touch darker than the default
+     --bg2 popup chrome. */
+  background: var(--bg);
+}
+
+.sql-db-item {
+  align-items: flex-start !important;
+  padding: 8px 10px !important;
+}
+
+.sql-db-item.bui-select-item[data-selected] {
+  color: var(--accent1);
+}
+
+.sql-db-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* Let the label/description column shrink below its content width so the
+     capped popup wraps the text instead of widening past the viewport. */
+  min-width: 0;
+  /* A renamed filename or schema name has no spaces to break at. */
+  overflow-wrap: anywhere;
+}
+
+.sql-db-item-desc {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* Non-scrolling positioning context for the schema tree. The loading
+   overlay lives here (a sibling of the scrollable .sql-tree) so it stays
+   pinned to the viewport and is not dragged along when the tree scrolls. */
+.sql-tree-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sql-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 0;
+  position: relative;
+}
+
+/* ─── Schema-loading overlay (shown while a schema switch is in flight) ───
+   Covers the visible schema-tree area with a semi-transparent backdrop and
+   a DiamondRippleLoader above the loading label. Positioned against the
+   non-scrolling .sql-tree-wrap so it stays fixed while the tree scrolls. */
+.sql-tree-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: color-mix(in oklab, var(--bg) 72%, transparent);
+  backdrop-filter: blur(2px);
+  pointer-events: auto;
+}
+
+.sql-tree-loading-label {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.sql-tree-section {
+  padding: 6px 0;
+}
+
+.sql-tree-section-header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.sql-tree-section-header:hover {
+  background: var(--bg3);
+}
+
+.sql-tree-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  text-align: left;
+  padding: 4px 8px;
+}
+
+.sql-tree-section-toggle .sql-tree-label {
+  padding: 0;
+}
+
+.sql-tree-section-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 4px 8px 4px 4px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.sql-tree-section-add:hover {
+  color: var(--text);
+}
+
+/* Expand / collapse all button in a section header, semantically
+   distinct from the "add" button that creates a new entity. */
+.sql-tree-section-expand-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 4px 4px 4px 4px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.sql-tree-section-expand-toggle:hover {
+  color: var(--text);
+}
+
+.sql-tree-section-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Sentence case with normal tracking: the section names are written out in
+   full ("Tables (4)"), so the small-caps treatment was working against the
+   thing it labelled. */
+.sql-tree-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  padding: 4px 12px;
+}
+
+.sql-tree-entity {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Wrapper that hosts both the row's button and (when expanded) its
+   column list. Used as the ContextMenu trigger so right-clicking
+   anywhere, including on a column row, pops the table/view's
+   context menu. */
+.sql-tree-entity-trigger {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Single row containing the entity toggle button and inline action buttons. */
+.sql-tree-item-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.sql-tree-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.sql-tree-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 4px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sql-tree-item:hover {
+  background: color-mix(in srgb, var(--bg2) 60%, var(--bg3) 40%);
+}
+
+/* Inline action buttons for each entity row (view data, add row).
+   Always visible so users can discover them without hovering. */
+.sql-tree-entity-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 4px 4px;
+  border-radius: 4px;
+  line-height: 1;
+}
+
+.sql-tree-entity-action-btn:hover {
+  color: var(--text);
+}
+
+/* Right padding so the last action button doesn't butt against the edge.
+   Use :last-of-type (rather than :last-child) so the rule continues to
+   apply when Base UI inserts FocusGuard <span> elements as DOM siblings
+   of the trigger button while a hover popover is open. */
+.sql-tree-entity-action-btn:last-of-type {
+  padding-right: 8px;
+}
+
+.sql-tree-popover-positioner {
+  z-index: 600;
+}
+
+.sql-tree-popover {
+  z-index: 600;
+  max-width: 260px;
+  padding: 7px 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sql-tree-popover strong {
+  font-weight: 600;
+}
+
+.sql-tree-popover-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+}
+
+.sql-tree-popover-name svg {
+  flex-shrink: 0;
+  color: var(--accent1);
+}
+
+.sql-tree-popover-hint {
+  color: var(--text-dim);
+}
+
+.sql-tree-item svg {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+/* The table/view icon is the only direct <svg> child of `.sql-tree-item`
+   (the chevron is wrapped in `.sql-tree-chevron`), so this rule themes
+   the entity icon with the palette's accent without affecting the
+   chevron or any other nested SVGs. */
+.sql-tree-item>svg {
+  color: var(--accent1);
+}
+
+.sql-tree-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+/* Leaf rows (indexes, triggers) have no expand chevron, but we keep
+   the same chevron-sized placeholder so the icon column lines up with
+   the table/view rows above. */
+.sql-tree-item-leaf .sql-tree-chevron::before {
+  content: "";
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+}
+
+/* Column list under each table/view in the schema tree.
+   The list uses a thin vertical guide line on the left to visually
+   group the columns under their parent entity. The PK / FK marker
+   icons sit on top of that line in a small circle "node" so they
+   read as endpoints attached to the guide rather than free-floating
+   glyphs. */
+.sql-tree-columns {
+  list-style: none;
+  margin: 0;
+  /* Deeper indent gives columns more breathing room. The guide line
+     (::before left: 36px) is aligned with the center of the parent
+     item's icon (padding-left 12px + chevron 12px + gap 6px + half
+     icon 6px = 36px from the parent button's left edge). */
+  padding: 4px 0 6px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  position: relative;
+}
+
+/* Subtle vertical guide line spanning the column list. Uses the
+   bordered pseudo-element so it picks up theme palette automatically
+   and stays a single hairline regardless of zoom. Positioned at 36px
+   to align with the horizontal center of the parent table/view icon. */
+.sql-tree-columns::before {
+  content: "";
+  position: absolute;
+  left: 36px;
+  top: 8px;
+  bottom: 12px;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.sql-tree-column {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text);
+  /* Pull the row left so the icon "node" overlaps the guide line. */
+  padding: 2px 8px 2px 0;
+  margin-left: -11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+/* Icon column: a small slot that centers the PK / FK glyph on the
+   guide line when only one is present, and lays them out side by
+   side when both are present. */
+.sql-tree-column-icons {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+/* Shared "node on the guide" treatment for the PK / FK glyphs.
+   Renders each icon centered inside a small circle that sits on top
+   of the vertical guide line, so the marker reads as a discrete node
+   attached to the line. Both are now Popover.Trigger buttons. */
+.sql-tree-column-pk,
+.sql-tree-column-fk {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg2);
+  padding: 1px;
+  box-sizing: border-box;
+  /* Reset button defaults */
+  border: none;
+  cursor: default;
+  color: var(--text-dim);
+}
+
+.sql-tree-column-name {
+  font-size: 12px;
+  /* Allow the name to shrink and truncate with an ellipsis so very long
+     names (e.g. "debt_to_income_pct") never overflow the row and overlap the
+     right-aligned type label. */
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Lowercase, like the results grid's header and the Add Row labels: one
+   spelling of a type name wherever it is only being shown. */
+.sql-tree-column-type {
+  color: var(--text-dim);
+  font-size: 10px;
+  text-transform: lowercase;
+  flex-shrink: 0;
+  /* Push the type label to the right edge of the column row so the
+     name and type never compete for the same horizontal space. */
+  margin-left: auto;
+}
+
+/* Shared popover for PK / FK key icons (SQL tree + result table header) */
+.sql-key-icon-popover-positioner {
+  z-index: 600;
+}
+
+.sql-key-icon-popover {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.sql-key-icon-popover-icon {
+  flex-shrink: 0;
+}
+
+/* Trigger wrapper for result-table PK/FK icons, no button styling */
+.sql-result-th-key-trigger {
+  display: inline-flex;
+  align-items: center;
+  cursor: default;
+}
+
+/* Hover-tracking wrapper around a result-table PK/FK marker: while the
+   pointer is inside it, the header's own "Click to sort…" tip stays shut so
+   the two don't stack on top of each other. */
+.sql-result-th-key {
+  display: inline-flex;
+  align-items: center;
+  /* Never squashed when a narrow column ellipsizes the name (the icons
+     themselves carried `flex-shrink: 0` before this wrapper existed). */
+  flex: none;
+}
+
+/* Context menu table/view name header */
+.ctx-table-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 12px 9px 10px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
+.ctx-name-icon {
+  flex-shrink: 0;
+  color: var(--accent1);
+}
+
+/* Column type beside the name in a column's context-menu header. */
+.ctx-table-type {
+  margin-left: auto;
+  padding-left: 10px;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 10px;
+  color: var(--text-dim);
+  text-transform: lowercase;
+}
+
+.sql-tree-column-loading {
+  font-style: italic;
+  color: var(--text-dim);
+  font-size: 11px;
+  padding: 2px 8px 2px 0;
+}
+
+.sql-tree-empty {
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 4px 12px 4px 20px;
+  font-style: italic;
+  border-left: 1px solid var(--border);
+  margin-left: 12px;
+}
+
+.sql-tree-create-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 12px 4px 20px;
+  padding: 3px 8px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.sql-tree-create-btn:hover {
+  color: var(--text);
+}
+
+/* ─── Sidebar body, flex-row container below the db selector ─── */
+.sql-sidebar-body {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ─── Sidebar content, schema selector + tree next to the icon bar ─── */
+.sql-sidebar-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ─── Panes ─── */
+.sql-panes {
+  display: grid;
+  /* Layout from top to bottom: tab strip (auto) → editor (resizable)
+     → drag handle (6px) → results (resizable). The two `1fr` tracks
+     are wrapped with `minmax(0, …)` so each pane can shrink below its
+     content's intrinsic size and lets its inner scroll containers
+     handle overflow correctly. The drag handle moves the split through
+     the two custom properties (`useEditorResultsSplit`) rather than an
+     inline track list, so the `--view-data` / `--er-diagram` / … layouts
+     below override the tracks without discarding the split, and a query
+     tab comes back at the height it was left. */
+  grid-template-rows:
+    auto minmax(0, var(--sql-editor-fr, 0.55fr)) 1px
+    minmax(0, var(--sql-results-fr, 1.45fr));
+  min-height: 0;
+  /* Same rationale as `.sql-editor-pane min-width: 0` below, keep this
+     grid track inside its parent so children become the scroll
+     containers instead of pushing the pane wider than the viewport. */
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg);
+  position: relative;
+}
+
+/* When a "View Data" tab is active the editor pane and resizer are
+   hidden; collapse their grid tracks so the results pane fills all
+   available height. */
+.sql-panes--view-data {
+  grid-template-rows: auto 0 0 1fr;
+}
+
+/* When an "ER Diagram" tab is active the editor, resizer and results
+   pane are hidden; the er-pane spans all content rows. */
+.sql-panes--er-diagram {
+  grid-template-rows: auto 1fr 0 0;
+}
+
+.sql-er-pane {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.sql-results-pane {
+  /* Explicitly anchor to track 4 so that when .sql-editor-pane and
+     .sql-resizer are display:none in view-data mode, CSS Grid
+     auto-placement doesn't shift the results pane into the collapsed
+     track 2 (height 0). */
+  grid-row: 4;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+  overflow: hidden;
+  /* Contain the sticky thead's z-index inside this pane so portaled
+     popovers/modals (z-index: 200+) always render above the column
+     header row. Without this the sticky thead leaks into the root
+     stacking context. */
+  isolation: isolate;
+}
+
+.sql-results-body {
+  flex: 1;
+  min-height: 0;
+  /* The body itself does not scroll, the inner result-sets container
+     does, so we have a single pair of scrollbars (horizontal +
+     vertical) that wrap the entire tabular content. The pager and
+     status footer live as siblings of the scroll container so they
+     stay pinned to the bottom of the pane, never participating in
+     the table's horizontal/vertical scroll (Updates 1 & 2). */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: var(--bg);
+}
+
+.sql-result-pagers {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  /* The bar inside lays itself out by this box's width, not the window's:
+     see "Results bar in a narrow pane" at the end of the file. */
+  container: sql-result-pagers / inline-size;
+}
+
+.sql-result-error {
+  padding: 16px;
+  color: var(--red);
+}
+
+.sql-result-error-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.sql-result-error-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sql-result-error-header .sql-result-error-title {
+  margin-bottom: 0;
+}
+.sql-result-error-engine {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--text-dim);
+  background: var(--bg2);
+  border: 1px solid var(--border);
+}
+.sql-result-error-copy {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-family: var(--font-ui);
+  padding: 3px 9px;
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.sql-result-error-copy:hover {
+  background: var(--bg3);
+}
+
+/* Says why the checkbox column is absent, instead of silently omitting it. */
+.sql-result-nopk-hint {
+  font-size: 11.5px;
+  font-family: var(--font-ui);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* Manual re-run, beside the result pane's Download button. A bare icon,
+   like the rest of the bar it sits in (see `.sql-result-pager`). */
+.sql-result-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--pager-h, 26px);
+  height: var(--pager-h, 26px);
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  border-radius: var(--pager-r, 6px);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.sql-result-refresh-btn:hover {
+  color: var(--text);
+}
+
+.sql-result-error-body {
+  background: var(--bg2);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  margin: 0;
+  margin-top: 8px;
+  color: var(--text);
+}
+
+.sql-result-error-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+}
+
+/* The SQL that actually ran, under the error. Open by default: with "Run
+   selection" the failing statement is often not what the editor shows, and
+   that is exactly when the message is hardest to place. */
+.sql-result-error-sql {
+  margin-top: 8px;
+}
+
+.sql-result-error-sql > summary {
+  font-size: 12px;
+  font-family: var(--font-ui);
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sql-result-error-sql > summary:hover {
+  color: var(--text);
+}
+
+.sql-result-error-sql > pre {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-x: auto;
+  max-height: 220px;
+}
+
+/* Success, not a dimmed placeholder: the text and its CheckCircle (which
+   paints in currentColor) both take the brand green. The 500 is only 2.3:1
+   on a light theme's near-white, so light themes use the AA ink shade. */
+.sql-result-ok {
+  padding: 16px;
+  color: var(--green);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html[data-playground-theme="light"] .sql-result-ok {
+  color: var(--ds-green-ink);
+}
+
+.sql-result-sets {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* Single shared scroll container, both axes, so the result table
+     fills the whole results box. */
+  overflow: auto;
+}
+
+/* Flash-wrapper: plays a quick fade-in whenever the animation class is
+   toggled (remove + reflow + add) on a new query result. The wrapper is
+   a proper flex child so the result table fills available height. */
+.sql-result-flash-wrapper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* Positioning context for the filter loading overlay. */
+  position: relative;
+}
+
+/* ─── Filter loading overlay ───────────────────────────────────────────
+   Shown over the result table while a filter keystroke is debouncing or
+   its engine re-query is in flight. Always mounted so the `.active` class
+   can fade it in *and* out (CSS opacity transition); a minimum on-screen
+   time is enforced in JS (FILTER_OVERLAY_MIN_MS) so a fast filter doesn't
+   blink. `pointer-events: none` keeps the (stale) rows beneath visible but
+   inert during the brief wait. */
+.sql-result-filter-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  background: color-mix(in oklab, var(--bg) 60%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.26s ease;
+}
+.sql-result-filter-overlay.active {
+  opacity: 1;
+  backdrop-filter: blur(1px);
+  -webkit-backdrop-filter: blur(1px);
+}
+.sql-result-filter-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in oklab, var(--primary) 30%, transparent);
+  border-top-color: var(--primary);
+}
+/* Only spin while visible, so the animation isn't burning frames when the
+   overlay is idle (opacity 0). */
+.sql-result-filter-overlay.active .sql-result-filter-spinner {
+  animation: sql-result-filter-spin 0.7s linear infinite;
+}
+.sql-result-filter-overlay-label {
+  font-variant-numeric: tabular-nums;
+}
+@keyframes sql-result-filter-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sql-result-filter-overlay {
+    transition: none;
+  }
+  .sql-result-filter-overlay.active .sql-result-filter-spinner {
+    animation-duration: 1.4s;
+  }
+}
+
+.sql-result-flash-anim {
+  animation: sql-result-flash 180ms ease-out;
+}
+
+@keyframes sql-result-flash {
+  from {
+    opacity: 0.3;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Tab bar shown at the top of the results pane when a query returns
+   more than one result set. */
+.sql-result-set-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 8px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.sql-result-set-tab {
+  padding: 3px 10px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.4;
+  transition:
+    color 100ms,
+    background 100ms;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sql-result-set-tab:hover {
+  color: var(--text);
+  background: var(--bg3);
+}
+
+.sql-result-set-tab.active {
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--border);
+  font-weight: 500;
+}
+
+.sql-result-set {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 0 0 auto;
+}
+
+.sql-result-set+.sql-result-set {
+  border-top: 1px dashed var(--border);
+}
+
+.sql-result-table-wrap {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.sql-result-empty-msg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 16px;
+  color: var(--text-dim);
+  font-style: italic;
+  font-size: 13px;
+}
+
+/* The grid renders in two phases. Measure pass (no explicit widths yet):
+   the browser's auto table layout sizes every column to its content,
+   `width: auto` so columns are NOT stretched across the pane. The
+   component then freezes those widths and adds `.sql-result-table-sized`:
+   fixed layout + explicit <col> widths + a trailing filler column that
+   absorbs the leftover space. Columns only take the width they need, stay
+   put when a cell enters inline edit or more rows stream in, and resize
+   independently via the header drag handles. */
+.sql-result-table {
+  width: auto;
+  border-collapse: collapse;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  /* Cell rule (see `tbody td` below). Mixed from --text so it retints with
+     the theme and stays a hair of contrast on any background. */
+  --sql-grid-line: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.sql-result-table-sized {
+  /* Fixed layout reads widths from <colgroup>; width:100% guarantees the
+     table never paints narrower than the pane (the filler column soaks up
+     the difference). When the column widths sum to more than the pane the
+     table grows past 100% and the pane scrolls horizontally, as before. */
+  table-layout: fixed;
+  width: 100%;
+}
+
+.sql-result-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  font-weight: 600;
+  text-align: left;
+  padding: 6px 10px;
+  /* Use box-shadow instead of border-bottom so the visual separator
+     stays in place with the sticky <th> when the user scrolls the
+     result body. A plain border-bottom collapses with the table's
+     collapsed borders and can disappear during scroll. */
+  box-shadow: inset 0 -1px 0 var(--border);
+  white-space: nowrap;
+}
+
+.sql-result-table tbody td {
+  padding: 4px 8px;
+  color: var(--text);
+  /* `pre`, not `nowrap`: a SQL workbench has to show that `'  a  '` is not
+     `'a'`. Runs of spaces stay as typed; embedded newlines/tabs are swapped
+     for glyphs upstream (formatCellDisplay), so the row is still one line. */
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* Containing block for the absolutely-positioned inline cell editor
+     (.sql-cell-input), so editing never resizes the column/row. */
+  position: relative;
+  /* Faint cell grid. Only right + bottom: the table's collapsed borders
+     then draw one line per boundary, and the first row doesn't stack a
+     second line under the header's own separator. */
+  border-right: 1px solid var(--sql-grid-line);
+  border-bottom: 1px solid var(--sql-grid-line);
+}
+
+/* Nothing sits to the right of the filler column, so its rule would just
+   paint a line down the pane's edge. */
+.sql-result-table td.sql-result-td-filler {
+  border-right: none;
+}
+
+/* Cap each column's *measured* contribution during the auto-layout pass
+   so one long value or column name can't take the whole pane. Once sized,
+   the <col> widths govern and the cap must not fight a user resize. */
+.sql-result-table:not(.sql-result-table-sized) tbody td {
+  max-width: 320px;
+}
+
+.sql-result-table:not(.sql-result-table-sized) thead th {
+  max-width: 340px;
+}
+
+/* Trailing filler column: zero content, absorbs the leftover width. The
+   header keeps the sticky band painting to the pane's right edge; body
+   filler cells keep zebra striping / row hover spanning the full row. */
+.sql-result-table th.sql-result-th-filler,
+.sql-result-table td.sql-result-td-filler {
+  padding: 0;
+}
+
+/* ─── Column resize handles ───
+   A slim hit area straddling each column boundary (rendered in the
+   right-hand header cell so the sticky stacking order can't swallow it).
+   The visible 2px bar only appears on hover/drag. */
+.sql-result-col-resizer {
+  position: absolute;
+  top: 0;
+  left: -4px;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 3;
+  /* Required for pointer-capture dragging on touch devices. */
+  touch-action: none;
+}
+
+.sql-result-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3.5px;
+  width: 2px;
+  background: transparent;
+  transition: background 100ms ease;
+}
+
+.sql-result-col-resizer:hover::after,
+.sql-result-col-resizer:active::after {
+  background: var(--primary);
+}
+
+/* Subtle zebra stripes that read more as a tint than a strong band.
+   `color-mix` is supported in every browser we ship to and lets the
+   stripe pick up whichever theme palette is active. */
+.sql-result-table tbody tr:nth-child(2n) td {
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+
+/* A tint rather than the heavier --bg3 step, so hovering a row reads as a
+   light highlight instead of a band. It sits between the zebra stripe (2%)
+   and the selected-row fill (8%). */
+.sql-result-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+/* ─── Result row checkboxes & selection action bar ─── */
+.sql-result-th-select,
+.sql-result-td-select {
+  width: 28px;
+  padding: 4px 6px !important;
+  text-align: center;
+  vertical-align: middle;
+}
+
+/* Unchecked, the box is just an outline: a --bg2 fill was near-invisible
+   against the row it sits on (and against the zebra stripe), so the empty
+   state reads as a border on the row's own background instead. Checked, the
+   accent fill carries it and the outline would only muddy the edge. */
+.sql-result-row-checkbox {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  vertical-align: middle;
+}
+
+.sql-result-row-checkbox:hover {
+  border-color: color-mix(in srgb, var(--text) 45%, transparent);
+}
+
+.sql-result-row-checkbox[data-checked],
+.sql-result-row-checkbox[data-indeterminate] {
+  background: var(--accent1);
+  border-color: transparent;
+}
+
+.sql-result-row-checkbox-ind {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--bg2);
+  font-weight: 700;
+}
+
+/* Highlight selected rows so the selection is visible at a glance.
+   Override zebra striping via specificity on the same selectors. */
+.sql-result-table tbody tr.sql-result-row-selected td,
+.sql-result-table tbody tr.sql-result-row-selected:nth-child(2n) td {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.sql-result-table tbody tr.sql-result-row-selected:hover td {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+/* Compact action bar that appears above the result table while one
+   or more rows are selected. Sticky-positioned so it stays visible
+   while the user scrolls long result sets. */
+.sql-result-selection-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--pager-h, 26px);
+  padding: 0 10px;
+  background: var(--danger, #d9534f);
+  color: #fff;
+  border: none;
+  border-radius: var(--pager-r, 6px);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sql-result-selection-delete:hover {
+  filter: brightness(1.1);
+}
+
+/* ─── Result table pagination footer ───
+   A bare bar: no rule over it, and nothing in it has a box at rest. It is the
+   same language as Format and History in the toolbar above the grid: a dim
+   icon and label that hover lifts to the body text color. The only fills
+   are the soft one a field you type in (the filter, the page number) takes
+   on hover and focus, which shows how far the field reaches, and the solid
+   one on the two buttons that commit something (Update, Delete selected).
+
+   It replaced a bar with a rule over it and three control treatments side by
+   side: grey fills, an outlined button on a grey chip, and an outlined
+   button on nothing, at two heights and two radii. Every control now takes
+   its height, radius and type size from here. */
+.sql-result-pager {
+  --pager-h: 26px;
+  --pager-r: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* 8px, plus the 8px each end control pads itself with: the filter icon and
+     the last label sit 16px from the pane's edges, like the toolbar's. */
+  padding: 5px 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  /* The count, the timing and the page number all change in place. Tabular
+     figures keep them from nudging their neighbors as they do. */
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+}
+
+.sql-result-pager-info {
+  flex: 1;
+  /* Room for "Rows 1–50 of 260". A flex item with a zero basis never forces
+     a wrap, so without a floor a narrow pane squeezed the count to nothing
+     while the controls beside it kept their full width. With one, whatever
+     no longer fits beside it wraps onto another row first. */
+  min-width: 14ch;
+  margin-left: 8px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* After the filter the readout stands a little further off: the two start
+   with the same word ("Filter rows…", "Rows 1–50"), and at a plain gap they
+   read as one phrase. */
+.sql-result-filter + .sql-result-pager-info {
+  margin-left: 14px;
+}
+
+/* The total row count is highlighted so the user can see at a glance
+   how many rows the query returned, even when paginated. */
+.sql-result-pager-total {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Muted "· filtered from N" / "(of N)" suffix shown next to the row count
+   while an in-grid filter is active. */
+.sql-result-pager-filtered-note {
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+/* In-grid filter ("find in results"): a compact search field in the result
+   footer that narrows the displayed/paginated rows to those whose visible text
+   matches. View-only, it never re-queries the database, so it behaves the
+   same for every engine, and export stays based on the full result. */
+.sql-result-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* The fixed width is the fallback; see the `@supports` block below. */
+  flex: 0 1 132px;
+  min-width: 0;
+  height: var(--pager-h);
+  padding: 0 5px 0 8px;
+  border-radius: var(--pager-r);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: text;
+  transition: background-color 0.12s;
+}
+
+.sql-result-filter:hover,
+.sql-result-filter:focus-within {
+  background: var(--menu-item-hover);
+}
+
+.sql-result-filter-icon {
+  flex: none;
+  color: var(--text-dim);
+  transition: color 0.12s;
+}
+
+.sql-result-filter:focus-within .sql-result-filter-icon {
+  color: var(--text);
+}
+
+.sql-result-filter-input {
+  flex: 1;
+  min-width: 0;
+  /* The full height of the field, so a click above or below the text still
+     lands in it. */
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+/* A field with no box has nothing to fill, so it is only as wide as what is
+   in it: the placeholder at rest, then the text typed. A fixed width left a
+   blank stretch between "Filter rows…" and the row count that the old grey
+   fill used to account for. The floor is the placeholder's width, so typing
+   the first character does not shrink the field; the cap makes a long term
+   scroll inside it instead of pushing the count off the bar.
+
+   Where `field-sizing` is not supported the field keeps the fixed width
+   above, which is what every browser had before. */
+@supports (field-sizing: content) {
+  .sql-result-filter {
+    flex: 0 1 auto;
+    max-width: 240px;
+  }
+
+  .sql-result-filter-input {
+    field-sizing: content;
+    flex: 0 1 auto;
+    min-width: 9ch;
+  }
+}
+
+.sql-result-filter-input::placeholder {
+  color: var(--text-dim);
+}
+
+.sql-result-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.sql-result-filter-clear:hover {
+  color: var(--text);
+}
+
+/* Paging arrows. Present only on a result with more than one page, and then
+   all four are always there (see ResultPager), so the group has one width
+   and the page field does not move while paging. */
+.sql-result-pager-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-left: 8px;
+}
+
+.sql-result-pager-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--pager-h);
+  height: var(--pager-h);
+  padding: 0;
+  border: none;
+  border-radius: var(--pager-r);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.sql-result-pager-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+/* At the first or last page the arrow stays in place and fades. */
+.sql-result-pager-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sql-result-pager-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 3px;
+  white-space: nowrap;
+}
+
+.sql-result-pager-page-total {
+  color: var(--text-dim);
+}
+
+.sql-result-pager-page-input {
+  /* As wide as the largest page number (`--pager-digits`, set inline), so
+     "1 / 6" reads as one phrase and the field never resizes mid-result. */
+  width: calc(var(--pager-digits, 2) * 1ch + 8px);
+  height: 22px;
+  padding: 0;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  outline: none;
+  appearance: textfield;
+  -moz-appearance: textfield;
+  transition: background-color 0.12s;
+}
+
+.sql-result-pager-page-input:hover,
+.sql-result-pager-page-input:focus {
+  background: var(--menu-item-hover);
+}
+
+.sql-result-pager-page-input::-webkit-outer-spin-button,
+.sql-result-pager-page-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Page size. The trigger names its own unit ("50 / page", "All rows"), which
+   is what the "Rows per page" caption beside it used to say. */
+.sql-result-pager-size {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+}
+
+.sql-result-pager-size-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--pager-h);
+  padding: 0 6px 0 8px;
+  border: none;
+  border-radius: var(--pager-r);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.sql-result-pager-size-unit,
+.sql-result-pager-size-trigger svg {
+  color: var(--text-dim);
+  transition: color 0.12s;
+}
+
+.sql-result-pager-size-trigger:hover,
+.sql-result-pager-size-trigger[aria-expanded="true"],
+.sql-result-pager-size-trigger:hover .sql-result-pager-size-unit,
+.sql-result-pager-size-trigger[aria-expanded="true"] .sql-result-pager-size-unit,
+.sql-result-pager-size-trigger:hover svg,
+.sql-result-pager-size-trigger[aria-expanded="true"] svg {
+  color: var(--text);
+}
+
+/* ─── Result set export button & menu ─── */
+.sql-result-export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--pager-h, 26px);
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--pager-r, 6px);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  transition: color 0.12s;
+}
+
+.sql-result-export-btn-label {
+  white-space: nowrap;
+}
+
+.sql-result-export-btn:hover,
+.sql-result-export-btn[aria-expanded="true"] {
+  color: var(--text);
+}
+
+/* Keyboard focus draws the one outline in the bar, the same ring the toolbar
+   buttons above the grid use. It straddles the control's edge rather than
+   standing off it: the arrows touch each other and the page number, and a
+   ring a pixel further out ran into the "/ 6" beside it. The two text fields
+   are left out: their caret and soft fill already say where focus is. */
+.sql-result-pager-btn:focus-visible,
+.sql-result-pager-size-trigger:focus-visible,
+.sql-result-refresh-btn:focus-visible,
+.sql-result-export-btn:focus-visible,
+.sql-result-filter-clear:focus-visible,
+.sql-edit-cancel-btn:focus-visible,
+.sql-edit-undo-btn:focus-visible,
+.sql-edit-undo-dismiss:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+
+/* The two filled buttons cannot take that ring: on Update it is the fill's own
+   color and disappears into it. Theirs stands off the fill instead, in the
+   color of the button it belongs to. */
+.sql-edit-commit-btn:focus-visible,
+.sql-result-selection-delete:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.sql-result-selection-delete:focus-visible {
+  outline-color: var(--danger, var(--red));
+}
+
+/* Tooltip popover shown on hover over the export button */
+.sql-export-btn-popover {
+  padding: 4px 8px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.sql-result-export-group-label {
+  margin-top: 6px;
+  padding: 6px 10px 3px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--primary);
+  pointer-events: none;
+}
+
+/* ─── Export scope selector (toggle group replacing the old radio list) ─── */
+.sql-result-export-scope-options {
+  padding: 6px 8px 4px;
+}
+
+/* Base UI ToggleGroup styled as a segmented control. */
+.sql-scope-toggle-group {
+  display: flex;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.sql-scope-toggle-item {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.sql-scope-toggle-item:not(:first-child) {
+  border-left: 1px solid var(--border);
+}
+
+.sql-scope-toggle-item:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.sql-scope-toggle-item[data-pressed] {
+  background: color-mix(in srgb, var(--primary) 15%, var(--bg3));
+  color: var(--text);
+}
+
+/* ─── View DDL dialog ─── */
+.sql-ddl-popup {
+  width: min(720px, calc(100vw - 64px));
+  max-height: min(520px, calc(100vh - 64px));
+  display: flex;
+  flex-direction: column;
+}
+
+.sql-cell-null {
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+/* ─── Resizer ─── */
+.sql-resizer {
+  background: var(--border);
+  cursor: row-resize;
+  height: 6px;
+  position: relative;
+  transition: background 120ms ease;
+}
+
+.sql-resizer:hover,
+.sql-resizer.dragging {
+  background: var(--primary);
+}
+
+/* ─── Editor pane ─── */
+.sql-editor-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* Without an explicit min-width, this grid item's auto-min-size makes
+     it grow as wide as its widest content. With many open query tabs
+     that pushes the pane past the viewport, defeating the tab strip's
+     own `overflow-x: auto` and dragging the absolutely-positioned Run
+     button (anchored to the pane's right edge) off-screen. Pinning the
+     min-width to 0 lets the pane stay inside its grid track so the tab
+     strip becomes the actual horizontal scroller. */
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg);
+  position: relative;
+  /* Contain the z-index of absolutely-positioned children (timer pill,
+     toolbar) inside this pane so portaled popovers/modals always render
+     above them. Without this the z-index: 5 elements leak into the root
+     stacking context and appear on top of the info popup. */
+  isolation: isolate;
+}
+
+.sql-tabbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  min-height: 34px;
+  /* Provide a little breathing room above the tabs so their rounded
+     tops sit nicely instead of being clipped by the sidebar/header. */
+  padding-top: 4px;
+  padding-left: 6px;
+  padding-right: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ─── SQL playground tab bar (uses generic .playground-tab classes via TabBar) ─── */
+/* When the generic TabBar is rendered with className="sql-tabbar" the
+   playground-tab DOM is reused unchanged; these rules layer SQL-specific
+   color/cursor cues over the kind-aware classes. */
+.sql-tabbar .playground-tab {
+  cursor: grab;
+}
+
+.sql-tabbar .playground-tab:active {
+  cursor: grabbing;
+}
+
+/* Icons track the tab's own state, dim while inactive and full-strength on
+   the active tab, exactly like the label beside them. The special tabs
+   (view data, ER diagram, query history) used to tint their icon toward
+   --primary regardless of state, which read as a second, competing kind of
+   "selected" in the strip. */
+.sql-tabbar .playground-tab .playground-tab-icon {
+  color: var(--text-dim);
+}
+
+.sql-tabbar .playground-tab.active .playground-tab-icon {
+  color: var(--text);
+}
+
+.playground-tab-name-positioner {
+  z-index: 9999;
+}
+
+.playground-tab-name-popover {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
+.sql-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 5;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.sql-toolbar-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 12px 6px 6px;
+  position: relative;
+  left: 9px;
+  background: color-mix(in srgb, var(--bg2) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-radius: 6px;
+}
+
+.sql-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 6px 6px 6px 3px;
+  background: color-mix(in srgb, var(--bg2) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-radius: 8px;
+}
+
+.sql-toolbar .kbd {
+  font-weight: normal;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  box-shadow: 0 1px 0 var(--border);
+}
+
+/* ─── Elapsed-time label shown next to "Rows X–Y of Z" ───
+   Sits inline inside .sql-result-pager-info so it reads as a continuation of
+   the row count, not a separate pill. Plain inline, NOT inline-flex: an
+   inline-flex box takes its baseline from its first flex item, here the clock
+   icon, whose baseline is its bottom edge, which sat the whole group a notch
+   above the row count beside it. Inline keeps this text on the footer's own
+   baseline, and the icon is nudged to sit centred on it. */
+.sql-pager-elapsed {
+  margin-left: 10px;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.sql-pager-elapsed svg {
+  /* Pinned to `inline` because this is the one icon in the playground that
+     lives in a genuinely inline context, and Tailwind's Preflight sets
+     `svg { display: block }` for every icon on the page. Preflight reaches
+     this footer whenever the document still carries a Tailwind stylesheet
+     from an earlier route (the App Router keeps both sheets applied after a
+     client-side navigation, see the header comment in tailwind.shared.css),
+     which is why the symptom came and went depending on how the reader
+     arrived. A block box inside this inline span splits the row-count line
+     into anonymous blocks, so "Rows 1–50 of 260", the clock, and "0.021s"
+     each landed on a line of their own and the footer grew to three rows,
+     `white-space: nowrap` on .sql-result-pager-info can't prevent that. */
+  display: inline;
+  color: var(--text-dim);
+  margin-right: 4px;
+  /* Centres the 12px clock on the 12px label beside it: an inline SVG's
+     baseline is its bottom edge, so it has to drop by half the gap between
+     the glyph box and the baseline. */
+  vertical-align: -2px;
+}
+
+.sql-pager-elapsed-err,
+.sql-pager-elapsed-err svg {
+  color: var(--danger, #e35a5a);
+}
+
+/* ─── Editor actions (Format / Query History / Explain) ───
+   The left end of the toolbar docked under the editor (SqlEditorToolbar's
+   `leadingActions`). They are flex children of the bar, so they sit on its
+   vertical centre with Run, and `margin-right: auto` keeps the rest of the
+   bar to the right. Their tooltips are portalled; the
+   corner-positioner class (z-index: 500) keeps those below the Import /
+   Export / Settings menus (z-index: 9999) but above all editor content. */
+.sql-editor-corner-actions {
+  display: flex;
+  align-items: center;
+  /* With the buttons' own 6px padding: 16px from the bar's left edge to the
+     Format icon, 20px between "Format" and the History icon. */
+  gap: 8px;
+  margin-right: auto;
+}
+
+/* Bare icon and label: no fill at rest or on hover. Hover only lifts them
+   from the dim grey to the body text colour. On desktop each button names
+   itself ("Format", "History", "Explain"); at the mobile breakpoint the label gives way
+   and the button is the icon alone, with the tooltip below naming it. */
+.sql-editor-corner-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0 6px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+@media (max-width: 768px) {
+  .sql-editor-corner-actions {
+    gap: 4px;
+  }
+
+  .sql-editor-corner-btn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+  }
+
+  .sql-editor-corner-label {
+    display: none;
+  }
+}
+
+.sql-editor-corner-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--text);
+}
+
+/* Disabled: Format until the engine loads; History with nothing to list;
+   Explain with nothing explainable, mid-run or still loading. History and
+   Explain use `aria-disabled` so they can still show why on hover (see
+   `CornerAction`). Format's own busy state is its spinner, so it stays at
+   full strength while formatting. */
+.sql-editor-corner-btn:disabled:not([aria-busy="true"]),
+.sql-editor-corner-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sql-editor-corner-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.sql-editor-corner-btn svg {
+  display: block;
+}
+
+/* Positioner for editor-corner tooltip popovers. z-index: 500 ensures they
+   appear above the editor pane contents but below the portalled
+   Import / Export / Settings menus which use bui-popup (z-index: 9999). */
+.sql-corner-positioner {
+  z-index: 500;
+}
+
+.bui-popup.sql-corner-popover {
+  z-index: 500;
+  padding: 4px 8px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A tooltip repeating the label beside it is noise, so it is only shown
+   where the label is hidden (the mobile breakpoint, above). A disabled
+   button's reason is not on the label, so that one shows at every width,
+   and its leading name (for the icon-only layout) is dropped. */
+@media (min-width: 769px) {
+  .bui-popup.sql-corner-popover:not(.sql-corner-popover--reason) {
+    display: none;
+  }
+
+  .sql-corner-popover-name {
+    display: none;
+  }
+}
+
+.bui-popup.sql-corner-popover--reason {
+  max-width: 260px;
+  white-space: normal;
+  line-height: 1.45;
+}
+
+.sql-corner-popover-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* `.sql-rename-popup` / `.sql-rename-form` / `.sql-rename-input` and
+   its `:focus` / `::placeholder` rules moved to `playground.css` so
+   the generic TabBar's rename dialog stays styled in non-SQL
+   playgrounds. */
+
+/* ─── View DDL CodeMirror wrapper ─── */
+.sql-ddl-code-wrap {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  height: 50vh;
+  max-height: 50vh;
+  min-height: 200px;
+  background: var(--bg);
+}
+
+.sql-ddl-code-wrap {
+  display: flex;
+}
+
+.sql-ddl-code-wrap .cm-editor {
+  height: 100%;
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.sql-ddl-code-wrap .cm-editor .cm-scroller,
+.sql-ddl-code-wrap .cm-editor .cm-content {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.sql-ddl-code-wrap .cm-editor .cm-scroller {
+  overflow-x: hidden !important;
+  /* The View DDL dialog renders in a portal (outside .playground-root), so the
+     global scrollbar theme doesn't apply to the CodeMirror scroller.
+     Re-apply it here to match the rest of the playground. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-ddl-code-wrap .cm-editor .cm-scroller::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sql-ddl-code-wrap .cm-editor .cm-scroller::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sql-ddl-code-wrap .cm-editor .cm-scroller::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.sql-ddl-code-wrap .cm-editor .cm-scroller::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
+.sql-ddl-code-wrap .cm-editor .cm-content {
+  min-width: 0;
+}
+
+.sql-ddl-code-wrap .cm-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ─── Result column header key icons ─── */
+.sql-result-th-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  /* Let the label shrink (ellipsizing the name) in a narrowed column. */
+  min-width: 0;
+}
+
+.sql-result-th-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sql-result-th-pk {
+  color: var(--text-dim);
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.sql-result-th-readonly {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.sql-result-th-fk {
+  color: var(--text-dim);
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+/* ─── Modify Structure drawer ───
+   Slides out from the right edge of the viewport (Supabase-style)
+   instead of the previous centered modal so the user can see the
+   underlying table while editing it. The Base UI Dialog primitive
+   still drives focus trapping / overlay; we just swap the popup
+   positioning + animation. */
+.sql-modify-backdrop {
+  /* Lighter scrim than the centered confirm dialogs, the drawer
+     covers a smaller portion of the screen so a heavy backdrop
+     would feel disproportionate. */
+  background: #0008;
+}
+
+.sql-modify-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  /* Cap the drawer width so wide displays don't get a sea of
+     whitespace; on narrower screens it shrinks to leave a small
+     gap on the left so the underlying UI stays peeking through. */
+  width: min(1280px, calc(100vw - 32px));
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  box-shadow: -16px 0 48px #000a;
+  z-index: 401;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+  transition:
+    transform 0.22s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.22s ease;
+}
+
+.sql-modify-drawer[data-starting-style],
+.sql-modify-drawer[data-ending-style] {
+  transform: translateX(100%);
+  opacity: 0;
+}
+
+.sql-modify-drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.sql-modify-drawer-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sql-modify-drawer-title {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  margin: 0;
+  line-height: 1.3;
+}
+
+.sql-modify-drawer-subtitle {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sql-modify-drawer-close {
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sql-modify-drawer-close:hover {
+  color: var(--text);
+}
+
+.sql-modify-drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.sql-modify-drawer-drop {
+  margin-right: auto;
+}
+
+.sql-modify-body {
+  /* Body becomes the only scrolling region inside the drawer so the
+     header and footer stay pinned. The drawer renders in a portal (outside
+     .playground-root), so the global scrollbar theme must be re-applied here. */
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow: auto;
+  padding: 18px 20px;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-modify-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sql-modify-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sql-modify-body::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.sql-modify-body::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
+.sql-modify-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sql-modify-field-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 500;
+}
+
+.sql-modify-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sql-modify-empty {
+  padding: 12px;
+  text-align: center;
+  color: var(--text-dim);
+  font-style: italic;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.sql-modify-table-wrap {
+  border-radius: 8px;
+  overflow: auto;
+  /* The modify-structure drawer renders in a portal at body level (outside
+     .playground-root), so the global scrollbar theme doesn't apply. Re-apply here. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-modify-table-wrap::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sql-modify-table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sql-modify-table-wrap::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.sql-modify-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
+.sql-modify-table-wrap::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.sql-modify-table {
+  width: 100%;
+  min-width: 1140px;
+  border-collapse: collapse;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+/* Redesigned column table: a single bordered grid. Header sits on the tinted
+   surface; hairline separators run between every cell so the seamless
+   borderless fields read as one continuous table. */
+.sql-modify-table thead th {
+  color: var(--text-dim);
+  font-weight: 600;
+  text-align: left;
+  padding: 8px 10px;
+  white-space: nowrap;
+  background: var(--bg2);
+  border-right: 1px solid var(--sm-line);
+  border-bottom: 1px solid var(--border);
+}
+
+.sql-modify-table tbody td {
+  padding: 0;
+  text-align: left;
+  vertical-align: middle;
+  min-width: 0;
+  border-right: 1px solid var(--sm-line);
+  border-bottom: 1px solid var(--sm-line);
+}
+
+.sql-modify-table thead th:last-child,
+.sql-modify-table tbody td:last-child {
+  border-right: 0;
+}
+
+.sql-modify-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Centered headers for the boolean-constraint and actions columns. */
+.sql-modify-th-center {
+  text-align: center !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+}
+
+.sql-modify-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+/* Small info button beside column headers in the modify-table drawer. */
+.sql-col-header-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 2px;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: var(--text-dim);
+  cursor: pointer;
+  vertical-align: middle;
+  transition:
+    color 0.12s,
+    background-color 0.12s;
+}
+
+.sql-col-header-info:hover {
+  color: var(--text);
+  background: var(--bg3);
+}
+
+.sql-col-header-info:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+
+/* Popover positioner for column header descriptions. */
+.sql-col-header-positioner {
+  z-index: 600;
+}
+
+/* Popover body for column header descriptions. */
+.sql-col-header-popup {
+  max-width: 260px;
+  padding: 10px 12px;
+  z-index: 600;
+}
+
+.sql-col-header-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.sql-modify-cell-field {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.sql-modify-col-name,
+.sql-modify-col-default {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 6px 6px 6px 8px;
+  min-width: 0;
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.sql-modify-col-name-error {
+  border-color: var(--red) !important;
+}
+
+.sql-modify-col-type {
+  background: var(--bg3);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: 5px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 6px 6px;
+  width: 100%;
+  min-width: 0;
+  box-shadow: none;
+  outline: none;
+}
+
+.sql-modify-col-type:focus {
+  box-shadow: 0 0 0 2px var(--primary-glow);
+  border-color: var(--primary);
+}
+
+.sql-modify-col-remove {
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  cursor: pointer;
+  padding: 8px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sql-modify-col-remove:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+.sql-modify-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.sql-modify-flag.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sql-modify-flag-box {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  flex-shrink: 0;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  position: relative;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.sql-modify-flag-box:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+
+.sql-modify-flag-box[data-checked] {
+  background: var(--primary, #f0b400);
+  border-color: var(--primary, #f0b400);
+}
+
+.sql-modify-flag-ind {
+  font-size: 11px;
+  color: #fff;
+  line-height: 1;
+}
+
+.sql-modify-add {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   View/Edit Structure drawer, redesign
+   Drawer-local tokens (available to the shared column table wherever it
+   renders, i.e. both the structure drawer and the Add Table drawer).
+   ══════════════════════════════════════════════════════════════════════ */
+.sql-modify-drawer {
+  --sm-line: color-mix(in srgb, var(--text) 9%, transparent);
+  --sm-focusbg: color-mix(in srgb, var(--primary) 6%, transparent);
+  --fieldy: 8px;
+  --sm-chev: url('data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2210%22%20height=%226%22%3E%3Cpath%20d=%22M1%201l4%204%204-4%22%20fill=%22none%22%20stroke=%22%23888c94%22%20stroke-width=%221.5%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22/%3E%3C/svg%3E');
+}
+
+/* ── Chrome (structure drawer only, so Add Row / Add Table keep theirs) ── */
+.sql-structure-drawer .sql-modify-drawer-header {
+  border-bottom: 0;
+  padding: 18px 24px 4px;
+}
+
+.sql-structure-drawer .sql-modify-drawer-footer {
+  border-top: 0;
+  background: var(--bg2);
+  padding: 13px 24px;
+}
+
+.sql-structure-drawer .sql-modify-body {
+  gap: 22px;
+  padding: 18px 24px 24px;
+}
+
+/* ── Section field labels (Table name) with a leading icon ── */
+.sql-structure-drawer .sql-modify-field-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+/* Table name field: a leading table icon sits inside the input. */
+.sql-modify-table-name-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.sql-modify-table-name-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--accent1);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.sql-modify-table-name-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  background: var(--bg2);
+  border: 0;
+  border-radius: 6px;
+  padding: 9px 12px 9px 36px;
+}
+
+.sql-modify-table-name-input:focus {
+  background: var(--bg);
+  box-shadow:
+    0 0 0 2px var(--primary-glow),
+    inset 0 0 0 1.5px var(--primary);
+  outline: none;
+}
+
+/* ── Columns section header (icon + count badge) ── */
+.sql-modify-cols-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sql-modify-cols-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.sql-modify-cols-icon {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.sql-modify-cols-count {
+  background: var(--bg3);
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 10px;
+  min-width: 14px;
+  text-align: center;
+}
+
+/* ── The one bordered container that boxes the grid ── */
+.sql-modify-table-wrap {
+  border: 1px solid var(--border);
+}
+
+/* ── Two-tier grouped header ── */
+.sql-modify-group-row th {
+  background: var(--bg2);
+  border-bottom: 1px solid var(--sm-line);
+  border-right: 0;
+  padding: 8px 10px 7px;
+}
+
+.sql-modify-group-label {
+  text-align: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border-left: 1px solid var(--sm-line);
+  border-right: 1px solid var(--sm-line) !important;
+}
+
+/* ── Grid cells: small controls stay centered; text fields fill the cell ── */
+.sql-modify-table tbody td.sql-modify-drag-cell,
+.sql-modify-table tbody td:has(> .sql-modify-flag),
+.sql-modify-table tbody td:has(> .sql-modify-col-remove) {
+  text-align: center;
+  padding: 4px;
+}
+
+.sql-modify-table tbody td .sql-modify-cell-field {
+  display: flex;
+  width: 100%;
+  align-items: stretch;
+}
+
+/* Seamless in-cell fields: fill the cell edge-to-edge, focus draws an inset
+   outline + faint tint rather than a bordered box. Covers the plain inputs,
+   both flavours of type combobox, the new FK comboboxes, and the native
+   cascade / generated-storage selects. */
+.sql-modify-table .sql-modify-col-name,
+.sql-modify-table .sql-modify-col-default,
+.sql-modify-table .sql-combobox-input,
+.sql-modify-table .playground-type-input,
+.sql-modify-table .duckdb-type-input,
+.sql-modify-table .sql-modify-fk-cascade,
+.sql-modify-table .sql-modify-gen-storage {
+  box-sizing: border-box;
+  width: 100%;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: var(--fieldy) 12px;
+}
+
+.sql-modify-table .sql-modify-col-name:focus,
+.sql-modify-table .sql-modify-col-default:focus,
+.sql-modify-table .sql-combobox-input:focus,
+.sql-modify-table .playground-type-input:focus,
+.sql-modify-table .duckdb-type-input:focus,
+.sql-modify-table .sql-modify-fk-cascade:focus,
+.sql-modify-table .sql-modify-gen-storage:focus {
+  background: var(--sm-focusbg);
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+}
+
+/* Combobox inputs leave room for the chevron trigger. */
+.sql-modify-table .sql-combobox-input,
+.sql-modify-table .playground-type-input,
+.sql-modify-table .duckdb-type-input {
+  padding-right: 26px;
+}
+
+/* Native cascade / storage selects get the shared chevron. */
+.sql-modify-table .sql-modify-fk-cascade,
+.sql-modify-table .sql-modify-gen-storage {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  padding-right: 24px;
+  background-image: var(--sm-chev);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+}
+
+.sql-modify-table .sql-modify-fk-cascade:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Disabled On delete / On update selects dim like the other disabled fields
+   (e.g. the FK column combobox) instead of showing a diagonal strike-through. */
+.sql-modify-table
+  .sql-modify-cell-field:has(.sql-modify-fk-cascade:disabled)::after {
+  content: none;
+}
+
+/* Keep each column from collapsing below a legible width; the table's own
+   min-width lets any overflow scroll inside the bordered container. */
+.sql-modify-table .sql-modify-col-name {
+  min-width: 128px;
+}
+.sql-modify-table .sql-modify-col-default {
+  min-width: 116px;
+}
+.sql-modify-table .playground-type-input,
+.sql-modify-table .duckdb-type-input,
+.sql-modify-table .sql-combobox-input {
+  min-width: 88px;
+}
+.sql-modify-table .sql-modify-fk-cascade {
+  min-width: 92px;
+}
+
+/* In-cell comboboxes size to the grid rather than their standalone min-width. */
+.sql-modify-table .sql-combobox-group,
+.sql-modify-table .playground-type-input-group,
+.sql-modify-table .duckdb-type-input-group {
+  min-width: 0;
+}
+
+.sql-combobox-group.is-disabled {
+  opacity: 0.5;
+}
+
+.sql-combobox-group.is-disabled .sql-combobox-trigger {
+  pointer-events: none;
+}
+
+.sql-combobox-none {
+  color: var(--text-dim);
+}
+
+/* ── Add column button ── */
+.sql-structure-drawer .sql-modify-add {
+  gap: 7px;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.sql-structure-drawer .sql-modify-add:hover {
+  background: var(--bg2);
+  color: var(--text);
+}
+
+/* ─── Add Row drawer ─── */
+.sql-add-row-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sql-add-row-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sql-add-row-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 160px;
+  flex-shrink: 0;
+}
+
+.sql-add-row-field-name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Lowercase, like the results grid's header and the schema tree: one
+   spelling of a type name wherever it is only being shown. */
+.sql-add-row-field-type {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+  text-transform: lowercase;
+}
+
+.sql-add-row-field-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.sql-add-row-field input,
+.sql-add-row-select-trigger {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A blank required field after Add Row was pressed. */
+.sql-add-row-field [aria-invalid="true"] {
+  box-shadow: 0 0 0 1.5px var(--red);
+}
+
+.sql-add-row-missing {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--red);
+}
+
+html[data-playground-theme="light"] .sql-add-row-missing {
+  color: var(--ds-red-ink);
+}
+
+/* Boolean fields: the site's own dropdown, dressed as the text inputs
+   beside it. */
+.sql-add-row-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sql-add-row-select-trigger svg {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.sql-add-row-select-placeholder {
+  color: color-mix(in srgb, var(--text-dim) 55%, transparent);
+}
+
+/* Above the drawer (z-index 401); the shared select popup sits at 200. */
+.sql-add-row-select-positioner,
+.sql-add-row-select-positioner .bui-select-popup {
+  z-index: 500;
+}
+
+/* Per-field NULL / empty-string switch. It used to read `''` alone; the
+   words say what it does, and it is a quiet text toggle until it is on. */
+.sql-add-row-empty-toggle,
+.sql-add-row-empty-slot {
+  flex-shrink: 0;
+  width: 92px;
+}
+
+.sql-add-row-empty-toggle {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 7px 8px;
+  border-radius: 5px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition:
+    color 0.12s,
+    background 0.12s;
+}
+
+.sql-add-row-empty-toggle:hover {
+  color: var(--text);
+}
+
+.sql-add-row-empty-toggle.active {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+html[data-playground-theme="light"] .sql-add-row-empty-toggle.active {
+  color: var(--ds-blue-700);
+}
+
+.sql-add-row-empty-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* A phone has no room for a 160px label column beside the field: each label
+   goes above its field, and the toggle's spacer, which only lines up field
+   edges, gives its width back. */
+@media (max-width: 600px) {
+  .sql-add-row-field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .sql-add-row-field-label {
+    width: auto;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .sql-add-row-empty-slot {
+    display: none;
+  }
+
+  .sql-add-row-empty-toggle {
+    width: auto;
+  }
+}
+
+.sql-add-row-another {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+/* ─── Import dialogs ─── */
+.sql-import-popup {
+  width: min(480px, calc(100vw - 48px));
+}
+
+.sql-rename-db-popup {
+  width: min(420px, calc(100vw - 48px));
+}
+
+.sql-rename-db-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.sql-rename-db-name-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.sql-rename-db-name-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sql-rename-db-ext-select {
+  background: var(--bg3);
+  border: none;
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-sans, Inter, system-ui, sans-serif);
+  font-size: 13px;
+  padding: 8px 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sql-rename-db-ext-select:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.sql-import-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: color-mix(in srgb, var(--yellow) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--yellow) 30%, transparent);
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 4px 0 12px;
+}
+
+.sql-import-warning-icon {
+  color: var(--yellow);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Drag-and-drop drop zone */
+.sql-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  padding: 32px 24px;
+  cursor: pointer;
+  text-align: center;
+  transition:
+    border-color 150ms ease,
+    background 150ms ease;
+  position: relative;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.sql-dropzone:hover,
+.sql-dropzone.dragging {
+  border-color: var(--primary);
+  background: var(--primary-glow);
+  color: var(--text);
+}
+
+.sql-dropzone-icon {
+  color: var(--text-dim);
+  margin-bottom: 4px;
+}
+
+.sql-dropzone.dragging .sql-dropzone-icon {
+  color: var(--primary);
+}
+
+.sql-dropzone-hint {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.sql-dropzone input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+
+/* Import CSV/JSON preview table */
+.sql-import-preview {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 160px;
+  margin: 4px 0 8px;
+  /* Import dialog renders in a portal (outside .playground-root). Re-apply scrollbar
+     theme so it matches the rest of the playground. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-import-preview::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sql-import-preview::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sql-import-preview::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.sql-import-preview::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
+.sql-import-preview::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.sql-import-preview table {
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  min-width: 100%;
+}
+
+.sql-import-preview thead th {
+  background: var(--bg3);
+  color: var(--text-dim);
+  font-weight: 600;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  text-align: left;
+}
+
+.sql-import-preview tbody td {
+  padding: 3px 8px;
+  color: var(--text);
+  white-space: nowrap;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inferred column type, shown under each header when the import creates the
+   table. A select rather than a label: inference is a guess the user can
+   correct before anything is created. */
+.sql-import-preview thead th.sql-import-type-cell {
+  padding: 3px 6px;
+  font-weight: 400;
+  border-bottom: 1px solid var(--border);
+}
+
+.sql-import-type-select {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 3px;
+  max-width: 130px;
+  cursor: pointer;
+}
+
+.sql-import-type-select:hover {
+  color: var(--text);
+  border-color: var(--border-strong, var(--border));
+}
+
+.sql-import-preview tbody tr:nth-child(2n) td {
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+
+/* SQL-dump import: one sentence asking where the picked file should land,
+   its name inline. Plain text in the dialog body, not a card: a bordered box
+   inside a bordered dialog only reads as clutter. */
+.sql-import-target-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.sql-import-target-hint code {
+  color: var(--text);
+  /* A long filename has no spaces to break at. */
+  overflow-wrap: anywhere;
+}
+
+/* Import progress: takes the dropzone's place while a file is read and then
+   loaded by the engine, so a multi-second import has something on screen and
+   a second file cannot be dropped onto a database already being replaced.
+   No card chrome of its own: it is a status line in the dialog body, and a
+   bordered box inside a bordered dialog only reads as clutter. */
+.sql-import-progress {
+  padding: 0;
+}
+
+.sql-import-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sql-import-progress-spinner {
+  color: var(--primary);
+  flex-shrink: 0;
+  animation: sql-import-progress-spin 0.8s linear infinite;
+}
+
+.sql-import-progress-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+/* The label's trailing ellipsis, cycling one dot to three: a second moving
+   part, so a phase that runs for a minute still reads as alive. All three
+   dots stay laid out and only their opacity animates, mirroring the boot
+   overlay's ellipsis, so nothing to the right of the label shifts. */
+.sql-import-progress-ellipsis span {
+  opacity: 0;
+}
+.sql-import-progress-ellipsis span:nth-child(1) {
+  opacity: 1;
+}
+.sql-import-progress-ellipsis span:nth-child(2) {
+  animation: sql-import-progress-dot-2 1.5s infinite;
+}
+.sql-import-progress-ellipsis span:nth-child(3) {
+  animation: sql-import-progress-dot-3 1.5s infinite;
+}
+
+.sql-import-progress-pct {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.sql-import-progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg3);
+  overflow: hidden;
+}
+
+.sql-import-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+
+/* Engine work reports steps, not bytes, so the bar sweeps instead of
+   filling. */
+.sql-import-progress-fill.indeterminate {
+  width: 35%;
+  transition: none;
+  animation: sql-import-progress-sweep 1.3s ease-in-out infinite;
+}
+
+.sql-import-progress-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.sql-import-progress-file {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.sql-import-progress-elapsed {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sql-import-progress-hint {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+@keyframes sql-import-progress-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sql-import-progress-dot-2 {
+  0%,
+  33% {
+    opacity: 0;
+  }
+  34%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes sql-import-progress-dot-3 {
+  0%,
+  66% {
+    opacity: 0;
+  }
+  67%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes sql-import-progress-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(285%);
+  }
+}
+
+/* The CSV / JSON / Parquet dialogs' Import button while the rows are being
+   written: disabled, with a spinner before "Importing…". It is busy rather
+   than unavailable, so it keeps more of its color than a plain disabled
+   button does. */
+.sql-import-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sql-import-submit[aria-busy="true"]:disabled {
+  opacity: 0.75;
+  cursor: progress;
+}
+.sql-import-submit-spinner {
+  flex-shrink: 0;
+  animation: sql-import-progress-spin 0.8s linear infinite;
+}
+
+/* Reduced motion: the phase label, byte counter and elapsed clock already
+   say the import is running, so the decorative movement can stop. The sweep
+   keeps a slow cycle rather than freezing into a bar that looks stalled. */
+@media (prefers-reduced-motion: reduce) {
+  .sql-import-progress-spinner,
+  .sql-import-submit-spinner {
+    animation-duration: 1.6s;
+  }
+  .sql-import-progress-ellipsis span {
+    opacity: 1;
+    animation: none;
+  }
+  .sql-import-progress-fill.indeterminate {
+    animation-duration: 3s;
+  }
+}
+
+/* ─── Drop a file anywhere on the playground ─────────────────────────── */
+
+/* Shown while a file is dragged over the window. Pointer-events off: the
+   drop is handled on `window`, and an overlay that swallowed events would
+   also hide which element the pointer is really over. */
+.sql-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  backdrop-filter: blur(1.5px);
+}
+
+.sql-drop-overlay-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 40px;
+  max-width: min(420px, calc(100vw - 48px));
+  text-align: center;
+  border: 2px dashed var(--primary);
+  border-radius: 14px;
+  background: var(--bg2);
+  color: var(--primary);
+  box-shadow: 0 24px 64px #0009;
+}
+
+.sql-drop-overlay-title {
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sql-drop-overlay-hint {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+/* The dropped file's name and size, above the choices. */
+.sql-drop-file {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sql-drop-file-name {
+  font-family: var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sql-drop-file-size {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sql-drop-note {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+/* An option the actions need before they run, e.g. which worksheet. */
+.sql-drop-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sql-drop-choice-label {
+  flex-shrink: 0;
+}
+
+.sql-drop-choice select {
+  flex: 1;
+  min-width: 0;
+}
+
+/* One button per thing the playground can do with the file. Stacked, since
+   the difference between them is the sentence, not the verb. */
+.sql-drop-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sql-drop-action {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background 150ms ease;
+}
+
+.sql-drop-action:hover {
+  border-color: var(--primary);
+  background: var(--primary-glow);
+}
+
+.sql-drop-action.danger:hover {
+  border-color: var(--danger, #ff4f59);
+  background: color-mix(in srgb, var(--danger, #ff4f59) 12%, transparent);
+}
+
+.sql-drop-action-label {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sql-drop-action-desc {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sql-drop-action {
+    transition: none;
+  }
+}
+
+/* Read failure, e.g. a file the browser handed back with no contents. */
+.sql-import-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--red);
+}
+
+.sql-import-error svg {
+  flex-shrink: 0;
+}
+
+/* Table selector row shown after a file is parsed */
+.sql-import-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.sql-import-target-row input,
+.sql-import-target-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+/* New / Existing table mode toggle */
+.sql-import-mode-btns {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.sql-import-mode-btn {
+  background: transparent;
+  border: none;
+  padding: 4px 10px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 120ms,
+    color 120ms;
+}
+
+.sql-import-mode-btn+.sql-import-mode-btn {
+  border-left: 1px solid var(--border);
+}
+
+.sql-import-mode-btn:hover {
+  color: var(--text);
+  background: var(--bg3);
+}
+
+.sql-import-mode-btn.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.sql-import-mode-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Column-comparison table shown in the import dialog when targeting an
+   existing table. Reuses the preview table's container style but adds
+   status-cell coloring and a slightly taller max-height so the full
+   comparison is visible without excessive scrolling. */
+.sql-import-col-compare {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 220px;
+  margin: 4px 0 8px;
+  /* Import dialog renders in a portal (outside .playground-root). Re-apply scrollbar
+     theme so it matches the rest of the playground. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-import-col-compare::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sql-import-col-compare::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sql-import-col-compare::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.sql-import-col-compare::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
+.sql-import-col-compare::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.sql-import-col-compare table {
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  min-width: 100%;
+  width: 100%;
+}
+
+.sql-import-col-compare thead th {
+  background: var(--bg3);
+  color: var(--text-dim);
+  font-weight: 600;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  text-align: left;
+}
+
+.sql-import-col-compare tbody td {
+  padding: 3px 8px;
+  color: var(--text);
+  white-space: nowrap;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sql-import-col-compare tbody tr:nth-child(2n) td {
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+
+.sql-import-col-compare .cmp-matched {
+  color: var(--green);
+}
+
+.sql-import-col-compare .cmp-extra {
+  color: var(--yellow);
+}
+
+.sql-import-col-compare .cmp-optional {
+  color: var(--text-dim);
+}
+
+.sql-import-col-compare .cmp-required {
+  color: var(--red);
+}
+
+/* Target-table select inside the import dialogs */
+.sql-import-target-select {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.sql-import-target-select:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* Separator between special selector items and sample databases */
+.sql-db-popup-sep {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 4px 8px;
+}
+
+.sql-db-popup-group-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--primary);
+  padding: 6px 10px 4px;
+  margin: 4px 0;
+}
+
+/* ─── Sortable column header button ─── */
+.sql-result-th-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  /* Clip (rather than bleed into the neighbour) when the user resizes a
+     column narrower than its header text. */
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Top row: column name + sort chevron */
+.sql-result-th-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.sql-result-th-btn:hover .sql-result-th-chevron {
+  color: var(--text);
+}
+
+/* ─── Sort instruction popover ─── */
+.sql-result-th-btn-positioner {
+  z-index: 600;
+}
+
+.sql-result-th-btn-popover {
+  padding: 4px 8px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* Subtle chevron for unsorted columns */
+.sql-result-th-chevron {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  transition: color 120ms ease;
+}
+
+/* The active sort arrow takes the accent, so a sorted column is findable
+   at a glance across a wide grid. */
+.sql-result-th-chevron-active {
+  color: var(--primary);
+}
+
+/* Highlight the <th> of the currently sorted column */
+.sql-result-table thead th.sql-result-th-sorted {
+  background: var(--bg2);
+}
+
+/* Column data-type label rendered below the column name. It sits a step
+   quieter than --text-dim so the column *name* stays the thing the eye lands
+   on; the dark palette takes the next stop down the same ramp, which reads as
+   the same distance from its background as gray-400 does from white. */
+.sql-result-th-type {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ds-gray-400);
+  text-transform: lowercase;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-playground-theme="dark"] .sql-result-th-type {
+  color: var(--ds-gray-500);
+}
+
+.sql-result-th-type svg {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+/* ─── Inline cell editor ─── */
+.sql-cell-input {
+  box-sizing: border-box;
+  width: 100%;
+  /* min-width:0 (with size={1} on the <input>) so the editor never inflates
+     the auto-laid-out column's intrinsic width, entering edit mode must not
+     widen the column (it did when the table had no horizontal scroll). */
+  min-width: 0;
+  /* The cell's <td> keeps its 5px 10px padding while editing; the input fills
+     that content box with NO border or padding of its own and draws its edit
+     affordance purely with box-shadow (an outer ring), which paints into the
+     cell padding without taking layout space. This keeps the row height
+     identical entering/leaving edit mode (no shift) and aligns the input text
+     flush with the static cell text. */
+  background: var(--bg2);
+  color: var(--text);
+  border: none;
+  border-radius: 2px;
+  padding: 0;
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: middle;
+  outline: none;
+  box-shadow:
+    0 0 0 1.5px var(--primary, #f0b400),
+    0 0 0 3px var(--primary-glow, rgba(240, 180, 0, 0.25));
+}
+
+/* Enum dropdown inline editor, inherits .sql-cell-input's edit ring; keeps
+   the native select appearance so the arrow shows, re-themed to the cell. */
+.sql-cell-select {
+  cursor: pointer;
+  padding: 0 2px;
+  appearance: auto;
+  background: var(--bg2);
+  color: var(--text);
+}
+.sql-cell-select option {
+  background: var(--bg2);
+  color: var(--text);
+}
+
+/* Pending-edit cell display span */
+.sql-cell-edited {
+  background: transparent;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: var(--primary, #f0b400);
+  cursor: default;
+}
+
+/* Per-cell "discard this edit" affordance, a small ✕ that reverts just this
+   cell's pending edit (revealed on hover/focus of the edited cell). */
+.sql-cell-discard {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  margin-left: 4px;
+  border-radius: 3px;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+  vertical-align: baseline;
+}
+
+.sql-result-table tbody td:hover .sql-cell-discard,
+.sql-cell-discard:focus-visible {
+  opacity: 1;
+}
+
+.sql-cell-discard:hover {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+}
+
+/* Inline boolean-column toggle in the result grid. */
+.sql-cell-bool {
+  cursor: pointer;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--primary, #2563eb);
+}
+.sql-cell-bool.sql-cell-edited {
+  outline: 2px solid var(--primary, #f0b400);
+  outline-offset: 1px;
+  border-radius: 3px;
+  text-decoration: none;
+}
+
+/* Native date / time picker inline editor. Inherits .sql-cell-input; nudge
+   the spinner/calendar affordance so it doesn't overflow the cell. */
+.sql-cell-input-date {
+  font-family: var(--font-mono);
+}
+.sql-cell-input-date::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  margin-left: 2px;
+  opacity: 0.6;
+}
+.sql-cell-input-date::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+/* Read-only binary (BLOB / bytea) cell marker. */
+.sql-cell-blob {
+  font-family: var(--font-mono);
+  font-style: italic;
+  color: var(--text-dim);
+  cursor: default;
+}
+
+/* <td> background highlight for edited cells */
+.sql-cell-edited-td {
+  background: color-mix(in srgb,
+      var(--primary, #f0b400) 12%,
+      transparent) !important;
+}
+
+.sql-result-table tbody tr:hover .sql-cell-edited-td {
+  background: color-mix(in srgb,
+      var(--primary, #f0b400) 18%,
+      transparent) !important;
+}
+
+.sql-edit-commit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--pager-h, 26px);
+  padding: 0 10px;
+  background: var(--primary, #f0b400);
+  color: #fff;
+  border: none;
+  border-radius: var(--pager-r, 6px);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sql-edit-commit-btn:hover {
+  filter: brightness(1.1);
+}
+
+/* Post-commit one-step undo bar (UX-10): a slim strip below the result pager
+   offering to revert the cell edit(s) just committed. The tint is the whole
+   of its frame: it sits under a bar with no rules in it, so it has none
+   either, and Undo is the same bare icon and label as the bar's own buttons.
+   Its text starts on the filter icon's left edge and its dismiss button ends
+   on Download's right one. */
+.sql-edit-undo-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 8px 3px 16px;
+  background: var(--bg3, var(--bg2));
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sql-edit-undo-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql-edit-undo-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sql-edit-undo-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  background: transparent;
+  color: var(--text);
+  border: none;
+  border-radius: 6px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.sql-edit-undo-btn:hover {
+  color: var(--primary);
+}
+
+.sql-edit-undo-dismiss {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  color: var(--text-dim);
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.sql-edit-undo-dismiss:hover {
+  color: var(--text);
+}
+
+.sql-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Secondary "Cancel" button next to Update, discards pending edits (also
+   Esc). Bare, like the rest of the result bar: only Update carries a fill,
+   so the pair reads as one action and a way out of it. */
+.sql-edit-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  height: var(--pager-h, 26px);
+  padding: 0 8px;
+  background: transparent;
+  color: var(--text-dim);
+  border: none;
+  border-radius: var(--pager-r, 6px);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.sql-edit-cancel-btn:hover {
+  color: var(--text);
+}
+
+/* ─── Row context menu ─── */
+.sql-row-context-menu {
+  min-width: 180px;
+}
+
+/* ─── Column-header context menu ─── */
+
+/* Wrapper rendered by ContextMenu.Trigger inside each <th>. It fills the
+   cell so the entire header area is right-clickable without affecting the
+   existing button layout. */
+.sql-result-th-ctx-trigger {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.sql-th-context-menu {
+  min-width: 190px;
+}
+
+/* Disabled ContextMenu.Item (e.g. sort ascending when already sorted asc). */
+.bui-popup .example-item[data-disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* Rename-column dialog, slightly narrower than the edit-cell modal. */
+.sql-rename-col-popup {
+  width: min(400px, calc(100vw - 48px));
+}
+
+/* ─── Column statistics dialog ─── */
+.sql-col-stats-popup {
+  width: min(460px, calc(100vw - 48px));
+}
+
+.sql-col-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 8px 0 4px;
+}
+
+.sql-col-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.sql-col-stats-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  background: var(--bg);
+}
+
+.sql-col-stats-label {
+  color: var(--text-dim);
+  font-size: 12px;
+  font-family: var(--font-ui);
+}
+
+.sql-col-stats-value {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql-col-stats-top-title {
+  color: var(--text-dim);
+  font-size: 12px;
+  font-family: var(--font-ui);
+  margin-bottom: 6px;
+}
+
+.sql-col-stats-top-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sql-col-stats-top-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  font-size: 13px;
+}
+
+.sql-col-stats-top-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+
+.sql-col-stats-top-count {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+
+.sql-col-stats-foot {
+  color: var(--text-dim);
+  font-size: 12px;
+  font-family: var(--font-ui);
+  line-height: 1.5;
+}
+
+/* ─── Duplicate row dialog ───
+   Opened from the grid's row context menu when the row's primary key or
+   UNIQUE columns can't be copied as they are; one block per conflicting
+   column, each with its own answer. */
+.sql-duplicate-popup {
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(86vh, 760px);
+  gap: 0;
+  padding: 0;
+}
+
+.sql-duplicate-desc {
+  padding: 0 18px 12px;
+  line-height: 1.55;
+}
+
+.sql-duplicate-body {
+  gap: 0;
+  padding-bottom: 8px;
+}
+
+/* Flat sections divided by rules rather than boxed cards; zero body gap
+   keeps each rule centered in the two 12px paddings it sits between. */
+.sql-duplicate-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+  min-width: 0;
+}
+
+.sql-duplicate-col-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sql-duplicate-col-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sql-duplicate-badge {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+  background: var(--ds-red);
+  border-radius: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.sql-duplicate-type {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.sql-duplicate-current {
+  font-size: 12px;
+  color: var(--text-dim);
+  min-width: 0;
+}
+
+.sql-duplicate-current code {
+  font-family: var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sql-duplicate-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sql-duplicate-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.sql-duplicate-option input {
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--primary);
+}
+
+.sql-duplicate-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sql-duplicate-option-hint {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.sql-duplicate-input {
+  margin-top: 1px;
+}
+
+.sql-duplicate-warning {
+  padding: 0 18px 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.sql-duplicate-popup .confirm-actions {
+  margin-top: 0;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* Danger-styled context-menu item (Delete row). */
+.sql-ctx-danger .ex-title {
+  color: var(--red);
+}
+
+.sql-ctx-danger:hover .ex-title,
+.sql-ctx-danger[data-highlighted] .ex-title {
+  color: var(--red);
+}
+
+/* ─── Export submenu trigger inside sidebar / ERD context menus ─── */
+.ctx-export-trigger {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: default;
+  font-family: var(--font-ui);
+}
+
+.ctx-export-trigger-bordered {
+  border-bottom: 1px solid var(--border);
+}
+
+.ctx-export-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.ctx-export-arrow {
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+/* ─── Placeholder text, theme-matched ─── */
+/* Update 5: Make placeholder text use the current theme's dim color at
+   a reduced opacity so it remains a weak, non-distracting hint while
+   still adapting to light/dark themes. Applies globally in the playground
+   (all inputs share this context). */
+.sql-modify-drawer .sql-rename-input::placeholder,
+.sql-modify-drawer input::placeholder,
+.sql-add-row-field input::placeholder {
+  color: color-mix(in srgb, var(--text-dim) 55%, transparent);
+}
+
+/* ─── Add Row drawer checkbox ─── */
+/* Update 6: Remove browser default checkbox appearance and style it
+   to match the editor theme (same look as .sql-modify-flag-box). */
+.sql-add-row-another input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 3px;
+  background: var(--bg3);
+  box-shadow: none;
+  outline: none;
+  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sql-add-row-another input[type="checkbox"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+
+.sql-add-row-another input[type="checkbox"]:checked {
+  background: var(--primary, #f0b400);
+}
+
+.sql-add-row-another input[type="checkbox"]:checked::after {
+  content: "";
+  display: block;
+  width: 4px;
+  height: 7px;
+  border: 1.5px solid var(--bg);
+  border-top: none;
+  border-left: none;
+  transform: rotate(40deg) translate(-1px, -1px);
+}
+
+/* ─── Drag handle in View Structure table ─── */
+/* Update 1: Drag handle column and cell. */
+.sql-modify-th-drag {
+  width: 24px;
+  padding: 0 !important;
+}
+
+.sql-modify-drag-cell {
+  width: 24px;
+  padding: 0 4px !important;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.sql-modify-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  cursor: grab;
+  opacity: 0.4;
+  padding: 2px;
+  border-radius: 3px;
+}
+
+.sql-modify-col-row:hover .sql-modify-drag-handle {
+  opacity: 0.85;
+}
+
+.sql-modify-drag-handle:active {
+  cursor: grabbing;
+  opacity: 1;
+}
+
+/* ─── Structure tabs (Columns / Indexes / Triggers) ─── */
+/* Update 4: Tab strip inside the View Structure drawer. */
+.sql-struct-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0;
+  margin-bottom: -2px;
+}
+
+.sql-struct-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  margin-bottom: -1px;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease;
+  border-radius: 0;
+}
+
+.sql-struct-tab:hover {
+  color: var(--text);
+}
+
+.sql-struct-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--primary);
+}
+
+.sql-struct-tab-count {
+  background: color-mix(in srgb, var(--text-dim) 20%, transparent);
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 10px;
+  min-width: 16px;
+  text-align: center;
+}
+
+.sql-struct-tab.active .sql-struct-tab-count {
+  background: color-mix(in srgb, var(--primary) 20%, transparent);
+  color: var(--primary);
+}
+
+/* ─── Index / Trigger list inside View Structure ─── */
+/* Update 4: Flat list rendering for the Indexes / Triggers tabs. */
+.sql-struct-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.sql-struct-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg3) 60%, transparent);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+}
+
+/* Clickable index/trigger items, togglable layout */
+.sql-struct-list-item.sql-struct-list-item-toggle {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  gap: 0;
+}
+
+/* Header row: expand button + drop button side by side */
+.sql-struct-list-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+}
+
+.sql-struct-list-item.sql-struct-list-item-toggle.is-open .sql-struct-list-header {
+  border-radius: 6px 6px 0 0;
+}
+
+.sql-struct-list-row {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  padding: 7px 8px 7px 10px;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px 0 0 6px;
+}
+
+.sql-struct-list-item.sql-struct-list-item-toggle:not(.is-open) .sql-struct-list-row {
+  border-radius: 6px 0 0 6px;
+}
+
+.sql-struct-list-row:hover {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.sql-struct-list-chevron {
+  color: var(--text-dim);
+  flex-shrink: 0;
+  display: flex;
+  margin-left: auto;
+}
+
+.sql-struct-list-drop {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 7px 8px;
+  border-radius: 0 6px 6px 0;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+
+.sql-struct-list-drop:hover {
+  color: var(--danger, #e53e3e);
+  background: color-mix(in srgb, var(--danger, #e53e3e) 10%, transparent);
+}
+
+.sql-struct-list-ddl {
+  padding: 0 6px 6px;
+}
+
+.sql-struct-list-ddl .sql-ddl-code-wrap {
+  height: 160px;
+  min-height: 100px;
+  max-height: 260px;
+  border-radius: 4px;
+}
+
+.sql-struct-list-icon {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.sql-struct-list-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ─── Edit-in-modal dialog ─── */
+/* Update 8: Modal dialog for editing cell values in a larger textarea. */
+.sql-cell-modal-popup {
+  width: min(560px, calc(100vw - 48px));
+}
+
+.sql-cell-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sql-cell-modal-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--bg3);
+  border: none;
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  outline: none;
+  resize: vertical;
+  min-height: 120px;
+  box-shadow: none;
+}
+
+.sql-cell-modal-textarea:focus {
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+
+.sql-cell-modal-textarea::placeholder {
+  color: color-mix(in srgb, var(--text-dim) 55%, transparent);
+}
+
+/* Push "Format JSON" to the left of the Cancel/Apply actions. */
+.sql-cell-modal-format {
+  margin-right: auto;
+}
+
+/* Read-only hex / base64 viewer for binary (BLOB / bytea) cells. */
+.sql-blob-viewer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sql-blob-viewer-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.sql-blob-viewer .sql-cell-modal-textarea {
+  resize: none;
+  word-break: break-all;
+}
+
+.sql-cell-modal-error {
+  font-size: 12px;
+  color: var(--red);
+  font-family: var(--font-mono);
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
+  border-radius: 6px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-top: -4px;
+}
+
+/* ─── Cascade dropdowns ─── */
+/* Update 2: Slightly narrow FK cascade dropdowns. */
+.sql-modify-fk-cascade {
+  min-width: 80px;
+}
+
+.sql-modify-fk-cascade:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ─── Disabled state diagonal marker ─── */
+/* Draws a subtle line through the center of disabled checkboxes
+   and select wrappers to signal the field is not interactive. */
+.sql-modify-flag.is-disabled .sql-modify-flag-box::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg,
+      transparent calc(50% - 0.75px),
+      color-mix(in srgb, var(--text) 45%, transparent) calc(50% - 0.75px),
+      color-mix(in srgb, var(--text) 45%, transparent) calc(50% + 0.75px),
+      transparent calc(50% + 0.75px));
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.sql-modify-cell-field {
+  position: relative;
+}
+
+.sql-modify-cell-field:has(select:disabled)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg,
+      transparent calc(50% - 0.75px),
+      color-mix(in srgb, var(--text) 30%, transparent) calc(50% - 0.75px),
+      color-mix(in srgb, var(--text) 30%, transparent) calc(50% + 0.75px),
+      transparent calc(50% + 0.75px));
+  pointer-events: none;
+  border-radius: 4px;
+}
+
+/* ─── PostgreSQL playground shell ──────────────────────────────────── */
+.postgres-shell {
+  --sql-sidebar-width: 270px;
+}
+
+.postgres-panes {
+  grid-template-rows:
+    auto minmax(0, var(--sql-editor-fr, 0.55fr)) 1px
+    minmax(0, var(--sql-results-fr, 1.45fr));
+}
+
+/* In view-data mode the editor and resizer are hidden; collapse their
+   grid tracks so the result fills all available height. This rule must
+   come after .postgres-panes to win the specificity tie. */
+.postgres-panes.sql-panes--view-data {
+  grid-template-rows: auto 0 0 1fr;
+}
+
+/* ER-diagram and query-history modes: collapse rows 3 & 4 and give the
+   content row all available space. These must come after .postgres-panes
+   to win the specificity tie (same as --view-data above). */
+.postgres-panes.sql-panes--er-diagram,
+.postgres-panes.sql-panes--query-history {
+  grid-template-rows: auto 1fr 0 0;
+}
+
+.sql-modify-col-type-badge {
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  background: var(--bg-badge, rgba(128, 128, 128, 0.12));
+  color: var(--text-dim);
+  border-radius: 3px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.sql-modify-pg-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 8px 16px 0;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.playground-type-input-group,
+.duckdb-type-input-group,
+.sql-combobox-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 160px;
+}
+
+.playground-type-input,
+.duckdb-type-input,
+.sql-combobox-input {
+  min-width: 0;
+  width: 100%;
+  padding-right: 26px;
+}
+
+.playground-type-trigger,
+.duckdb-type-trigger,
+.sql-combobox-trigger {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  outline: none;
+}
+
+.playground-type-trigger:hover,
+.duckdb-type-trigger:hover,
+.sql-combobox-trigger:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.playground-type-trigger:focus-visible,
+.duckdb-type-trigger:focus-visible,
+.sql-combobox-trigger:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-glow);
+}
+
+.playground-type-trigger[data-popup-open] svg,
+.duckdb-type-trigger[data-popup-open] svg,
+.sql-combobox-trigger[data-popup-open] svg {
+  transform: rotate(180deg);
+}
+
+.playground-type-trigger svg,
+.duckdb-type-trigger svg,
+.sql-combobox-trigger svg {
+  transition: transform 0.15s ease;
+}
+
+.playground-type-positioner,
+.duckdb-type-positioner,
+.sql-combobox-positioner {
+  /* Must sit above .sql-modify-drawer (z-index: 401) since the popup is
+     portaled to the body and would otherwise render behind the drawer. */
+  z-index: 500;
+}
+
+.playground-type-popup,
+.duckdb-type-popup,
+.sql-combobox-popup {
+  max-height: 280px;
+  min-width: 220px;
+  overflow: auto;
+  /* The combobox renders in a portal (outside .playground-root). Re-apply scrollbar
+     theme so it matches the rest of the playground. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.playground-type-popup::-webkit-scrollbar,
+.duckdb-type-popup::-webkit-scrollbar,
+.sql-combobox-popup::-webkit-scrollbar {
+  width: 6px;
+}
+
+.playground-type-popup::-webkit-scrollbar-track,
+.duckdb-type-popup::-webkit-scrollbar-track,
+.sql-combobox-popup::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.playground-type-popup::-webkit-scrollbar-thumb,
+.duckdb-type-popup::-webkit-scrollbar-thumb,
+.sql-combobox-popup::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.playground-type-popup::-webkit-scrollbar-thumb:hover,
+.duckdb-type-popup::-webkit-scrollbar-thumb:hover,
+.sql-combobox-popup::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
+.playground-type-group-label,
+.duckdb-type-group-label,
+.sql-combobox-group-label {
+  padding: 6px 10px 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.playground-type-empty,
+.duckdb-type-empty,
+.sql-combobox-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sql-modify-validation {
+  margin: 8px 16px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger, #ef4444) 45%, transparent);
+  border-radius: 8px;
+  color: var(--danger, #ef4444);
+  background: color-mix(in srgb, var(--danger, #ef4444) 8%, transparent);
+  font-size: 12px;
+}
+
+/* ─── Generated columns section ─── */
+.sql-modify-gen-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.sql-modify-gen-section-header {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  margin: 0;
+}
+
+/* The generated-column table shares .sql-modify-table (whose body cells are
+   zeroed for the seamless fields), so restore comfortable padding here. */
+.sql-modify-table tbody .sql-modify-gen-row > td {
+  padding: 6px 10px;
+  vertical-align: middle;
+}
+
+.sql-modify-gen-name {
+  white-space: nowrap;
+}
+
+.sql-modify-gen-name-text {
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+
+.sql-modify-gen-expr-cell {
+  min-width: 220px;
+}
+
+.sql-modify-gen-storage-cell {
+  white-space: nowrap;
+  text-align: center;
+}
+
+/* ─── Generated-column expression CodeMirror editor ─── */
+.sql-gen-expr-editor .cm-editor {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: left;
+}
+
+.sql-gen-expr-editor .cm-editor.cm-focused {
+  outline: none;
+  border-color: var(--accent, #3b82f6);
+}
+
+/* Auto-expand: the scroller scrolls only after a set maximum height,
+   letting the editor grow and shrink naturally with the number of lines. */
+.sql-gen-expr-editor .cm-scroller {
+  max-height: 160px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.sql-gen-expr-editor .cm-content {
+  padding: 4px 6px;
+  min-height: 28px;
+}
+
+.sql-gen-expr-editor .cm-line {
+  padding: 0;
+}
+
+/* ─── Query History pane grid override ─── */
+/* When a "Query History" tab is active the editor, resizer and results
+   pane are hidden; the history pane spans all content rows. */
+.sql-panes--query-history {
+  grid-template-rows: auto 1fr 0 0;
+}
+
+/* ─── Query History pane container ─── */
+.sql-query-history-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* ─── Query History toolbar ─── */
+.sql-history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.sql-history-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sql-history-count {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-dim);
+  background: var(--bg3);
+  border-radius: 10px;
+  padding: 1px 7px;
+}
+
+.sql-history-clear-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background: var(--red);
+  color: white;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.sql-history-clear-btn:hover {
+  color: white;
+  background: color-mix(in srgb, var(--red) 90%, transparent);
+}
+
+/* ─── Query History list ─── */
+.sql-history-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+
+/* ─── Empty state ─── */
+.sql-history-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.sql-history-empty p {
+  margin: 0;
+}
+
+.sql-history-empty-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+  opacity: 0.7;
+}
+
+/* ─── Individual history entry ─── */
+.sql-history-entry {
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+
+.sql-history-entry:last-child {
+  border-bottom: none;
+  margin-bottom: 0;
+}
+
+.sql-history-entry-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  background: var(--bg3);
+  flex-wrap: wrap;
+}
+
+.sql-history-entry-donut {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.sql-history-entry--ok .sql-history-entry-donut {
+  border-color: var(--ok-accent, #22c55e);
+}
+
+.sql-history-entry--err .sql-history-entry-donut {
+  border-color: var(--err-accent, #ef4444);
+}
+
+.sql-history-entry-status {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.sql-history-entry--ok .sql-history-entry-status {
+  color: var(--ok-accent, #22c55e);
+}
+
+.sql-history-entry--err .sql-history-entry-status {
+  color: var(--err-accent, #ef4444);
+}
+
+.sql-history-entry-source {
+  font-weight: 600;
+  color: var(--text);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql-history-entry-time {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.sql-history-entry-datetime {
+  font-size: 11px;
+}
+
+.sql-history-entry-elapsed {
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-dim);
+}
+
+.sql-history-entry-error {
+  padding: 6px 14px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--err-accent, #ef4444);
+  background: color-mix(in srgb, var(--err-accent, #ef4444) 8%, transparent);
+  word-break: break-word;
+}
+
+.sql-history-entry-editor {
+  /* Give the CodeMirror block breathing room. */
+  padding: 8px 12px;
+}
+
+.sql-history-entry-editor .cm-editor {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+/* Read-only history editors: suppress the active-line highlight that
+   appears when a line is clicked. */
+.sql-history-entry-editor .cm-activeLineGutter {
+  background-color: transparent !important;
+}
+
+/* ─── History entry: dot separator between datetime and elapsed ─── */
+.sql-history-entry-dot {
+  color: var(--text-dim);
+  opacity: 0.5;
+  user-select: none;
+}
+
+/* ─── History entry: "Open in query tab" button ─── */
+.sql-history-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.sql-history-open-btn:hover {
+  background: var(--bg3);
+  color: var(--text);
+  border-color: var(--accent1);
+}
+
+/* ─── Saved queries (starred history entries) ─── */
+.sql-history-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+
+.sql-history-save-btn:hover {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.sql-history-save-btn.is-saved {
+  color: var(--accent1);
+}
+
+.sql-saved-section {
+  margin-bottom: 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.sql-saved-section-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg3);
+  border-bottom: 1px solid var(--border);
+}
+
+.sql-saved-section-title svg {
+  color: var(--accent1);
+}
+
+.sql-saved-list {
+  padding: 10px 0;
+}
+
+.sql-saved-entry {
+  margin-bottom: 14px;
+}
+
+.sql-history-entry-spacer {
+  margin-left: auto;
+}
+
+.sql-saved-entry-star {
+  color: var(--accent1);
+  flex-shrink: 0;
+}
+
+.sql-saved-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+
+.sql-saved-remove-btn:hover {
+  background: var(--bg);
+  color: var(--red);
+}
+
+/* ─── History datetime popover ─── */
+.sql-history-datetime-popover-positioner {
+  z-index: 600;
+}
+
+.sql-history-datetime-popover {
+  padding: 4px 8px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ─── Pagination bar ─── */
+.sql-history-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.sql-history-page-size-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sql-history-page-size-label {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.sql-history-page-size-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 3px 22px 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23888'/%3E%3C/svg%3E") no-repeat right 6px center;
+  background-size: 8px 5px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  min-width: 56px;
+}
+
+.sql-history-page-size-select:focus {
+  outline: 2px solid var(--accent1);
+  outline-offset: 1px;
+}
+
+.sql-history-page-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sql-history-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease,
+    border-color 100ms ease;
+}
+
+.sql-history-page-btn:hover:not(:disabled) {
+  background: var(--bg3);
+  color: var(--text);
+}
+
+.sql-history-page-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.sql-history-page-btn--active {
+  background: var(--accent1);
+  border-color: var(--accent1);
+  color: #fff;
+  font-weight: 600;
+  cursor: default;
+}
+
+.sql-history-page-btn--active:hover {
+  background: var(--accent1);
+  color: #fff;
+}
+
+.sql-history-page-btn--nav {
+  font-size: 14px;
+  min-width: 28px;
+}
+
+.sql-history-page-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 26px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+/* ─── Schema selector ─── */
+.sql-schema-selector-wrap {
+  position: relative;
+  z-index: 1;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* "New schema…" entry inside the schema selector dropdown, visually
+   distinguished from regular schema items so it reads as an action
+   rather than a selectable schema. */
+.sql-db-item-action {
+  color: var(--text-dim);
+}
+
+.sql-db-item-action .bui-select-item-icon,
+.sql-db-item-action .sql-db-item-text {
+  color: inherit;
+}
+
+/* Validation error inside the Create Schema dialog */
+.sql-schema-create-error {
+  font-size: 12px;
+  color: var(--danger, #ef4444);
+  padding: 6px 2px 0;
+}
+
+.sql-schema-create-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  min-width: 240px;
+}
+
+.sql-schema-create-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sql-schema-create-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+/* When the Settings tab is active, collapse the editor pane (row 2 stays 1fr
+   to host the settings overlay) and the resizer + results rows so only the
+   tab-bar row and the settings pane are visible. */
+.sql-panes--settings {
+  grid-template-rows: auto 1fr 0 0;
+}
+
+/* Inline Settings tab pane for the SQL playgrounds. Replaces the legacy
+   modal-only `SqlSettingsPanel` dialog when settings is opened from the
+   sidebar gear button. Spans grid rows 2-4 so it covers the editor, resizer,
+   and results areas. */
+.sql-settings-tab-pane {
+  /* Span across editor (row 2), resizer (row 3), and results (row 4) rows
+     so the settings content fills the entire content area below the tab bar. */
+  grid-row: 2 / 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  overflow: hidden;
+  min-height: 0;
+}
+.sql-settings-tab-pane .settings-tabs {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sql-settings-tab-pane .settings-panel-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+/* Limit the inner content width so labels and switches don't spread too
+   far apart on wide screens. Left-aligned with its own built-in padding. */
+.sql-settings-tab-pane .settings-body,
+.sql-settings-tab-pane .settings-actions {
+  max-width: 720px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Mobile / responsive layout  (≤ 768px)
+   ───────────────────────────────────────────────────────────────────────
+   The desktop UI is a 3-pane IDE (schema rail | editor | results) inside a
+   fixed-width grid. On a phone that renders as an unusable thin strip with
+   the 270px rail eating ~70% of the screen and the header overflowing
+   horizontally. Below the mobile breakpoint we collapse to a single
+   full-width surface at a time, switched from a bottom tab bar that the
+   shared `SqlPlaygroundShell` renders (Schema / Editor / Results). The
+   shell sets `data-mobile-pane` on `.playground-root`; all of the
+   show/hide logic lives here so the three 5k-line playground bodies stay
+   untouched. None of these rules fire on desktop.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Bottom tab bar, rendered always, shown only on mobile (below). */
+.sql-mobile-tabs {
+  display: none;
+}
+/* The full-screen Settings tab replaces the editor/results split, so its
+   bottom Schema / Editor / Results pane switcher doesn't apply, hide it
+   while Settings is open. Higher specificity than the mobile rule below,
+   so it wins inside the media query too. */
+.playground-root[data-settings-active] .sql-mobile-tabs {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* ── Header: keep brand + switcher + workspace pill inside the viewport.
+     The full action set is already `.desktop-only`; here we drop the brand
+     wordmark (the logo glyph + playground switcher carry the identity) and
+     cap the workspace pill so the row never forces a horizontal scroll. ── */
+  .playground-app {
+    grid-template-rows: 44px minmax(0, 1fr) auto;
+  }
+  .playground-header {
+    gap: 8px;
+    padding: 0 10px;
+    overflow: hidden;
+  }
+  .playground-header .workspace-badge,
+  .playground-header .workspace-save-btn {
+    /* Hidden on mobile, the workspace lives in the hamburger drawer.
+       Higher specificity than playground.css's `.workspace-badge` hide,
+       so this is what actually drops it on the SQL playgrounds. */
+    display: none;
+  }
+
+  /* The database selector moves into the hamburger drawer on mobile, so
+     drop it from the Schema-tab sidebar (the schema selector stays). */
+  .sql-db-selector-wrap {
+    display: none;
+  }
+
+  /* ── Collapse the 3-column shell to one full-width column. The sidebar
+     and both drag handles leave the flow; the bottom tab bar decides which
+     surface is on screen. ── */
+  .sql-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr);
+    position: relative;
+  }
+  .sql-sidebar-resizer,
+  .sql-resizer {
+    display: none !important;
+  }
+
+  /* Sidebar becomes the full-screen "Schema" surface rather than a rail. */
+  .sql-sidebar {
+    display: none;
+  }
+  .playground-root[data-mobile-pane="schema"] .sql-sidebar {
+    display: flex;
+    grid-column: 1;
+    grid-row: 1;
+    border-right: none;
+  }
+  .playground-root[data-mobile-pane="schema"] .sql-panes {
+    display: none;
+  }
+
+  /* Editor / Results: a single full-height pane for a *normal* query tab.
+     Special tabs (view-data / er-diagram / settings / query-history) carry a
+     `sql-panes--…` modifier and keep their existing desktop takeover layout
+, the `:not([class*="--"])` guard leaves those untouched. The query-tab
+     strip (grid row 1) stays visible in both modes for context. ── */
+  .sql-panes:not([class*="--"]) {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .playground-root[data-mobile-pane="editor"]
+    .sql-panes:not([class*="--"])
+    .sql-results-pane {
+    display: none;
+  }
+  .playground-root[data-mobile-pane="results"]
+    .sql-panes:not([class*="--"])
+    .sql-editor-pane {
+    display: none;
+  }
+  /* The visible pane occupies the single 1fr track (overrides the explicit
+     grid-row:4 the results pane carries for the desktop split). */
+  .playground-root[data-mobile-pane="results"]
+    .sql-panes:not([class*="--"])
+    .sql-results-pane {
+    grid-row: 2;
+  }
+
+  /* Wide result tables scroll inside their own pane, never the page. */
+  .sql-results-pane,
+  .sql-results-body {
+    max-width: 100%;
+  }
+
+  /* ── Bottom tab bar ── */
+  .sql-mobile-tabs {
+    display: flex;
+    align-items: stretch;
+    background: var(--bg2);
+    border-top: 1px solid var(--border);
+    /* Clear the iOS home indicator. */
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    z-index: 20;
+  }
+  .sql-mobile-tab {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 52px;
+    background: transparent;
+    border: none;
+    border-top: 2px solid transparent;
+    color: var(--text-dim);
+    font-family: var(--font-ui);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition:
+      color 0.12s ease,
+      border-color 0.12s ease,
+      background 0.12s ease;
+  }
+  .sql-mobile-tab:active {
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+  }
+  .sql-mobile-tab.active {
+    color: var(--primary);
+    border-top-color: var(--primary);
+  }
+  .sql-mobile-tab.disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+  .sql-mobile-tab.disabled:active {
+    background: transparent;
+  }
+  .sql-mobile-tab span {
+    line-height: 1;
+  }
+}
+
+/* ─── Create Index / Create View dialogs ───
+   Compact centered modals (reuse the global `.confirm-popup` shell) that
+   the schema tree's INDEXES / VIEWS "+" affordances open. Shared by all
+   three SQL playgrounds. */
+.sql-create-popup {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(86vh, 760px);
+  gap: 0;
+  padding: 0;
+}
+
+.sql-create-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+}
+
+.sql-create-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 18px 4px;
+  overflow: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-create-empty {
+  padding: 0 18px 8px;
+}
+
+.sql-create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sql-create-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sql-create-label-hint {
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.sql-create-input,
+.sql-create-select,
+.sql-create-textarea {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  outline: none;
+  width: 100%;
+}
+
+.sql-create-textarea {
+  resize: vertical;
+  line-height: 1.5;
+  min-height: 92px;
+}
+
+.sql-create-input:focus,
+.sql-create-select:focus,
+.sql-create-textarea:focus {
+  border-color: var(--primary);
+}
+
+.sql-create-cols {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-height: 168px;
+  overflow: auto;
+  background: var(--bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-create-col {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+
+.sql-create-col:last-child {
+  border-bottom: 0;
+}
+
+.sql-create-col:hover {
+  background: var(--bg3);
+}
+
+.sql-create-col-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql-create-col-order {
+  flex-shrink: 0;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  color: white;
+  background: var(--primary);
+  min-width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+}
+
+.sql-create-cols-status,
+.sql-create-error {
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 8px 2px;
+}
+
+.sql-create-error {
+  color: var(--red, #e5534b);
+}
+
+.sql-create-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+
+.sql-create-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.sql-create-hint {
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.5;
+  margin: -4px 0 0;
+}
+
+.sql-create-hint code,
+.sql-create-preview {
+  font-family: var(--font-mono);
+}
+
+.sql-create-preview {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 9px 10px;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-create-popup .confirm-actions {
+  margin-top: 0;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* ─── Explain / query-plan modal ───
+   Read-only plan viewer (reuses the global `.confirm-popup` shell + the
+   create-dialog header). Shared by all three SQL playgrounds. */
+.sql-explain-popup {
+  width: min(760px, calc(100vw - 32px));
+  max-height: min(80vh, 640px);
+  gap: 0;
+  padding: 0;
+}
+
+.sql-explain-subtitle {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  margin: 0;
+  padding: 0 18px 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* EXPLAIN modifiers (Postgres). Re-runs the plan on change. */
+.sql-explain-options {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 0 18px 10px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sql-explain-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sql-explain-option input {
+  cursor: pointer;
+  margin: 0;
+}
+
+.sql-explain-options-note {
+  color: var(--ds-orange-700, #a35200);
+}
+
+.sql-explain-plan {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  /* Tighter than the dialogs' usual 1.5: DuckDB draws its plan as a tree of
+     boxes, and the taller the line box the bigger the gap between one row's
+     `|` and the next, which turns the sides of every node into a dashed
+     line. Still comfortable for the flat text plans SQLite and Postgres
+     return. */
+  line-height: 1.25;
+  color: var(--text);
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 12px 18px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre;
+  flex: 1;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.sql-explain-popup .confirm-actions {
+  margin: 0;
+  padding: 12px 18px 16px;
+}
+
+/* ─── Structure drawers: live SQL preview ─────────────────────────── */
+.sql-modify-preview {
+  margin-top: 16px;
+}
+
+.sql-modify-preview-label {
+  margin-bottom: 6px;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   Visual pass over the three SQL playgrounds.
+
+   Everything below adjusts something that already existed; it is kept
+   in one block so the intent of each change can be read next to the
+   others, and because several of them only make sense together (the
+   docked toolbar, the editor actions that move into it, the hairline
+   splitter above it). This stylesheet is loaded by the SQL playgrounds
+   alone, so nothing here reaches the other languages' playgrounds.
+   ════════════════════════════════════════════════════════════════════ */
+
+/* ─── Splitters ───
+   Both resizers were 6px bars of solid border colour, the heaviest lines
+   on the page, drawn around the two things the reader came for. They are
+   now a hairline with the same 6px grab area, and tint on hover and while
+   dragging so the handle is still easy to find. */
+.sql-sidebar-resizer,
+/* The handle's grid track is 1px, the rule itself (see `.sql-panes`), and
+   its 7px grab area straddles it: 3px over the toolbar above, 3px over the
+   results below, lifted over both by the z-index. A 6px track with the rule
+   drawn across its middle left 3px of bare background under the toolbar,
+   so the bar's Run button sat further from its bottom edge than its top,
+   and a 2px strip between the rule and the result grid's header. */
+.sql-resizer {
+  background: transparent;
+  position: relative;
+  z-index: 1;
+  height: 7px;
+  margin: -3px 0;
+}
+
+.sql-resizer::before,
+.sql-sidebar-resizer::before {
+  content: "";
+  position: absolute;
+  background: var(--border);
+  transition: background 120ms ease;
+}
+
+.sql-resizer::before {
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 1px;
+}
+
+/* The sidebar already draws its own right border, so this handle owns no
+   width in the layout: its grid track is 0 (see `.sql-shell`) and its 6px
+   grab area straddles that border, half over the sidebar and half over the
+   panes. A 6px track left a strip of bare background between the border
+   and the panes, which the tab strip's, toolbar's and result grid's rules
+   all stopped short of. */
+.sql-sidebar-resizer {
+  justify-self: start;
+  width: 6px;
+  margin-left: -3px;
+  z-index: 3;
+}
+
+.sql-sidebar-resizer::before {
+  display: none;
+}
+
+.sql-resizer:hover,
+.sql-resizer.dragging,
+.sql-sidebar-resizer:hover,
+.sql-sidebar-resizer.dragging {
+  background: color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.sql-resizer:hover::before,
+.sql-resizer.dragging::before {
+  background: var(--primary);
+}
+
+/* ─── Editor toolbar, docked ───
+   Run and Explain floated over the bottom-right of the editor and the
+   format/history buttons over its top-right, so both could sit on top of
+   the query being written. They now share a slim bar under the editor. */
+.sql-editor-pane > .sql-toolbar {
+  position: static;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  gap: 8px;
+  min-height: 41px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg);
+  overflow: visible;
+}
+
+.sql-editor-pane > .sql-toolbar .sql-toolbar-shortcuts,
+.sql-editor-pane > .sql-toolbar .sql-toolbar-actions {
+  position: static;
+  padding: 0;
+  background: transparent;
+  backdrop-filter: none;
+  border-radius: 0;
+}
+
+/* Run's variants stood 26px tall beside the 28px Stop button. */
+.sql-toolbar .run-btn,
+.sql-toolbar .run-btn-split,
+.sql-toolbar .run-btn-split-main,
+.sql-toolbar .run-btn-split-chevron {
+  height: 28px;
+}
+
+/* Run's play glyph a step under the 10px the shared `.run-btn` gives it
+   (`size={9}` in SqlEditorToolbar). The spinner is left at its own size. */
+.sql-toolbar .run-btn svg:not(.run-btn-spinner),
+.sql-toolbar .run-btn-split-main svg:not(.run-btn-spinner) {
+  width: 9px;
+  height: 9px;
+}
+
+/* Stop, shown beside Run once a query has run a while. No border or fill:
+   the red label and stop-circle icon carry it, and a red tint marks hover. */
+.sql-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  height: 28px;
+  padding: 0 8px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--red);
+  background: transparent;
+  border: none;
+  /* The same corner as Run beside it (`.run-btn` in playground.css), for
+     the hover tint. */
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+/* The brand 500 is ~3:1 on a light theme's near-white, enough for the icon
+   but not for 12px text, so the label takes the AA ink. */
+html[data-playground-theme="light"] .sql-stop-btn {
+  color: var(--ds-red-ink);
+}
+
+.sql-stop-btn:hover {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+
+/* lucide's `CircleStop`: an outlined circle around a solid square, both in
+   the brand red whatever the label's shade. */
+.sql-stop-btn svg {
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--red);
+}
+
+.sql-stop-btn svg rect {
+  fill: var(--red);
+  stroke: none;
+}
+
+/* ─── Sidebar ───
+   Section labels rendered at the browser's default button size (13.33px),
+   larger than the 12px items under them. As quiet captions they head the
+   lists instead of competing with them. */
+.sql-tree-section-toggle {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Tables, views, indexes and triggers all took the editor theme's purple
+   accent, a hue used nowhere else on the page. The brand blue ties the tree
+   to the Run button and leaves purple for syntax. */
+.sql-tree-item svg:not(.lucide-chevron-right):not(.lucide-chevron-down),
+.sql-ctx-menu .ctx-name-icon,
+.sql-modify-table-name-icon {
+  color: var(--ds-blue-400);
+}
+
+html[data-playground-theme="light"]
+  .sql-tree-item
+  svg:not(.lucide-chevron-right):not(.lucide-chevron-down),
+html[data-playground-theme="light"] .sql-ctx-menu .ctx-name-icon,
+html[data-playground-theme="light"] .sql-modify-table-name-icon {
+  color: var(--ds-blue-600);
+}
+
+/* The row's "more actions" button only needs to be seen when the row is
+   being pointed at or tabbed to; on touch there is no hover, so it stays. */
+@media (hover: hover) {
+  .sql-tree-item-row:not(:hover):not(:focus-within) .sql-tree-entity-more-btn {
+    opacity: 0;
+  }
+}
+
+/* ─── Tabs ───
+   Every tab showed its close button all the time; on a row of five that is
+   five × marks competing with five names. */
+@media (hover: hover) {
+  .sql-tabbar
+    .playground-tab:not(.active):not(:hover):not(:focus-within)
+    .playground-tab-close {
+    opacity: 0;
+  }
+}
+
+/* ─── Popups ───
+   `0 8px 32px #0008` is a 53% black shadow: right on the near-black theme,
+   heavy as a smear on white. */
+:root {
+  --sql-popup-shadow: 0 8px 32px #0008;
+}
+
+html[data-playground-theme="light"] {
+  --sql-popup-shadow: 0 8px 24px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+html[data-playground-theme="light"] .bui-popup,
+html[data-playground-theme="light"] .bui-select-popup {
+  box-shadow:
+    0 8px 24px rgb(0 0 0 / 0.12),
+    0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+/* Context menus owned by the SQL playgrounds. Each row was 39px tall with
+   a rule under it, so a nine-item menu read as a table; destructive
+   actions looked like every other. */
+.bui-popup.sql-ctx-menu {
+  padding: 4px;
+  min-width: 190px;
+}
+
+.sql-ctx-menu .example-item {
+  padding: 6px 10px;
+  border-bottom: 0;
+  border-radius: 5px;
+}
+
+.sql-ctx-menu .ctx-table-name {
+  margin: -4px -4px 4px;
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+}
+
+.sql-ctx-menu .ctx-separator {
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--border);
+}
+
+html[data-playground-theme="light"] .sql-ctx-danger .ex-title,
+html[data-playground-theme="light"] .sql-ctx-danger:hover .ex-title,
+html[data-playground-theme="light"] .sql-ctx-danger[data-highlighted] .ex-title {
+  color: var(--ds-red-ink);
+}
+
+.sql-ctx-danger[data-highlighted],
+.sql-ctx-danger:hover {
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+}
+
+/* ─── Result grid ─── */
+.sql-result-table td.sql-cell-num,
+.sql-result-table th.sql-result-th-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sql-result-table th.sql-result-th-num .sql-result-th-btn {
+  align-items: flex-end;
+}
+
+.sql-result-table th.sql-result-th-num .sql-result-th-top {
+  flex-direction: row-reverse;
+}
+
+.sql-result-table thead th {
+  background: var(--bg2);
+}
+
+/* ─── Danger buttons that outweighed the primary action beside them ─── */
+.sql-history-clear-btn,
+.sql-modify-drawer-drop.confirm-btn-danger {
+  background: transparent;
+  color: var(--red);
+  border: 1px solid color-mix(in srgb, var(--red) 55%, var(--border));
+}
+
+html[data-playground-theme="light"] .sql-history-clear-btn,
+html[data-playground-theme="light"] .sql-modify-drawer-drop.confirm-btn-danger {
+  color: var(--ds-red-ink);
+}
+
+.sql-history-clear-btn:hover,
+.sql-modify-drawer-drop.confirm-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+  color: var(--red);
+  filter: none;
+}
+
+html[data-playground-theme="light"] .sql-history-clear-btn:hover,
+html[data-playground-theme="light"]
+  .sql-modify-drawer-drop.confirm-btn-danger:hover:not(:disabled) {
+  color: var(--ds-red-ink);
+}
+
+/* ─── Structure drawers ─── */
+.sql-modify-drawer {
+  width: min(1180px, calc(100vw - 48px));
+}
+
+/* A sentence, not an identifier. */
+.sql-modify-drawer-subtitle {
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+/* `CURRENT_TIMESTAMP` did not fit the Default field. */
+.sql-modify-col-default {
+  min-width: 150px;
+}
+
+/* A flag that does not apply was drawn as a box with a diagonal stroke
+   through it, which read as a broken checkbox. A plain dimmed box says
+   "not available" without the alarm. */
+.sql-modify-flag.is-disabled .sql-modify-flag-box::after {
+  content: none;
+}
+
+.sql-modify-flag.is-disabled .sql-modify-flag-box {
+  background: var(--bg3);
+  border-style: dashed;
+}
+
+/* ─── Toasts ───
+   Bottom-centre put them on top of the grid's pagination and the "Update
+   1 cell…" button they were often announcing. */
+.toast-viewport {
+  left: auto;
+  right: 16px;
+  bottom: 56px;
+  transform: none;
+}
+
+@media (max-width: 720px) {
+  .toast-viewport {
+    right: 16px;
+    left: 16px;
+    width: auto;
+    bottom: 72px;
+  }
+}
+
+/* ─── Modals ───
+   Every dialog and side drawer sat on the grey `--bg2` surface inside a
+   1px frame, split into bands by rules under the header and over the
+   action row, with its read-only code boxed in white. They are now one
+   page-background surface (white, or the dark theme's own page colour)
+   with no frame and no rules: spacing separates the header, body and
+   actions. Borders stay only where they mark a field to type into or a
+   target to drop on, and on the structure grid, whose lines are the edges
+   of its seamless in-cell fields. */
+.confirm-popup,
+.sql-modify-drawer {
+  background: var(--bg);
+  border: 0;
+}
+
+.sql-modify-drawer-header,
+.sql-modify-drawer-footer,
+.sql-structure-drawer .sql-modify-drawer-footer,
+.sql-create-popup .confirm-actions,
+.sql-duplicate-popup .confirm-actions {
+  border-top: 0;
+  border-bottom: 0;
+  background: var(--bg);
+}
+
+/* The structure grid's header rows lose their grey band too; the rules
+   between cells still mark where each field starts. */
+.sql-modify-table thead th,
+.sql-modify-group-row th {
+  background: var(--bg);
+}
+
+/* Read-only code (a query plan, a CREATE statement, the SQL a dialog is
+   about to run) is set in the mono face, which already says what it is;
+   it no longer needs a box around it. Its padding goes with the box, so
+   it lines up with the label above it. */
+.sql-explain-plan {
+  border-top: 0;
+  border-bottom: 0;
+}
+
+.sql-ddl-code-wrap {
+  border: 0;
+  border-radius: 0;
+}
+
+.sql-create-preview {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+/* The index dialog's column checklist: rows separated by spacing alone.
+   The list reaches 9px past the body's edges so its checkboxes line up
+   with the labels while a hovered row's tint still has room around it.
+   It no longer scrolls on its own: without a frame, a 168px window cut a
+   row in half with nothing to say there was more, so a long table's
+   columns scroll with the rest of the dialog body instead. */
+.sql-create-cols {
+  margin: 0 -9px;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  border-radius: 6px;
+}
+
+.sql-create-col {
+  border-bottom: 0;
+  border-radius: 5px;
+}
+
+/* Tinted notices keep their tint and drop their outline. */
+.sql-import-warning,
+.sql-cell-modal-error {
+  border: 0;
+}
+
+/* Close buttons are bare icons, like the editor's format and history
+   buttons: no chip at rest, and hover lifts only the icon's colour. The
+   dialogs and drawers already had the bare icon and only filled on hover;
+   the Workspaces dialog and the mobile menu sheet drew a grey disc, and the
+   Settings tab's close filled on hover. */
+.settings-close,
+.settings-close:hover,
+.settings-tabs-close:hover {
+  background: transparent;
+}
+
+.settings-close:hover,
+.settings-tabs-close:hover {
+  color: var(--text);
+}
+
+/* ─── Results bar in a narrow pane ───
+   Left to itself the bar wraps wherever its items run out of room, which
+   dropped Download, then Refresh, then the page size onto a second row one at
+   a time as the pane narrowed, and squeezed the row count ("Rows 1–10 of 10")
+   to nothing before any of them went. It breaks on purpose instead, into what
+   you do to the result and where you are in it: the filter with the page size
+   and the two actions that act on the whole result, then the count with the
+   page arrows and whatever the grid is asking for (Update, Delete selected).
+
+   The condition is the pane's own width rather than the window's. A phone is
+   one way to get a narrow pane; a tablet, a small window beside the sidebar
+   and a split view are others, and a viewport breakpoint only ever caught
+   the first. 840px is where one row stops having room for a filtered count
+   ("Rows 1–50 of 130 · filtered from 260") and its timing beside everything
+   else.
+
+   It is two rows whatever the count says. The count keeps the zero basis it
+   has on the wide bar, so a longer one (a filtered result, a later page)
+   shortens to an ellipsis instead of taking the row and pushing the arrows
+   onto a third: paging and typing in the filter never change the bar's
+   height. Only Update or Delete selected arriving next to a multi-page
+   result can run out of row, and then the arrows drop below, packed to the
+   right edge so they move down but not sideways. */
+@container sql-result-pagers (max-width: 840px) {
+  .sql-result-pager {
+    row-gap: 2px;
+    justify-content: flex-end;
+  }
+
+  /* The filter takes what the three controls beside it leave, up to the cap
+     it has on the wide bar, and the whole of it is the field. */
+  .sql-result-filter {
+    order: 0;
+    flex: 1 1 auto;
+    max-width: 240px;
+  }
+
+  .sql-result-filter-input {
+    flex: 1;
+  }
+
+  /* Page size comes before Refresh in the markup, so the shared order keeps
+     it there. Its margin takes the row's spare width, which is what holds
+     the three of them to the right edge once the filter has reached its cap. */
+  .sql-result-pager-size,
+  .sql-result-refresh-btn {
+    order: 1;
+    margin-left: 0;
+  }
+
+  .sql-result-pager-size {
+    margin-left: auto;
+  }
+
+  .sql-result-export-btn {
+    order: 2;
+  }
+
+  /* The line break between the two rows. */
+  .sql-result-pager::after {
+    content: "";
+    order: 3;
+    flex-basis: 100%;
+    height: 0;
+  }
+
+  .sql-result-pager-info,
+  .sql-edit-actions,
+  .sql-result-nopk-hint,
+  .sql-result-selection-delete,
+  .sql-result-pager-controls {
+    order: 4;
+  }
+
+  /* The count starts under the filter's icon. On the wide bar it stands a
+     little further off the filter beside it, which is a row away here. It is
+     also as tall as a control, so the row is the same height when a filter
+     leaves one page and the arrows beside it go. */
+  .sql-result-pager-info,
+  .sql-result-filter + .sql-result-pager-info {
+    margin-left: 8px;
+    line-height: var(--pager-h);
+  }
+
+  .sql-result-pager-controls {
+    margin-left: 4px;
+  }
+}
+
+/* A small phone: the page size gives up its "/ page" unit so the filter's
+   placeholder still fits beside it. The select keeps its accessible name. */
+@container sql-result-pagers (max-width: 340px) {
+  .sql-result-pager-size-unit {
+    display: none;
+  }
+}

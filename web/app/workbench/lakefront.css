@@ -1,0 +1,155 @@
+/* Lakefront's layer over the copied Dataslope workbench CSS (playground.css,
+   sqlPlayground.css). Loaded only on /query, after those two files.
+
+   Dataslope defines its brand colors in brand.css and its resets and fonts in
+   globals.css, neither of which is copied; the few variables and resets the
+   workbench reads from them are given Lakefront's values here. */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(../../../site/static/fonts/inter-latin-opsz-normal.woff2) format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url(../../../site/static/fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2");
+}
+
+:root {
+  /* Lakefront's lake blue in place of Dataslope's brand blue. */
+  --ds-blue: #1a75a8;
+  --ds-blue-400: #62b6e8;
+  --ds-blue-600: #1a75a8;
+  --ds-blue-700: #155f88;
+  --ds-green: #20c621;
+  --ds-green-ink: #006f01;
+  --ds-red: #ff4f59;
+  --ds-red-ink: #ba303a;
+  --ds-yellow: #ffdd6c;
+  --ds-orange-700: #a35200;
+  --ds-gray-400: #9ca3af;
+  --ds-gray-500: #6b7280;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --lf-sun-top: #0f1e2e;
+  --lf-sun-band: #1a75a8;
+}
+html[data-playground-theme="dark"] {
+  /* --ds-blue stays the darker lake blue: it fills the Run button behind white text. */
+  --lf-sun-top: #f2f5f8;
+  --lf-sun-band: #62b6e8;
+}
+
+/* From Dataslope's globals.css. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  font-variant-ligatures: none;
+}
+
+.lakefront-mark-sky {
+  fill: var(--lf-sun-top);
+}
+.lakefront-mark-lake {
+  fill: var(--lf-sun-band);
+}
+
+/* ─── Header ─── */
+.lf-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  text-decoration: none;
+  flex: none;
+}
+.lf-brand img {
+  display: block;
+  height: 18px;
+  width: auto;
+}
+.lf-brand .lf-logo-dark {
+  display: none;
+}
+html[data-playground-theme="dark"] .lf-brand .lf-logo-light {
+  display: none;
+}
+html[data-playground-theme="dark"] .lf-brand .lf-logo-dark {
+  display: block;
+}
+.lf-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+  white-space: nowrap;
+}
+.lf-header-links {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+.lf-header-links .header-btn {
+  text-decoration: none;
+  white-space: nowrap;
+}
+.lf-header-links .header-btn + .header-btn,
+.lf-header-links > * + .header-btn {
+  border-left: 1px solid var(--border);
+}
+.lf-read-only {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .lf-read-only,
+  .lf-link-label {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .lf-title {
+    display: none;
+  }
+}
+
+/* The sidebar has no icon rail here, so its content takes the full width. */
+.lf-sidebar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.lf-sidebar-heading a {
+  color: var(--text-dim);
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 500;
+}
+.lf-sidebar-heading a:hover {
+  color: var(--text);
+}
+.lf-schema-error {
+  margin: 8px 12px;
+  font-size: 12.5px;
+  color: var(--danger);
+}
