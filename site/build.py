@@ -39,7 +39,7 @@ from markupsafe import Markup
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
-REPO = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "subwaymatch/auto-insurance-synthetic-data-test")
+REPO = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "subwaymatch/lakefront-auto-insurance-dataset")
 RELEASE = f"{REPO}/releases/download/latest"
 SAMPLES = ROOT / "samples" / "data"
 

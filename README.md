@@ -41,8 +41,8 @@ release is rebuilt automatically whenever the generator changes on `main`:
 
 | | CSV files | SQLite database | Parquet files |
 |---|---|---|---|
-| Student data | [chicago-auto-insurance-data-latest-csv.zip](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/download/latest/chicago-auto-insurance-data-latest-csv.zip) | [chicago-auto-insurance-data-latest-sqlite.zip](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/download/latest/chicago-auto-insurance-data-latest-sqlite.zip) | [chicago-auto-insurance-data-latest-parquet.zip](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/download/latest/chicago-auto-insurance-data-latest-parquet.zip) |
-| Instructor answer key | [chicago-auto-insurance-answer-key-latest-csv.zip](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/download/latest/chicago-auto-insurance-answer-key-latest-csv.zip) | [chicago-auto-insurance-answer-key-latest-sqlite.zip](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/download/latest/chicago-auto-insurance-answer-key-latest-sqlite.zip) | [chicago-auto-insurance-answer-key-latest-parquet.zip](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/download/latest/chicago-auto-insurance-answer-key-latest-parquet.zip) |
+| Student data | [chicago-auto-insurance-data-latest-csv.zip](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/download/latest/chicago-auto-insurance-data-latest-csv.zip) | [chicago-auto-insurance-data-latest-sqlite.zip](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/download/latest/chicago-auto-insurance-data-latest-sqlite.zip) | [chicago-auto-insurance-data-latest-parquet.zip](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/download/latest/chicago-auto-insurance-data-latest-parquet.zip) |
+| Instructor answer key | [chicago-auto-insurance-answer-key-latest-csv.zip](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/download/latest/chicago-auto-insurance-answer-key-latest-csv.zip) | [chicago-auto-insurance-answer-key-latest-sqlite.zip](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/download/latest/chicago-auto-insurance-answer-key-latest-sqlite.zip) | [chicago-auto-insurance-answer-key-latest-parquet.zip](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/download/latest/chicago-auto-insurance-answer-key-latest-parquet.zip) |
 
 All three formats hold the same data. The SQLite database is one file with every table, its primary and
 foreign keys declared (see "SQLite database" below); the instructor's database also holds every data
@@ -50,7 +50,7 @@ table, linked to the answer key. The Parquet release is one file per table, a qu
 CSV files and much quicker to load, with column types already set (see "Parquet files" below). Every zip also carries this README, the changelog and `docs/`; read
 [docs/limitations.md](docs/limitations.md) before drawing conclusions from the data.
 
-Versioned releases (`v1.0.0` and so on) are listed on the [releases page](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases).
+Versioned releases (`v1.0.0` and so on) are listed on the [releases page](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases).
 To look at the data without downloading it, browse [`samples/`](samples/README.md): the first 100
 rows of every table. To build the data yourself, see below.
 

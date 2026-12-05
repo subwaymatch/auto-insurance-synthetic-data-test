@@ -19,37 +19,37 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
 
 1. **2026-11-13, Starting point.** The repository is created; the aim is to replace the old dataset
    (California geography, a loss ratio near 20%, no link between driver risk and claims).
-2. **2026-11-13, [v1.0.0](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.0.0): A simulated Chicago-area book ([PR #1](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/1)).**
+2. **2026-11-13, [v1.0.0](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.0.0): A simulated Chicago-area book ([PR #1](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/1)).**
    A seeded generator built on real ZIP data, with hidden driver risk, a deliberately imperfect
    rating plan and full claim lifecycles; loss ratios by year move to about 61% to 83%.
-3. **2026-11-14, Record-level realism, household changes and industry calibration ([PR #2](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/2)).**
+3. **2026-11-14, Record-level realism, household changes and industry calibration ([PR #2](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/2)).**
    Individual records made consistent, mid-term household changes, reserve history, claim detail,
    more coverages and a quote funnel; expected loss ratios recalibrated to follow US and Illinois
    industry figures; data published as GitHub releases.
-4. **2026-11-15, Audit fixes and like-for-like calibration ([PR #3](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/3)).**
+4. **2026-11-15, Audit fixes and like-for-like calibration ([PR #3](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/3)).**
    A second review fixed coverage-limit, claim-timeline and policy-count errors, and claim rates are
    now compared with national figures on those figures' own definitions.
-5. **2026-11-16, [v1.1.0](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.0): Real vehicles, a real-data benchmark, telematics, names and a cleaner schema ([PR #4](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/4), [PR #5](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/5)).**
+5. **2026-11-16, [v1.1.0](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.0): Real vehicles, a real-data benchmark, telematics, names and a cleaner schema ([PR #4](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/4), [PR #5](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/5)).**
    The data is compared with a real insurer's portfolio; the 110 hand-picked car models become a catalog of
    every US make, model and model year, weighted by Chicago's roads, and the fleet ages to match; a telematics
    program, realistic names and a consistent table layout are added; the default book grows to 51,391
    policies, and `docs/limitations.md` collects every limit of the dataset.
-6. **2026-11-17, [v1.1.1](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.1): Fixes from an external review ([PR #6](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/6)).** An outside review's defects are fixed;
+6. **2026-11-17, [v1.1.1](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.1): Fixes from an external review ([PR #6](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/6)).** An outside review's defects are fixed;
    releases add a SQLite database; the default book becomes 43,368 policies over five full years (2022 to 2026).
-7. **2026-11-18, [v1.1.2](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.2): Decisions on what was known at the time ([PR #7](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/7)).** A third review's findings:
+7. **2026-11-18, [v1.1.2](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.2): Decisions on what was known at the time ([PR #7](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/7)).** A third review's findings:
    renewals and telematics scores are decided only on what was known on the day, and every renewal offer is
    kept.
-8. **2026-11-19, [v1.1.3](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.3): An operating company's data ([PR #8](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/8)).** A realism audit asked whether the data
+8. **2026-11-19, [v1.1.3](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.3): An operating company's data ([PR #8](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/8)).** A realism audit asked whether the data
    looks like an operating company's: discounts are filed and only roughly right, new customers and some
    agencies cost more than they are charged, staff work business days and losses follow Chicago's real days,
    records carry policy numbers, claim numbers and VINs, every premium is billed and collected and every claim
    payment has a payee, a check number and an approver. A second round added a market cycle for quotes and new
    business, customers who leave after claims, used-car values that bring physical damage premiums to Illinois'
    averages, 120 independent agencies of very unequal size, and a general ledger.
-9. **2026-11-20, [v1.1.4](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.4): The website, data dictionary fixes and American spelling ([PR #9](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/9), [PR #10](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/10)).**
+9. **2026-11-20, [v1.1.4](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.4): The website, data dictionary fixes and American spelling ([PR #9](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/9), [PR #10](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/10)).**
    A website with a data dictionary for every column; writing it found two data errors, fixed; the data and
    its documentation use American spelling.
-10. **2026-11-21, [v1.1.5](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.5): A dataset realism audit ([PR #11](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/11)).** Payees and identities that contradicted
+10. **2026-11-21, [v1.1.5](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.5): A dataset realism audit ([PR #11](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/11)).** Payees and identities that contradicted
     the record are fixed (lienholders without a loan, attorneys before retention, a later named insured on
     earlier claims), as are non-payment cancellations without a bill and a validator check that could not fail;
     the run summary records provenance. A follow-up made the tables hold records rather than totals, opened the
@@ -57,75 +57,75 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
     vehicle catalog back to 1981, made the keys system counters, set case reserves and the rating plan from what
     the company knows rather than from the truth, and added a benchmark sheet that says how far to trust each
     figure.
-11. **2026-11-21, A logo with waves ([PR #12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/12), [PR #13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/13)).** Website and brand only; no data change.
-12. **2026-11-22, [v1.1.6](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.6): Two further realism audits ([PR #14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/14)).** Records that contradicted their context are removed (driving
+11. **2026-11-21, A logo with waves ([PR #12](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/12), [PR #13](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/13)).** Website and brand only; no data change.
+12. **2026-11-22, [v1.1.6](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.6): Two further realism audits ([PR #14](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/14)).** Records that contradicted their context are removed (driving
     records after a driver left, notices after payment, lenders paid on kept wrecks, reviews after a final
     payment), a crash's costs are tied together, competitors price near the true risk, vehicles get equipment
     by model year, and the ledger closes each year-end.
-13. **2026-11-22, [v1.1.7](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.7): Follow-up checks ([PR #15](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/15)).** Rentals are paid only once the car is back, payments due to someone who
+13. **2026-11-22, [v1.1.7](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.7): Follow-up checks ([PR #15](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/15)).** Rentals are paid only once the car is back, payments due to someone who
     has died go to the estate, telematics periods are measured on the mileage driven then, renewals use the
     named insured of the offer day, and the exposure rows publish the mileage and use each period was rated on.
-14. **2026-11-24, [v1.1.8](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.8): A further audit ([PR #16](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/16)).** Subrogation recovers only what has been paid by then, a car passed to
+14. **2026-11-24, [v1.1.8](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.8): A further audit ([PR #16](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/16)).** Subrogation recovers only what has been paid by then, a car passed to
     another driver is rated on their mileage and use, and a crash can kill the insured at the wheel and the
     household's other drivers riding along, who then leave the policy as any death does.
-15. **2026-11-24, [v1.1.9](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.9): An audit of v1.1.8 ([PR #17](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/17)).** Medical providers are paid again, revised renewals are billed when they
+15. **2026-11-24, [v1.1.9](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.9): An audit of v1.1.8 ([PR #17](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/17)).** Medical providers are paid again, revised renewals are billed when they
     are rated, refunds wait for the cash, every endorsement records a change, a car written off re-rates the
     others that day, the first driver is an adult and licensed at inception, a fatal crash has a police report,
     and a crash's subrogation comes back together.
-16. **2026-11-25, [v1.1.10](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.10): An audit of v1.1.9 ([PR #18](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/18)).** A car lost in a claim is taken off once the claim is reported (backdated),
+16. **2026-11-25, [v1.1.10](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.10): An audit of v1.1.9 ([PR #18](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/18)).** A car lost in a claim is taken off once the claim is reported (backdated),
     spare cars pass to drivers without one, divorced spouses are divorced, fatal crashes have police reports,
     lapsing policies pay no later endorsement bills, nothing is confirmed or chased after a cancellation, new
     policies are placed on what was known on their quote day, and opening telematics enrollments start with a term.
-17. **2026-11-25, [v1.1.11](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.11): An audit of v1.1.10 ([PR #19](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/19)).** Original renewal offers are made from the policy as the company knew it
+17. **2026-11-25, [v1.1.11](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.11): An audit of v1.1.10 ([PR #19](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/19)).** Original renewal offers are made from the policy as the company knew it
     that day (a car written off but not yet reported is still on it), telematics rates are whole events over the
     miles driven, ages are counted in completed years so a driver changes class on the birthday, only the 2011-21
     Kias and Hyundais built without an immobiliser are in the theft wave, a void follows its check, a mid-December
     valuation leaves the year open, and an animal collision names the driver at the wheel.
-18. **2026-11-26, [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12): An audit of v1.1.11 ([PR #20](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/20)).** A renewal is written and billed as the company knew the policy and adjusted
+18. **2026-11-26, [v1.1.12](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.12): An audit of v1.1.11 ([PR #20](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/20)).** A renewal is written and billed as the company knew the policy and adjusted
     back to its start when a write-off is reported later, a cancellation backdated to a write-off no longer stops the
     offer sent before it was known, and a company non-renewal rests on one driver's record, with its reason recorded,
     and on a statutory ground for a policy in force five years or more.
 
-19. **2026-11-29, [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13): An audit of v1.1.12 ([PR #21](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/21)).** A kept wreck loses its physical damage cover at renewal only once the claim
+19. **2026-11-29, [v1.1.13](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.13): An audit of v1.1.12 ([PR #21](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/21)).** A kept wreck loses its physical damage cover at renewal only once the claim
     is reported, a renewal that took effect before a backdated last-car cancellation was known is issued, billed and
     then cancelled from its first day, one claimant number is one person on a claim, an injury is coded from its harm
     rather than from whether it pays, and the five-year rule's conviction window runs from the court date in calendar
     months.
-20. **2026-11-30, [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14): An audit of v1.1.13 ([PR #22](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/22)).** The telematics program works from the policy as the company knew it (a car
+20. **2026-11-30, [v1.1.14](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.14): An audit of v1.1.13 ([PR #22](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/22)).** The telematics program works from the policy as the company knew it (a car
     written off but not yet reported is scored, and a renewal issued before the report keeps its discount), a kept
     wreck reported before the renewal takes effect revises the renewal, a claimant killed in a crash is paid through
     their estate, a replacement arriving on a renewal date joins the telematics program, and contacts stop when a
     cancellation is on the books, not from its backdated date.
-21. **Unreleased, An audit of v1.1.14 and the limitations that could be built ([PR #23](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/23)).** Seven
+21. **Unreleased, An audit of v1.1.14 and the limitations that could be built ([PR #23](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/23)).** Seven
     audit findings fixed (first notice before a wrecked car's removal, mileage at real levels, tax and fees on a total
     loss, a premium waiver rule, payments in the order made, stale checks and unclaimed property, licensing ages),
     and 23 documented limitations built: reinstatement, coverage changes, an account that moves over the years,
     roadside assistance, two more coverages, excluded drivers, loans and lienholders, comparative fault, claim
     files, quote versions, producer and agency departures, an income statement and reinsurance. Nine new tables.
-22. **Unreleased, An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/24)).** Each
+22. **Unreleased, An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/24)).** Each
    company's books hold the terms written in it (a policy moved at a renewal had taken its past claims and cessions
    with it, leaving Prairie Path Casualty insolvent), a renewal is billed and paid on the plan chosen for it, a
    reinstated term is billed as any other and pays no lapse loss before it is reinstated, tax and fees on a total loss
    are reserved only once a replacement is shown, the renewal review counts the drivers of the offer date, crashes
    with an excluded driver are denied at the desk, declined prospects come on top of the quotes offered, and eight
    smaller fixes.
-23. **Unreleased, An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/25)).** A
+23. **Unreleased, An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/25)).** A
    lease ends when it matures (handed back, extended a few months, or bought with cash or a loan) and a car bought
    during a policy is leased only if new; a special investigation is decided on what the claim showed that day; the
    catastrophe treaty is sized on the endorsements booked as well; the bulk reserve splits premium by what each
    transaction changed; the real-data comparison reads each term's own plan and score and counts calendar years; and
    the release summary gives the drivers of the period and the policies and drivers in force at its end.
-24. **Unreleased, Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26)).**
+24. **Unreleased, Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26)).**
    Each zip holds its tables and `data_dictionary.csv`, every table and column described, and nothing else: the
    documentation, the run summary and the answer key's rating plan stay out. The release notes no longer call the
    data synthetic, and the samples are in `samples/data`.
-25. **Unreleased, An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26)).**
+25. **Unreleased, An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26)).**
    A total loss's reserve holds no replacement tax and fees before a purchase is shown, the company's review and
    the household's changes are recorded apart, an investigation closes on what was known that day (and within 180
    days), a lease buyout is owed as bought from its day, the bulk reserve's coverage split uses only what was rated
    by each booking, no notice threatens to cancel a policy that has ended, and the README figures read each row's
    own rating.
-26. **Unreleased, An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/27)).**
+26. **Unreleased, An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/27)).**
    A renewal is written and billed when it takes effect, so the books no longer reveal who will renew; reserves no
    longer know which injury claims will pay, and total losses are valued before they are settled; claims move
    between offices as they develop; the ledger carries the claims department's cost and the capital a parent puts
@@ -140,28 +140,28 @@ published files; it is given where the changelog recorded it.
 
 | Version | Date (tag) | Commit | Pull requests | Default run | Content hash |
 |---|---|---|---|---|---|
-| [v1.0.0](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.0.0) | 2026-11-13 | `7257f2f` | #1 | 30,000 policies to 2026-09-30 | - |
-| [v1.1.0](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.0) | 2026-11-16 | `ccd1d9d` | #2 to #5 | 51,391 policies to 2026-09-30 | - |
-| [v1.1.1](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.1) | 2026-11-17 | `9fe6062` | #6 | 43,368 policies to 2026-12-31 | - |
-| [v1.1.2](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.2) | 2026-11-18 | `bba5687` | #7 | 43,368 policies to 2026-12-31 | `4b5bca69599df49e` |
-| [v1.1.3](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.3) | 2026-11-19 | `b4917aa` | #8 | 43,368 policies to 2026-12-31 | `a64d95db973613fa` |
-| [v1.1.4](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.4) | 2026-11-20 | `03c2634` | #9, #10 | 43,368 policies to 2026-12-31 | `7b4b15d1dcb53b95` |
-| [v1.1.5](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.5) | 2026-11-21 | `4a13b9f` | #11 (#12 and #13 change no data) | 43,368 policies to 2026-12-31 | `963889a73f229de8` |
-| [v1.1.6](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.6) | 2026-11-22 | `c28d1cd` | #14 | 43,368 policies to 2026-12-31 | `4a1f9ef22b9bc813` |
-| [v1.1.7](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.7) | 2026-11-22 | `529956c` | #15 | 43,368 policies to 2026-12-31 | `6a360e75d7d87f3f` |
-| [v1.1.8](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.8) | 2026-11-24 | `635ea6f` | #16 | 43,368 policies to 2026-12-31 | `4a9b0599022f5117` |
-| [v1.1.9](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.9) | 2026-11-24 | `de3495e` | #17 | 43,368 policies to 2026-12-31 | `4612b99cdbc9e521` |
-| [v1.1.10](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.10) | 2026-11-25 | `7f6f4d1` | #18 | 43,368 policies to 2026-12-31 | `9774ec39a673aeea` |
-| [v1.1.11](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.11) | 2026-11-25 | `04e6659` | #19 | 43,368 policies to 2026-12-31 | `f50d197acf7a40b4` |
-| [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
-| [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
-| [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
+| [v1.0.0](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.0.0) | 2026-11-13 | `7257f2f` | #1 | 30,000 policies to 2026-09-30 | - |
+| [v1.1.0](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.0) | 2026-11-16 | `ccd1d9d` | #2 to #5 | 51,391 policies to 2026-09-30 | - |
+| [v1.1.1](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.1) | 2026-11-17 | `9fe6062` | #6 | 43,368 policies to 2026-12-31 | - |
+| [v1.1.2](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.2) | 2026-11-18 | `bba5687` | #7 | 43,368 policies to 2026-12-31 | `4b5bca69599df49e` |
+| [v1.1.3](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.3) | 2026-11-19 | `b4917aa` | #8 | 43,368 policies to 2026-12-31 | `a64d95db973613fa` |
+| [v1.1.4](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.4) | 2026-11-20 | `03c2634` | #9, #10 | 43,368 policies to 2026-12-31 | `7b4b15d1dcb53b95` |
+| [v1.1.5](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.5) | 2026-11-21 | `4a13b9f` | #11 (#12 and #13 change no data) | 43,368 policies to 2026-12-31 | `963889a73f229de8` |
+| [v1.1.6](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.6) | 2026-11-22 | `c28d1cd` | #14 | 43,368 policies to 2026-12-31 | `4a1f9ef22b9bc813` |
+| [v1.1.7](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.7) | 2026-11-22 | `529956c` | #15 | 43,368 policies to 2026-12-31 | `6a360e75d7d87f3f` |
+| [v1.1.8](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.8) | 2026-11-24 | `635ea6f` | #16 | 43,368 policies to 2026-12-31 | `4a9b0599022f5117` |
+| [v1.1.9](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.9) | 2026-11-24 | `de3495e` | #17 | 43,368 policies to 2026-12-31 | `4612b99cdbc9e521` |
+| [v1.1.10](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.10) | 2026-11-25 | `7f6f4d1` | #18 | 43,368 policies to 2026-12-31 | `9774ec39a673aeea` |
+| [v1.1.11](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.11) | 2026-11-25 | `04e6659` | #19 | 43,368 policies to 2026-12-31 | `f50d197acf7a40b4` |
+| [v1.1.12](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
+| [v1.1.13](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
+| [v1.1.14](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
 | Unreleased | | | #23, #24, #25, #26, #27 | 43,368 policies to 2026-12-31 | `3e92e80f97e88422` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
 
-## Unreleased: An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/27))
+## Unreleased: An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/27))
 
 An audit of the state after PR #26 ([docs/realism-audit-v1.1.18.md](docs/realism-audit-v1.1.18.md)) covered the
 default run and seed 101 and was wider than the last ones. Four reviews covered claims, finance and capital,
@@ -218,7 +218,7 @@ and after counts for both seeds.
 - **Validator and tests.** `validate.py` adds `integrity_audit_v1118_reserves`, `_renewals`, `_ledger`, `_claims`,
   `_vehicles` and `_transfers`. `tests/test_audit_v1118_*.py` cover the fixes.
 
-## Unreleased: An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26))
+## Unreleased: An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26))
 
 An audit of the state after PR #25 (default run and seed 101; [docs/realism-audit-v1.1.17.md](docs/realism-audit-v1.1.17.md))
 found two high issues, three medium and two lower ones, most of them a decision or figure that used something not
@@ -261,7 +261,7 @@ changes (content hash `f102a20055cd4a02`): 30,089 claims, an overall loss ratio 
 - `validate.py` adds `integrity_audit_v1117` (four checks); `tests/test_audit_v1117.py` and new tests in
   `tests/test_audit_v1116.py` and `tests/test_claim_files.py` cover the fixes and the audit's fixtures.
 
-## Unreleased: Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/26))
+## Unreleased: Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26))
 
 - **What a zip holds.** Each release zip now holds its tables and `data_dictionary.csv` and nothing else.
   `README.md`, `CHANGELOG.md` and `docs/` are no longer copied into every zip (an earlier review had asked for them
@@ -280,7 +280,7 @@ changes (content hash `f102a20055cd4a02`): 30,089 claims, an overall loss ratio 
   repository still carry its name).
 - `tests/test_release.py` packages the samples and checks each zip's files and dictionary.
 
-## Unreleased: An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/25))
+## Unreleased: An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/25))
 
 An audit of the state after PR #24 (default run and seed 101; [docs/realism-audit-v1.1.16.md](docs/realism-audit-v1.1.16.md))
 found five medium issues and one lower one, mostly in how the generator or its analysis scripts reconstruct a past
@@ -339,7 +339,7 @@ accounts and which only a benchmark.
   (earned premium by coverage group, and with it the estimates) change.
 - Every surrogate key and most figures change, as the random draws do.
 
-## Unreleased: An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/24))
+## Unreleased: An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/24))
 
 An audit of the state after PR #23 (default run and seed 101; [docs/realism-audit-v1.1.15.md](docs/realism-audit-v1.1.15.md))
 found one high, seven medium and four lower issues and some documentation drift; both books had passed every check.
@@ -414,7 +414,7 @@ before and after counts for both seeds.
 - `claim_feature.reopen_date` can now mark a total loss reopened for tax and fees, with no supplemental payment.
 - Every surrogate key and most figures change, as the random draws do.
 
-## Unreleased: An audit of v1.1.14, and the limitations that could be built ([PR #23](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/23))
+## Unreleased: An audit of v1.1.14, and the limitations that could be built ([PR #23](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/23))
 
 An audit of v1.1.14 (default run and seed 101; [docs/realism-audit-v1.1.14.md](docs/realism-audit-v1.1.14.md)) found
 seven issues and reviewed which of the documented limitations could be built. This stage fixes the seven and builds
@@ -576,7 +576,7 @@ counts for both seeds.
   sums ten coverages. A subrogation recovery on a collision feature is gross of the deductible passed on. Every
   surrogate key and most figures change, as the random draws do.
 
-## 2026-11-30, [v1.1.14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.14): An audit of v1.1.13 ([PR #22](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/22))
+## 2026-11-30, [v1.1.14](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.14): An audit of v1.1.13 ([PR #22](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/22))
 
 An audit of v1.1.13 (default run and seed 101; [docs/realism-audit-v1.1.13.md](docs/realism-audit-v1.1.13.md)) found
 five issues, all side effects of what the insurer knew and when; both books passed every check. Figures are for the
@@ -622,7 +622,7 @@ answers each finding.
   every calibration band but one: seed 7's 2023 loss ratio without catastrophes runs 1.21 times its expected (band to
   1.15) on a heavy year of bodily injury claims. The test suite has 106 tests (105 pass, and one needs `pyarrow`).
 
-## 2026-11-29, [v1.1.13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.13): An audit of v1.1.12 ([PR #21](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/21))
+## 2026-11-29, [v1.1.13](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.13): An audit of v1.1.12 ([PR #21](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/21))
 
 An audit of v1.1.12 (default run and seed 101; [docs/realism-audit-v1.1.12.md](docs/realism-audit-v1.1.12.md)) found
 five issues; both books passed every check. Figures are for the default run after these changes (content hash
@@ -675,7 +675,7 @@ five issues; both books passed every check. Figures are for the default run afte
   draws (its 2023 expected loss ratio plus catastrophes is 80.4%, against a band ending at 80.0%). The test suite has 105
   tests (104 pass, and one needs `pyarrow`).
 
-## 2026-11-26, [v1.1.12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12): An audit of v1.1.11 ([PR #20](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/20))
+## 2026-11-26, [v1.1.12](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.12): An audit of v1.1.11 ([PR #20](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/20))
 
 An audit of v1.1.11 (default run and seed 101; [docs/realism-audit-v1.1.11.md](docs/realism-audit-v1.1.11.md)) found
 three issues about what the insurer knew when it acted; both books passed every check. Figures are for the default run
@@ -717,7 +717,7 @@ finding.
   now takes the cancellation as known at the latest write-off report in the term. The test suite has 99 tests (98
   pass, and one needs `pyarrow`).
 
-## 2026-11-25, [v1.1.11](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.11): An audit of v1.1.10 ([PR #19](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/19))
+## 2026-11-25, [v1.1.11](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.11): An audit of v1.1.10 ([PR #19](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/19))
 
 An audit of v1.1.10 (default run and seed 101; [docs/realism-audit-v1.1.10.md](docs/realism-audit-v1.1.10.md))
 found eight issues that no check covered; both books passed every check. Figures are for the default run after
@@ -767,7 +767,7 @@ these changes (content hash `f50d197acf7a40b4`). `docs/review_response.md` ("Aud
   bodily injury frequency, 0.69 paid claims per 100 car-years, is again just below its tuning band's floor of 0.70
   (`docs/benchmarks.md`). The test suite has 93 tests (92 pass, and one needs `pyarrow`).
 
-## 2026-11-25, [v1.1.10](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.10): An audit of v1.1.9 ([PR #18](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/18))
+## 2026-11-25, [v1.1.10](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.10): An audit of v1.1.9 ([PR #18](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/18))
 
 An audit of v1.1.9 (default run and seed 101) found ten issues that no check covered; both books passed every
 check. Figures are for the default run after these changes (content hash `9774ec39a673aeea`).
@@ -822,7 +822,7 @@ check. Figures are for the default run after these changes (content hash `9774ec
   death of the household's only driver early in the next, and a spouse could take the policy over as a widow before
   dying the same day. The test suite has 88 tests (87 pass, and one needs `pyarrow`).
 
-## 2026-11-24, [v1.1.9](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.9): An audit of v1.1.8 ([PR #17](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/17))
+## 2026-11-24, [v1.1.9](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.9): An audit of v1.1.8 ([PR #17](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/17))
 
 An audit of v1.1.8 (default run and seed 101) found 18 record-level issues that no check covered; both books
 passed every check. Figures are for the default run after these changes (content hash `4612b99cdbc9e521`).
@@ -870,7 +870,7 @@ passed every check. Figures are for the default run after these changes (content
   on the default run and on seeds 7, 11, 23, 42 and 101 (content hashes `7aae95a615ec68b2`, `c4d294f697cf6dec`, `f509671da5a88d1f`, `7c84c721d975916a`, `edd0a9d11cbe5828`), with every calibration figure inside its band. The test suite
   has 83 tests (82 pass, and one needs `pyarrow`).
 
-## 2026-11-24, [v1.1.8](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.8): A further audit ([PR #16](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/16))
+## 2026-11-24, [v1.1.8](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.8): A further audit ([PR #16](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/16))
 
 A realism audit of v1.1.7 (default run and an independent seed, 101) found three record-level issues; both books
 passed every check. Figures are for the default run after these changes (content hash `4a9b0599022f5117`).
@@ -926,7 +926,7 @@ passed every check. Figures are for the default run after these changes (content
   `ac814ba495cca749`, `42e90cdaa2e9139a`, `8b597ae79e5f36ab`, `1a276372cec59eab`, `df2bb4217f33dc5e`), with every
   calibration figure inside its band. The test suite has 79 tests (78 pass, and one needs `pyarrow`).
 
-## 2026-11-22, [v1.1.7](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.7): Follow-up checks ([PR #15](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/15))
+## 2026-11-22, [v1.1.7](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.7): Follow-up checks ([PR #15](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/15))
 
 Independent checks of v1.1.6 found records still at odds with their timing, and a way later events could reach
 back into earlier telematics scores. The release is content hash `6a360e75d7d87f3f`. `docs/review_response.md` ("Follow-up checks") answers each finding.
@@ -962,7 +962,7 @@ back into earlier telematics scores. The release is content hash `6a360e75d7d87f
   11, 23 and 42 (content hashes `f07863e71fc8380c`, `b36c9e866dab6246`, `51021c0f161c0528`, `9bfa31600329b3cd`).
   The test suite has 75 tests (74 pass, and one needs `pyarrow`).
 
-## 2026-11-22, [v1.1.6](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.6): Fixes from two further realism audits ([PR #14](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/14))
+## 2026-11-22, [v1.1.6](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.6): Fixes from two further realism audits ([PR #14](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/14))
 
 The release is content hash `4a1f9ef22b9bc813`.
 
@@ -1031,9 +1031,9 @@ each.
   pass, and one needs `pyarrow`). The README, `docs/limitations.md`, `docs/real_data_comparison.md`,
   `docs/benchmarks.md` and the website give the new run's figures.
 
-## 2026-11-21: A logo with waves, and icons on the website ([PR #12](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/12), [PR #13](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/13))
+## 2026-11-21: A logo with waves, and icons on the website ([PR #12](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/12), [PR #13](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/13))
 
-Website and brand only: the data and its release are unchanged (still [v1.1.5](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.5)).
+Website and brand only: the data and its release are unchanged (still [v1.1.5](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.5)).
 
 - **Logo.** The sunrise o of the Lakefront wordmark gains two waves in its lower half, rising and falling in
   step with a wavy horizon, keeping the circle's outline (`brand/logo/`, built by `brand/make_logos.py`; the
@@ -1043,7 +1043,7 @@ Website and brand only: the data and its release are unchanged (still [v1.1.5](h
   arrow-right icon (`lucide-static`, ISC license), with hidden text for screen readers where the arrow carries
   meaning.
 
-## 2026-11-21, [v1.1.5](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.5): A dataset realism audit ([PR #11](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/11))
+## 2026-11-21, [v1.1.5](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.5): A dataset realism audit ([PR #11](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/11))
 
 Each subsection gives the default run after its changes; the release is content hash `963889a73f229de8`.
 
@@ -1163,7 +1163,7 @@ suggestions (A7 and A8) were taken up. `docs/review_response.md` lists them unde
   years. The test suite has 74 tests (73 pass, and one needs `pyarrow`). The README,
   `docs/limitations.md`, `docs/real_data_comparison.md` and the website give the new run's figures.
 
-## 2026-11-20, [v1.1.4](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.4): The website, fixes found writing its data dictionary, and American spelling ([PR #9](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/9), [PR #10](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/10))
+## 2026-11-20, [v1.1.4](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.4): The website, fixes found writing its data dictionary, and American spelling ([PR #9](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/9), [PR #10](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/10))
 
 ### The Lakefront website
 
@@ -1218,7 +1218,7 @@ names (`installment_number`, `check_number`, `license_state`) already did.
   hash `7b4b15d1dcb53b95`). The README, this changelog, `docs/`, the messages `validate.py` writes to the
   validation report and the real-data comparison's output use American spelling too.
 
-## 2026-11-19, [v1.1.3](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.3): A realism audit: an operating company's data ([PR #8](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/8))
+## 2026-11-19, [v1.1.3](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.3): A realism audit: an operating company's data ([PR #8](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/8))
 
 Each subsection gives the default run after its changes; the release is content hash `a64d95db973613fa`.
 
@@ -1414,7 +1414,7 @@ appointments or terminations during the extract; the ledger is monthly totals wi
 expenses, taxes, reinsurance or a reserve for unreported claims. All are in
 [docs/limitations.md](docs/limitations.md).
 
-## 2026-11-18, [v1.1.2](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.2): Renewals and telematics scores decided on what was known at the time ([PR #7](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/7))
+## 2026-11-18, [v1.1.2](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.2): Renewals and telematics scores decided on what was known at the time ([PR #7](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/7))
 
 ### Fixes from a third external review
 
@@ -1454,7 +1454,7 @@ and a controlled counterfactual.
   severity 0.87 to 1.03 times; expected loss ratios (plus catastrophes) of 79.3%, 77.6%, 67.9% and 64.7%
   for 2022 to 2025; an overall loss ratio of 66.9%; annualized retention 83.4% (was 83.3%).
 
-## 2026-11-17, [v1.1.1](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.1): Fixes from an external review, a SQLite format, 43,368 policies through 2026 ([PR #6](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/6))
+## 2026-11-17, [v1.1.1](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.1): Fixes from an external review, a SQLite format, 43,368 policies through 2026 ([PR #6](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/6))
 
 This release moves the default run to 43,368 policies to 31 December 2026 and gives that run's figures; later
 sections use that size.
@@ -1517,7 +1517,7 @@ has a new check in `validate.py` or a new test.
   keys; tests check it covers every `..._id` column. The answer key's `unreported_claim` gained an
   `unreported_claim_id` so that every table has a primary key. Releases publish `csv,sqlite` by default.
 
-## 2026-11-16, [v1.1.0](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.0): Real vehicles, a real-data benchmark, telematics, names and a cleaner schema ([PR #4](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/4), [PR #5](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/5))
+## 2026-11-16, [v1.1.0](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.0): Real vehicles, a real-data benchmark, telematics, names and a cleaner schema ([PR #4](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/4), [PR #5](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/5))
 
 Figures in this section are for the 51,391-policy default run (to 30 September 2026) unless stated otherwise.
 
@@ -1629,7 +1629,7 @@ Figures in this section are for the 51,391-policy default run (to 30 September 2
   vehicle catalog from its sources; `scripts/build_name_reference.py` rebuilds the name tables
   (`reference/surnames.csv`, `reference/first_names.csv`).
 
-## 2026-11-15: Audit fixes and like-for-like calibration ([PR #3](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/3))
+## 2026-11-15: Audit fixes and like-for-like calibration ([PR #3](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/3))
 
 A second review of the generated data raised five findings. All five were confirmed and fixed,
 three more defects turned up while fixing them, and two items were documented as limits rather
@@ -1713,15 +1713,15 @@ than built. Commit `5232739`.
 - Breaking for users of the previous release: `Vehicle Count` is renamed, `risk_fact` and
   `claim_coverage_fact` have new columns, and all values change.
 
-| Default run | Before ([PR #2](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/2)) | After |
+| Default run | Before ([PR #2](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/2)) | After |
 |---|---|---|
 | Earned premium | $128.8M ($1,050 per car-year) | $136.5M ($1,113 per car-year) |
 | Claims / coverage features (one per coverage and injured person on a claim) | 12,776 / 23,579 | 14,042 / 24,847 |
 | Expected loss ratio (answer key), 2022 to 2025 | 78.0%, 74.2%, 64.7%, 62.3% | 77.8%, 73.8%, 64.2%, 62.0% |
 
-## 2026-11-14: Record-level realism, household changes and industry calibration ([PR #2](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/2))
+## 2026-11-14: Record-level realism, household changes and industry calibration ([PR #2](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/2))
 
-This stage began with a record-level realism audit of the [PR #1](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/1) data. It fixed the audit's
+This stage began with a record-level realism audit of the [PR #1](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/1) data. It fixed the audit's
 findings, modeled what the audit had left to judgment, recalibrated loss ratios against sourced industry
 figures, filled the main gaps against how insurers actually hold their data, and moved the data out
 of the repository into releases. Overall calibration and the teaching signals were kept, and the same
@@ -1839,7 +1839,7 @@ seed still gives identical files. Commits `07718b1`, `2131252`, `145593f`, `821e
   releases. Release notes record the source commit. Older committed copies remain in the git
   history, which stays at about 150 MB.
 
-| Default run | Before ([PR #1](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/1)) | After |
+| Default run | Before ([PR #1](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/1)) | After |
 |---|---|---|
 | CSV tables | 19 | 22 (premium ledger, reserve history, quotes) |
 | Policy terms | 130,794 | 137,729 (13,747 already in force on the start date) |
@@ -1848,7 +1848,7 @@ seed still gives identical files. Commits `07718b1`, `2131252`, `145593f`, `821e
 | Earned premium | $125.5M ($1,043 per car-year) | $128.8M ($1,050 per car-year) |
 | Claims / coverage features | 10,407 / 14,356 | 12,776 / 23,579 |
 
-## 2026-11-13, [v1.0.0](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.0.0): A simulated Chicago-area book ([PR #1](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/pull/1))
+## 2026-11-13, [v1.0.0](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.0.0): A simulated Chicago-area book ([PR #1](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/1))
 
 The old dataset was replaced by a seeded simulation built on real ZIP-level data for Cook, DuPage,
 Lake, Will, Kane, McHenry and Kendall counties. Commits `030d09d` (generator) and `ff2a955` (dataset

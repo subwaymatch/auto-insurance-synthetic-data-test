@@ -34,7 +34,7 @@ import data_dictionary  # noqa: E402
 from release_formats import FORMATS, Bundle  # noqa: E402
 
 # where the documentation lives: the repository the release is built from, at the commit it was built from
-REPO_URL = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "subwaymatch/auto-insurance-synthetic-data-test")
+REPO_URL = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "subwaymatch/lakefront-auto-insurance-dataset")
 DICTIONARY = "data_dictionary.csv"
 # who an excluded driver is, for the release notes
 EXCLUDED = ("An excluded driver is a household member the policyholder has excluded from the policy by name, as Illinois "

@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -103,8 +104,8 @@ class PackageTest(unittest.TestCase):
                               "chicago-auto-insurance-data-v0-csv.zip", "release_notes.md", "validation-report-v0.txt"])
             notes = (dist / "release_notes.md").read_text()
             self.assertIn("`data_dictionary.csv`", notes)
-            # (the repository's own name, in its links, is the only place the word appears)
-            self.assertNotIn("synthetic", notes.replace("auto-insurance-synthetic-data-test", "").lower())
+            # (links are left out: they carry the repository's name, which had the word before the rename)
+            self.assertNotIn("synthetic", re.sub(r"https://github\.com/[^)\s]+", "", notes).lower())
             for z in dist.glob("*.zip"):
                 with zipfile.ZipFile(z) as f:
                     self.assertNotIn(b"synthetic", f.read("data_dictionary.csv").lower(), z.name)

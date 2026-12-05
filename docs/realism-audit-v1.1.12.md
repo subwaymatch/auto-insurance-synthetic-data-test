@@ -170,25 +170,25 @@ I ran all five SQL blocks against the published v1.1.12 answer-key database and 
 
 After the fixes, rerun both books and retain the ledger, exposure, and prior-release regression checks. For chronology, compare original transactions **before** first notice with the corrected transactions **after** first notice. A balanced final ledger can coexist with an incorrectly dated bill. Generated IDs will move when random draws change, so use the event sequences above as fixtures.
 
-[src]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/tree/936ac8c58011bc48cadda594c48ba8bf08819bc3
-[release]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/releases/tag/v1.1.12
+[src]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/tree/936ac8c58011bc48cadda594c48ba8bf08819bc3
+[release]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.12
 [real]: https://doi.org/10.17632/5cxyb5fp4f.2
 [il]: https://www.ilga.gov/documents/legislation/ilcs/documents/021500050K143.19.1.htm
-[prior]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/docs/realism-audit-v1.1.11.md
-[response]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/docs/review_response.md
-[validator]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/validate.py#L1604
-[compare]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/scripts/compare_real_data.py
-[bench]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/docs/benchmarks.md
-[comparison]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/docs/real_data_comparison.md
-[retained]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L749
-[changes]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L2017
-[issuance]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L485
-[outcomes]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L1427
-[claimant]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/site/dictionary/claims_finance.toml#L38
-[bi]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/truth.py#L629
-[med]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/truth.py#L683
-[payees]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/payments.py#L286
-[injury]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/claims.py#L253
-[grounds]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L1278
-[convictions]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/tables.py#L576
-[requirements]: https://github.com/subwaymatch/auto-insurance-synthetic-data-test/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/requirements.txt
+[prior]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/docs/realism-audit-v1.1.11.md
+[response]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/docs/review_response.md
+[validator]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/validate.py#L1604
+[compare]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/scripts/compare_real_data.py
+[bench]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/docs/benchmarks.md
+[comparison]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/docs/real_data_comparison.md
+[retained]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L749
+[changes]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L2017
+[issuance]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L485
+[outcomes]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L1427
+[claimant]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/site/dictionary/claims_finance.toml#L38
+[bi]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/truth.py#L629
+[med]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/truth.py#L683
+[payees]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/payments.py#L286
+[injury]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/claims.py#L253
+[grounds]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/simulate.py#L1278
+[convictions]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/autoins/tables.py#L576
+[requirements]: https://github.com/subwaymatch/lakefront-auto-insurance-dataset/blob/936ac8c58011bc48cadda594c48ba8bf08819bc3/requirements.txt

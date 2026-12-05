@@ -8,7 +8,7 @@
  */
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "lakefront-dataset-docs",
+	"name": "lakefront-dataset",
 	"compatibility_date": "2026-12-01",
 	"main": "./workers/app.ts",
 	"observability": {
