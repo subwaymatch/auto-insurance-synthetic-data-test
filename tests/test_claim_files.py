@@ -256,7 +256,7 @@ class InvestigationTest(unittest.TestCase):
         is_open = np.full(n, not all(closed))
         return claim_files.siu_files(replace(C.Config(), seed=seed), calendar(valuation), emp, claims, f, is_open, close)
 
-    def test_an_investigator_at_work_who_stays(self) -> None:
+    def test_an_investigator_at_work_that_day_and_a_handover(self) -> None:
         # one investigator left on day 300; the other was hired on day 250 and is still there
         emp, _ = staff([(0, 3, "SIU Investigator", -900, 300), (1, 3, "SIU Investigator", 250, -1), (2, 0, "Claims Manager", -900, -1)])
         cal = calendar(3000)
@@ -267,12 +267,24 @@ class InvestigationTest(unittest.TestCase):
         self.assertTrue((s.outcome == "No Fraud Found").all())            # the claim paid on its only feature
         first, second = s.emp == 0, s.emp == 1
         self.assertTrue((first | second).all() and first.any() and second.any())
-        self.assertTrue((s.closed[first] < 300).all())                    # closed before its investigator left
-        self.assertTrue((s.day[second] >= 250).all())
-        self.assertTrue((s.emp[s.day < 250] == 0).all())                  # the only one at work then
-        both = (s.day >= 250) & (s.closed < 290)
-        self.assertGreater(first[both].sum(), 0)                          # either may take a file both could finish
-        self.assertGreater(second[both].sum(), 0)
+        self.assertTrue((s.closed[first] < 300).all())                    # held when it closed by someone still there
+        last = int(cal.prev_business(299))                                # the first one's last working day
+        self.assertTrue(((s.day[second] >= 250) | (s.closed[second] > last)).all())   # hired, or handed the file
+        self.assertTrue((s.emp[(s.day < 250) & (s.closed <= last)] == 0).all())      # the only one at work then
+        self.assertTrue((s.emp[s.closed > last] == 1).all())
+        # the choice on the referral day knows neither when the file will close nor when its investigator will
+        # leave: with both at work, the same draw picks the same one for a file closing tomorrow or in a year, and
+        # a file the leaver took that is still open on their last working day passes to the other
+        holder = lambda day, until, u: claim_files._siu_holder(cal, emp, day, until, u, np.full(3, 0.5), 10 ** 9)
+        day = int(cal.next_business(255))
+        soon, late = [holder(day, day + 3, u) for u in np.linspace(0, 0.99, 20)], [holder(day, 2000, u) for u in np.linspace(0, 0.99, 20)]
+        self.assertEqual(set(soon), {0, 1})
+        self.assertEqual(set(late), {1})
+        self.assertEqual([h == 0 for h in soon], [u < 0.5 for u in np.linspace(0, 0.99, 20)])
+        # the close date is the claim's, not the investigator's: no file is cut short when its holder leaves
+        alone = self.files(staff([(0, 3, "SIU Investigator", -900, -1), (2, 0, "Claims Manager", -900, -1)])[0], days,
+                           paid=(900.0,), valuation=3000)
+        self.assertEqual(alone.closed.tolist(), s.closed.tolist())
 
     def test_the_manager_covers_an_empty_unit_and_open_files_have_no_outcome(self) -> None:
         emp, _ = staff([(0, 3, "SIU Investigator", -900, 200), (0, 3, "SIU Investigator", 400, -1), (2, 0, "Claims Manager", -900, -1)])
@@ -331,8 +343,10 @@ class InvestigationTest(unittest.TestCase):
         self.assertTrue(before.loc[done, cols].reset_index(drop=True).equals(after.loc[done, cols].reset_index(drop=True)))
         self.assertTrue((before.closed[done] < 400).all())
         self.assertTrue((before.outcome[done] == "No Fraud Found").all())       # nothing stood closed unpaid by then
-        # (the first investigator leaves on day 160: a file of theirs due later is closed on their last working day)
+        # (the first investigator leaves on day 160: a file of theirs due later is handed over on their last working
+        # day to the second, hired on day 140, and closes when it would have)
         self.assertTrue((before.closed[before.emp == 0] < 160).all())
+        self.assertTrue((before.closed[before.emp == 1] >= 159).all() and (before.emp == 1).any())
 
     def test_a_file_open_at_a_cutoff_never_closes_before_it(self) -> None:
         # the audit's fixture A: a claim referred well before V1, unpaid and open at V1, whose first loss payment comes
@@ -478,8 +492,9 @@ class ClaimFilesDataTest(unittest.TestCase):
                          ["every claim with a referral date has one special investigations file, opened on that date"])
         adj = emp.loc[emp["job_title"].str.contains("Adjuster") & emp["termination_date"].isna(), "employee_id"].iloc[0]
         self.assertEqual(self.failed(siu_referral=siu.assign(investigator_employee_id=adj)),
-                         ["each file's investigator is an SIU investigator at work on the referral day and the next business day; "
-                          "the claims manager takes a file only while both SIU desks are vacant"])
+                         ["each file's investigator is an SIU investigator at work on the referral day and the next business day, "
+                          "or one it was handed to when its investigator left; the claims manager takes a file only while both "
+                          "SIU desks are vacant"])
 
         # a soft-tissue injury coded as a broken clavicle; a neck sprain put down as a knee
         soft = feat.index[feat["injury_type"] == "Soft Tissue"][0]

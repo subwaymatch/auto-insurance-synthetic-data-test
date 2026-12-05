@@ -20,7 +20,8 @@ company's own emerged experience (the Cape Cod method):
   the groups add up to the ledger's earned premium exactly.
 * Reported incurred is the loss payments and the case loss reserves dated by the month end on the group's
   claim features, before salvage and subrogation (recoveries are income when they arrive, as in the ledger) and
-  without adjustment expenses.
+  without adjustment expenses. A deductible reimbursement is left out with the subrogation recovery it comes from:
+  it is the insured's deductible passed on, never reserved and never the company's loss.
 * Percent reported comes from PERCENT_REPORTED, by the accident month's age: the development pattern the company
   is taken to have had from its years before the extract. An accident year's figure is the premium-weighted
   average of its months'.
@@ -55,6 +56,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
+from .claims import DEDUCTIBLE_REIMBURSEMENT
 from .ledger import _cents, accounting_day, company_index, unearned   # noqa: F401 (company_index: reinsurance uses it from here)
 
 # coverage group -> (the coverage codes of its claim features, the exposure premium columns it is rated in)
@@ -303,7 +305,9 @@ def earned_premium(P: Periods, T: dict) -> np.ndarray:
 
 def reported_incurred(P: Periods, T: dict) -> np.ndarray:
     """known[company, group, accident month, month]: the loss paid and the case loss reserve held, in cents, by the
-    end of each month on the group's features, for accidents of each month of the extract."""
+    end of each month on the group's features, for accidents of each month of the extract. A deductible reimbursement
+    is left out: it is the insured's deductible, passed on from a subrogation recovery that is itself left out (losses
+    here are before salvage and subrogation), never the company's loss and never reserved."""
     clm, feat = T["claim"], T["claim_feature"]
     n = P.n_months
     group_of = {code: g for g, name in enumerate(GROUPS) for code in COVERAGE_GROUPS[name][0]}
@@ -312,7 +316,8 @@ def reported_incurred(P: Periods, T: dict) -> np.ndarray:
     c = pd.DataFrame({"c": company_index(T, clm.policy_term_id), "loss": P.day(clm.loss_date)}, index=clm.claim_id.to_numpy())
     flow = np.zeros((len(companies(T)), len(GROUPS), n, n), dtype=np.int64)
     pay, res = T["claim_payment"], T["claim_reserve_transaction"]
-    for rows, dates, cents in ((pay[pay.payment_type == "Loss"], "payment_date", "amount"),
+    loss = (pay.payment_type == "Loss") & (pay.transaction_type != DEDUCTIBLE_REIMBURSEMENT)
+    for rows, dates, cents in ((pay[loss], "payment_date", "amount"),
                                (res[res.reserve_type == "Loss"], "transaction_date", "change_amount")):
         g = f.g.reindex(rows.claim_feature_id).to_numpy()
         on = c.reindex(f.claim_id.reindex(rows.claim_feature_id).to_numpy())

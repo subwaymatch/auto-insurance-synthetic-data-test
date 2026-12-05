@@ -245,11 +245,20 @@ class GeneratorTest(unittest.TestCase):
 
     def test_keys_are_system_counters_not_row_numbers(self) -> None:
         """Integer keys continue the company's counters: they start well above 1, have gaps for the rest of the
-        company's records, and rise with the day each record was created."""
-        for table, pk, created in (("policy_term", "policy_term_id", "offer_date"), ("exposure", "exposure_id", "rating_date"),
+        company's records, and rise with the day each record was created: a term the day it was issued (new
+        business when bound, on its rating date; a renewal when it takes effect), an exposure row the day it was rated
+        but no sooner than its term was issued."""
+        term = self.read("policy_term")
+        issued = term["rating_date"].where(term["business_type"] == "New", term["effective_date"])
+        term = term.assign(issued=issued)
+        ex = self.read("exposure")
+        ex = ex.assign(issued=np.maximum(ex["rating_date"].to_numpy(),
+                                         issued.set_axis(term["policy_term_id"]).reindex(ex["policy_term_id"]).to_numpy()))
+        for table, pk, created in (("policy_term", "policy_term_id", "issued"), ("exposure", "exposure_id", "issued"),
                                    ("claim", "claim_id", "report_date"), ("claim_payment", "payment_id", "payment_date"),
                                    ("billing_invoice", "invoice_id", "issue_date"), ("quote", "quote_id", "quote_date")):
-            t = self.read(table).sort_values(pk)
+            t = {"policy_term": term, "exposure": ex}.get(table)
+            t = (self.read(table) if t is None else t).sort_values(pk)
             self.assertGreater(t[pk].iloc[0], 1_000, table)
             self.assertGreater(t[pk].diff().mean(), 1.5, table)
             self.assertTrue(t[created].is_monotonic_increasing, table)
@@ -1720,9 +1729,9 @@ def _moved(notice=None, force=None):
 
 
 class PairedRenewalTest(unittest.TestCase):
-    """The audits' paired fixtures, on one book (SEED, 3,000 policies) run again with one claim's first notice moved
-    and, for the renewals, the customer's decision set. The tables are read before their keys are renumbered, so a
-    policy is 1,000,001 plus its index and a vehicle or a term 1 plus its own.
+    """The audits' paired fixtures, each on a book of its own (a seed of SEEDS, 3,000 policies) run again with one
+    claim's first notice moved and, for the renewals, the customer's decision set. The tables are read before their
+    keys are renumbered, so a policy is 1,000,001 plus its index and a vehicle or a term 1 plus its own.
 
     A retained wreck (a one-car, paid-in-full policy whose owner kept the car the company paid as a total loss before
     the renewal offer): reported before the offer, the renewal is written without physical damage cover; reported
@@ -1739,14 +1748,13 @@ class PairedRenewalTest(unittest.TestCase):
     renewal taken is written and billed as offered, its telematics discount included, whichever day after the renewal
     date the claim is reported, and its enrollment ends with the renewal."""
 
-    # the book: the first of these seeds whose 3,000 policies hold all three fixtures (each is rare, so a change to the
-    # generator's draws can leave a given seed without one)
-    SEEDS = (9, 6, 11, 12, 13, 14, 15, 16, 17, 18)
-    SEED = SEEDS[0]
+    # the books: for each fixture, the first of these seeds whose 3,000 policies hold one (each is rare, so a change to
+    # the generator's draws can leave a given seed without one)
+    SEEDS = (8, 16, 9, 6, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23)
 
     @classmethod
-    def book(cls, notice=None, force=None):
-        cfg = replace(C.Config(), n_policies=3000, seed=cls.SEED)
+    def book(cls, notice=None, force=None, seed=None):
+        cfg = replace(C.Config(), n_policies=3000, seed=seed)
         with _moved(notice, force):
             ref = refdata.load(cfg)
             pop = population.build(cfg, ref)
@@ -1757,15 +1765,18 @@ class PairedRenewalTest(unittest.TestCase):
     @staticmethod
     def fixtures(res):
         """(the retained wreck, the last-car cancellation lost before the offer, the one in the telematics program lost
-        after it), or None if the book lacks one."""
+        after it), each None if the book lacks one."""
         occ, feat, off, terms = res.occ, res.feat, res.offers, res.terms
         v, p = res.sim.st.v, res.sim.st.p
         n_veh = pd.Series(v["pol"]).value_counts()
         # the retained wreck
         kept = feat.retained.astype(bool) & feat.total.astype(bool) & feat.cvg.isin(["COLL", "COMP"])
         w = occ[occ.occ.isin(feat.occ[kept])].merge(off, left_on=["pol", "term"], right_on=["pol", "exp_term"])
+        # (paid in full on the renewal itself: the plan the household chose for that term, not its latest)
+        plan_of = terms.set_index(["pol", "s"]).pay_plan
+        renewal_plan = plan_of.reindex(pd.MultiIndex.from_arrays([w.pol, w.eff])).to_numpy()
         w = w[(w.day < w.offer_day) & (w.report_day < w.offer_day) & (w.outcome == "Renewed")
-              & (n_veh.reindex(w.pol).to_numpy() == 1) & (p["pay_plan"][w.pol] == 0)]
+              & (n_veh.reindex(w.pol).to_numpy() == 1) & (renewal_plan == 0)]
         # last-car cancellations reported between the offer and the renewal date: one lost before the offer, and one in
         # the telematics program lost after it
         c = terms[(terms.cancel_reason == "Insured Request") & (terms.cancel_known > terms.cancel_day)].drop(columns="offer_day")
@@ -1777,36 +1788,39 @@ class PairedRenewalTest(unittest.TestCase):
                                          and ((scored.pol == r.pol) & (scored.e == r.offer_day)).any()), axis=1).to_numpy() \
             if len(c) else np.zeros(0, dtype=bool)
         before, after = c[c.cancel_day <= c.offer_day], c[(c.cancel_day > c.offer_day) & in_prog]
-        return (w.iloc[0], before.iloc[0], after.iloc[0]) if len(w) and len(before) and len(after) else None
+        return tuple(x.iloc[0] if len(x) else None for x in (w, before, after))
 
     @classmethod
     def setUpClass(cls) -> None:
+        found = {}          # fixture: (seed, its row, the book's tables, its vehicles)
         for seed in cls.SEEDS:
-            cls.SEED = seed
-            res, T, cal = cls.book()
-            found = cls.fixtures(res)
-            if found is not None:
+            res, T, cal = cls.book(seed=seed)
+            for k, x in zip("wcd", cls.fixtures(res)):
+                if k not in found and x is not None:
+                    found[k] = (seed, x, T, res.sim.st.v["pol"].copy())
+            if len(found) == 3:
                 break
-        assert found is not None, "no book with a retained wreck and both last-car cancellations to move"
+        assert len(found) == 3, "no books with a retained wreck and both last-car cancellations to move"
         cls.date = lambda _, d: str(cal.start + np.timedelta64(int(d), "D"))
-        v = res.sim.st.v
-        cls.w, cls.c, cls.d = found
-        car_of = lambda pol: int(np.flatnonzero(v["pol"] == pol)[0])
-        cls.c_veh, cls.c_loss = car_of(cls.c.pol), int(cls.c.cancel_day) - 1
-        cls.d_veh, cls.d_loss = car_of(cls.d.pol), int(cls.d.cancel_day) - 1
+        (w_seed, cls.w, w_T, _), (c_seed, cls.c, c_T, c_pol), (d_seed, cls.d, _, d_pol) = found["w"], found["c"], found["d"]
+        car_of = lambda pols, pol: int(np.flatnonzero(pols == pol)[0])
+        cls.c_veh, cls.c_loss = car_of(c_pol, cls.c.pol), int(cls.c.cancel_day) - 1
+        cls.d_veh, cls.d_loss = car_of(d_pol, cls.d.pol), int(cls.d.cancel_day) - 1
         w_ = cls.w
         cls.w_notice = {"before": int(w_.report_day), "between": int((w_.offer_day + w_.eff) // 2), "after": int(w_.eff) + 40,
                         "unreported": int(cal.valuation_day) + 30}
-        cls.wreck = {"before": T}
+        cls.wreck = {"before": w_T}
         for case in ("between", "after", "unreported"):
-            cls.wreck[case] = cls.book({(int(w_.veh), int(w_.day)): cls.w_notice[case]})[1]
+            cls.wreck[case] = cls.book({(int(w_.veh), int(w_.day)): cls.w_notice[case]}, seed=w_seed)[1]
         # (each policy in runs of its own: a renewal decided differently moves the later draws of the whole book)
         take = lambda r, u: {(2 * (int(r.k) - 1), int(r.pol)): 0.999999, (2 * (int(r.k) - 1) + 1, int(r.pol)): u}
         cls.c_notice = int(cls.c.eff) + 25
         moved = {(cls.c_veh, cls.c_loss): cls.c_notice}
-        cls.last = {"control": T, "accept": cls.book(moved, take(cls.c, 0.0))[1], "decline": cls.book(moved, take(cls.c, 0.999999))[1]}
+        cls.last = {"control": c_T, "accept": cls.book(moved, take(cls.c, 0.0), seed=c_seed)[1],
+                    "decline": cls.book(moved, take(cls.c, 0.999999), seed=c_seed)[1]}
         cls.d_notice = {"sooner": int(cls.d.eff) + 20, "later": int(cls.d.eff) + 60}
-        cls.tele = {case: cls.book({(cls.d_veh, cls.d_loss): day}, take(cls.d, 0.0))[1] for case, day in cls.d_notice.items()}
+        cls.tele = {case: cls.book({(cls.d_veh, cls.d_loss): day}, take(cls.d, 0.0), seed=d_seed)[1]
+                    for case, day in cls.d_notice.items()}
 
     def renewal(self, T, pol, eff):
         t = T["policy_term"]
@@ -2016,9 +2030,10 @@ class InjuryCodingTest(unittest.TestCase):
 
 
 class UnderwritingGroundsTest(unittest.TestCase):
-    """The underwriting review is per driver, and a policy in force five years or more on the notice day is non-renewed
-    only on a ground 215 ILCS 5/143.19.1 lists (simulate.underwriting_grounds): a conviction's window runs from its
-    court date, the one the driving record shows, in calendar months back from the notice."""
+    """The underwriting review is per driver, and a policy in force five years or more by the renewal date (the term the
+    notice ends completes them) is non-renewed only on a ground 215 ILCS 5/143.19.1 lists
+    (simulate.underwriting_grounds): a conviction's window runs from its court date, the one the driving record shows,
+    in calendar months back from the notice."""
     CAL = Calendar(start=np.datetime64("2022-01-01"), valuation_day=1825, horizon=1826)
 
     def day(self, iso):
@@ -2041,12 +2056,14 @@ class UnderwritingGroundsTest(unittest.TestCase):
     minor = staticmethod(lambda d, day, conv: (d, day, "minor", conv + 5, "Speeding 15+ mph over", conv))
 
     def test_rules(self):
-        notice = self.CAL.start + np.timedelta64(1000, "D")
-        five = int((np.datetime64(f"{notice.astype('M8[Y]').astype(int) + 1970 - 5}-{str(notice)[5:]}") - self.CAL.start).astype(int))
+        # (five years are counted to the renewal date, 40 days after the notice)
+        renewal = self.CAL.start + np.timedelta64(1040, "D")
+        five = int((np.datetime64(f"{renewal.astype('M8[Y]').astype(int) + 1970 - 5}-{str(renewal)[5:]}") - self.CAL.start).astype(int))
         acc, major = self.acc, self.major
         # two drivers with one accident each: no operator has a record, so no flag
         self.assertFalse(self.review([acc(0, 700), acc(1, 800)], five + 1, n_drv=2).flag)
-        # one driver with two: flagged on a policy a day short of five years, not on its fifth anniversary
+        # one driver with two: flagged on a policy a day short of five years at the renewal, not on one whose fifth
+        # anniversary is the renewal date
         young = self.review([acc(0, 700), acc(0, 800)], five + 1)
         self.assertTrue(young.flag)
         self.assertEqual((young.drv, young.day, young.reason), (0, 800, "Two at-fault accidents in three years"))
@@ -2161,18 +2178,22 @@ class RenewalTimelineTest(unittest.TestCase):
         cls.sim = cls.res.sim
 
     def evaluate(self, off, rows=None):
-        """Evaluate the offers in `off` again, pass by pass, with each car's telematics discount from the offer day."""
+        """Evaluate the offers in `off` again, pass by pass, with each car's telematics discount from the offer day and
+        its value on the renewal date as the offer valued it."""
         out = []
         for k, g in off.groupby("k"):
             g = g.sort_values("pol")
             cars = self.res.offer_cars[self.res.offer_cars.exp_term.isin(g.exp_term)]
-            tele = np.zeros(len(self.sim.st.v["pol"]))
+            tele, worth = np.zeros(len(self.sim.st.v["pol"])), np.zeros(len(self.sim.st.v["pol"]))
             tele[cars.veh.to_numpy()] = cars.tele_disc.to_numpy()
+            # (and each car's value on the renewal date as the offer valued it: the odometer's later course reaches
+            # back no further than the offer)
+            worth[cars.veh.to_numpy()] = cars.worth.to_numpy()
             a = lambda c: g[c].to_numpy()
             # (with the first rows of renewals as written before a write-off was reported, which offers before then saw)
             every = pd.concat([self.res.rows, self.res.issued_rows], ignore_index=True)
             ev, _ = simulate.evaluate_offers(self.sim, a("pol"), a("exp_term"), a("offer_day"), a("eff"), a("since"), a("tenure"),
-                                             a("ty"), a("ni_age"), every if rows is None else rows, tele)
+                                             a("ty"), a("ni_age"), every if rows is None else rows, tele, worth)
             flag = simulate.underwriting_review(self.sim, a("pol"), a("offer_day"), a("eff"))
             out.append(pd.DataFrame({"pol": a("pol"), "exp_term": a("exp_term"), "n_veh": ev["n_veh"], "expiring": ev["expiring"],
                                      "premium": ev["premium"], "p_accept": 1 / (1 + np.exp(-ev["logit"])),
@@ -2248,8 +2269,9 @@ class RenewalTimelineTest(unittest.TestCase):
         d = pd.DataFrame({"drv": drv.drv.to_numpy()[on], "pol": dp[on]}).drop_duplicates("pol")
         d = d[(rem[d.drv] < 0) | (rem[d.drv] > o[i_of[d.pol].to_numpy()])]
         when = o[i_of[d.pol].to_numpy()]
-        # (a policy in force five years or more is not non-renewed for accidents alone: 215 ILCS 5/143.19.1)
-        mature = sim.ref.cal.age(when, sim.st.p["inception_day"][d.pol.to_numpy()]) >= simulate.MATURE_YEARS
+        # (a policy in force five years or more by the renewal date is not non-renewed for accidents alone: 215 ILCS
+        # 5/143.19.1)
+        mature = sim.ref.cal.age(eff[i_of[d.pol].to_numpy()], sim.st.p["inception_day"][d.pol.to_numpy()]) >= simulate.MATURE_YEARS
         self.assertTrue(mature.any() and (~mature).any())
         saved = (list(sim.recs.parts), sim.recs._frame)
         try:

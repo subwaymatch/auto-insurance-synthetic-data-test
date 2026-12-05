@@ -463,6 +463,9 @@ def run(cfg: C.Config, ref, pop) -> Result:
         if k > 0:
             # the customer's own changes to the account take effect with the renewal, so the term is billed, and paid
             # or not, on the plan it chose: a non-payment and the instalment missed are drawn on the new plan
+            # (what the company changes itself, priced in the offer, is applied first: not the customer's change)
+            # (a renewal issued not knowing the policy had ended is written as offered: the company's own changes too)
+            _scheduled_at_renewal(sim, renewing, s_all, rate_day)
             chosen = _chosen_terms(sim, elect)
             _account_changes(sim, elect, s_all, ty, change)
         p_nonpay = np.array([C.NONPAY_RATE[x] for x in C.PAY_PLANS])[p["pay_plan"][P]] * ty[P] \
@@ -723,6 +726,13 @@ def _as_booked(sim: Sim, T: Term, V: np.ndarray, books: pd.DataFrame = None, cho
         for k in cover:
             cover[k][on] = bc[k]
         multi[on] = rb["multi_car"].to_numpy().astype(int)
+        # what the company itself changes at the renewal, known on the rating day, made to the cover the books held as
+        # the offer priced it (evaluate_offers, _scheduled_at_renewal): gap cover ends with a contract ended by then,
+        # and a collision deductible no longer worth insuring over is stepped down on the car's value at the renewal
+        Vb, pb = V[on], pol[on]
+        cover["has_gap"][on] = cover["has_gap"][on] & ~_contract_ended(v, Vb, T.rate_day[pb])
+        cover["coll_ded_opt"][on], cover["comp_ded_opt"][on] = _stepped_down(
+            cover["has_coll"][on], cover["coll_ded_opt"][on], cover["comp_ded_opt"][on], truth.car_value(v, Vb, T.s[pb], sim.ref.cal))
     # what the company learned by the renewal: the household's own changes at it, and a kept wreck's cover dropped
     if chosen is not None:
         cars0, car0, pol0 = chosen
@@ -1668,7 +1678,8 @@ def underwriting_grounds(sim: Sim, pols: np.ndarray, offer_day: np.ndarray, eff:
     """The underwriting review on each policy's offer day (when a non-renewal notice would be mailed), driver by driver:
     a driver on the policy that day with two or more at-fault accidents, two or more major violations, or one of each,
     dated in the three years before the renewal and known by then, flags the policy. A policy in force five years or
-    more (completed years since it was first written, on the notice day) may be non-renewed only on the grounds 215
+    more (completed years since it was first written, on the renewal date: the expiring term completes them) may be
+    non-renewed only on the grounds 215
     ILCS 5/143.19.1 lists, so its driver must also have one the record shows: a DUI or leaving-the-scene conviction
     (its court date) in the 36 calendar months before the notice, a license under suspension in the 12 months before
     it (driving while suspended), or convictions for three or more moving violations in those 12 months. (The 60-day notice that lets an insurer
@@ -1707,7 +1718,8 @@ def underwriting_grounds(sim: Sim, pols: np.ndarray, offer_day: np.ndarray, eff:
     year = convicted & (k_ <= 1) & within(cv, STATUTE_MONTHS["violations"])
     g_three = year & (np.bincount(d[year], minlength=nd)[d] >= 3)
     ground = np.select([g_conv, g_susp, g_three], [0, 1, 2], -1)
-    mature = cal.age(offer_day, sim.st.p["inception_day"][pols]) >= MATURE_YEARS
+    # (in force five years by the renewal date: the term the notice ends completes the fifth year)
+    mature = cal.age(eff, sim.st.p["inception_day"][pols]) >= MATURE_YEARS
     # each incident that could carry a driver's reason: on a mature policy one giving a ground, otherwise one the
     # rule counted; the latest known one wins
     use = np.where(mature[j], (ground >= 0) & (rule[d] >= 0), in3 & (k_ >= 1) & (rule[d] >= 0))
@@ -1795,7 +1807,7 @@ def _cover_of_rows(r: pd.DataFrame) -> dict:
 
 
 def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_years, term_years, ni_age, rows: pd.DataFrame,
-                    tele_disc: np.ndarray) -> tuple[dict, pd.DataFrame]:
+                    tele_disc: np.ndarray, worth: np.ndarray | None = None) -> tuple[dict, pd.DataFrame]:
     """The renewal each policy in `pols` is offered on its offer day for the term effective `eff`, from the policy as
     it stood that day: the expiring term's exposure rows in force on the offer day (its cars, their rated drivers,
     the address and the coverage in force), the incidents known by then and the claims reported by then (since the
@@ -1806,8 +1818,10 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     Also the customer's propensity to accept it (the logit of the renewal model).
 
     rows: exposure rows holding the expiring terms' (any superset). tele_disc: each car's telematics discount
-    from the score taken on the offer day. ni_age: the named insured's age at the renewal. All other arrays are
-    aligned with pols. Returns (dict of per-policy arrays, the cars offered with their premium)."""
+    from the score taken on the offer day. worth: each car's value on the renewal date as the offer valued it (the
+    deductible worth insuring over: _stepped_down); by default valued now, as the offer is made (the odometer's later
+    course does not reach back). ni_age: the named insured's age at the renewal. All other arrays are aligned with
+    pols. Returns (dict of per-policy arrays, the cars offered with their premium and value)."""
     st, cal, p = sim.st, sim.ref.cal, sim.st.p
     m = len(pols)
     i_of = np.full(len(p["zi"]), -1)
@@ -1837,6 +1851,14 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
     salvaged = v["salvage_title"][V] & (v["salvage_known"][V] >= 0) & (v["salvage_known"][V] <= offer_day[i]) & (v["salvage_day"][V] < e_)
     for c in PHYSICAL_DAMAGE:
         cover[c] = cover[c] & ~salvaged
+    # what the company itself changes at the renewal, known on the offer day, is in the offer as it will be written
+    # (_scheduled_at_renewal): gap cover ends with a loan whose last installment came by then, or a lease bought out
+    # with cash by then; a collision deductible no longer worth insuring over is stepped down on the car's value at
+    # the renewal
+    cover["has_gap"] = cover["has_gap"] & ~_contract_ended(v, V, offer_day[i])
+    value = truth.car_value(v, V, e_, cal) if worth is None else worth[V]
+    cover["coll_ded_opt"], cover["comp_ded_opt"] = _stepped_down(cover["has_coll"], cover["coll_ded_opt"], cover["comp_ded_opt"],
+                                                                 value)
     cd = rating.codes(st, cal, V, e_, points, acc, tenure_years[i], household=house)
     lim = rating.limit_factors(st, V, cover)
     prem = rating.premium(sim.plan, cd, lim, cal.rate_level_at(e_), term_years[i])
@@ -1874,7 +1896,7 @@ def evaluate_offers(sim: Sim, pols, exp_term, offer_day, eff, since, tenure_year
              + C.STABILITY_RETENTION * p["stab"][pols] + CHANNEL_RETENTION[p["channel"][pols]] + p["agency_retention"][pols]
              # and what it can: a company dearer than the market that day loses more of its renewals
              - C.MARKET_RETENTION * market.gap(cal, offer_day))
-    cars = pd.DataFrame(dict(pol=pols[i], exp_term=exp_term[i], veh=V, tele_disc=tele_disc[V], premium=total))
+    cars = pd.DataFrame(dict(pol=pols[i], exp_term=exp_term[i], veh=V, tele_disc=tele_disc[V], worth=value, premium=total))
     return dict(n_veh=np.bincount(i, minlength=m), expiring=expiring, premium=premium, change=change,
                 prev_claims=prev_claims, logit=logit), cars
 
@@ -2171,19 +2193,24 @@ def _record_buyouts(sim: Sim, cars: np.ndarray) -> None:
 
 
 def _settle_buyouts(sim: Sim, cars: np.ndarray, day: np.ndarray) -> None:
-    """Cars leaving the policy on `day` whose lease was bought out by then: the buyout is recorded as the car leaves
-    (its latest status owned, or financed), rather than waiting for a renewal the car will not reach."""
+    """Cars leaving the policy on `day` whose lease was bought out, or whose loan had its last installment, by then:
+    the buyout or payoff is recorded as the car leaves (its latest status owned, or financed with the loan taken to
+    buy out the lease; a loan paid off takes its lienholder and gap cover with it), rather than waiting for a renewal
+    the car will not reach. Only a car leaving by the valuation date."""
     v = sim.st.v
     cars, day = np.atleast_1d(cars), np.atleast_1d(day)
     due = (v["ownership"][cars] == "Leased") & np.isin(v["lease_end"][cars], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN]) \
         & (day >= v["lease_until"][cars])
     _record_buyouts(sim, cars[due])
+    paid = cars[(v["ownership"][cars] == "Financed") & (v["loan_end"][cars] <= day) & (day <= sim.ref.cal.valuation_day)]
+    v["ownership"][paid] = "Owned"
+    v["has_gap"][paid] = False
 
 
 def _settle_at_end(sim: Sim, terms: pd.DataFrame) -> None:
-    """Cars on a policy that ended (cancelled, or not renewed) whose lease was bought out by its last day: the buyout
-    is recorded as the policy ends (the car's latest status owned, or financed), as for a car that leaves the policy
-    itself (_settle_buyouts), rather than waiting for a renewal that will not come. `terms`: every term simulated
+    """Cars on a policy that ended (cancelled, or not renewed) whose lease was bought out, or whose loan was paid off,
+    by its last day: recorded as the policy ends (the car's latest status owned, or financed), as for a car that
+    leaves the policy itself (_settle_buyouts), rather than waiting for a renewal that will not come. `terms`: every term simulated
     (pol, s, e, cancel_day, nonrenewal_reason); a policy's last day is its last term's cancellation, or that term's
     end if it was not renewed. Only a policy ended by the valuation date: one still in force then shows the lease."""
     v = sim.st.v
@@ -2651,27 +2678,70 @@ def _miles_then(sim: Sim, car, s, e) -> np.ndarray:
     return total / span
 
 
+def _contract_ended(v: dict, cars: np.ndarray, day) -> np.ndarray:
+    """Whether each car's loan had its last installment, or its lease was bought out with cash, by `day`: the lender's
+    or lessor's interest has ended, and with it the gap cover only a loan or lease needs. (A lease bought out with a
+    loan is financed by the new loan, gap cover and all.) From the contracts' own dates, not the car's ownership as
+    recorded now, so the answer for a day is the same whenever it is asked: a payoff or buyout recorded later (at a
+    renewal, or as the car or the policy leaves) does not change it. The loan columns hold the car's loan (the one it
+    was bought with, or the one taken to buy out its lease, from the buyout day: _record_buyouts), or else the
+    lease's own term, with its residual still to pay at the end (a balloon), which is not a loan."""
+    cars = np.asarray(cars)
+    loan = (v["loan_start"][cars] != truth.NO_LOAN) & (v["loan_balloon"][cars] == 0)
+    return ((loan & (v["loan_end"][cars] <= day))
+            | ((v["lease_end"][cars] == truth.LEASE_BOUGHT) & (v["lease_until"][cars] <= day)))
+
+
+def _stepped_down(has_coll, coll_opt, comp_opt, worth) -> tuple[np.ndarray, np.ndarray]:
+    """A car with collision cover that has lost value has its collision deductible stepped down to one worth insuring
+    over (population.affordable_deductible: config.MAX_DEDUCTIBLE_SHARE), and its comprehensive deductible kept no more
+    than one option above it. Returns the (collision, comprehensive) options."""
+    has_coll, coll_opt, comp_opt = np.asarray(has_coll, dtype=bool), np.asarray(coll_opt), np.asarray(comp_opt)
+    low = np.where(has_coll, population.affordable_deductible(coll_opt, worth), coll_opt)
+    return low, np.where(low < coll_opt, np.minimum(comp_opt, low + 1), comp_opt)
+
+
+def _scheduled_at_renewal(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, offer_day: np.ndarray) -> None:
+    """What the company changes itself at each renewing policy's renewal, all known on its offer day (`offer_day`, per
+    policy: the day its terms were first rated) and so priced in the offer (evaluate_offers): a loan whose last
+    installment came by then is paid off (owned, without gap cover), a lease bought out by then is recorded (owned, or
+    financed with the loan taken to buy it), and a car that has lost value has its collision deductible stepped down
+    to one worth insuring over on its value at the renewal. A payoff or buyout after the offer day is recorded at the
+    next renewal, or when the car or the policy leaves (_settle_buyouts, _settle_at_end). A car on a salvage title is
+    left to _salvage_at_renewal. A car written off by the renewal date that the company learns of only after the offer
+    day is still on its books, and on the renewal as issued (_issued_before_known): the offer priced these changes on
+    it too, so they are made to it as well."""
+    v = sim.st.v
+    vp = v["pol"]
+    wreck = np.isin(v["removal_reason"], [REMOVAL_REASONS.index("Total Loss"), REMOVAL_REASONS.index("Destroyed or Stolen")])
+    unknown = ~v["active"] & wreck & (v["removed_day"] >= 0) & (v["removed_day"] <= s_all[vp]) & (v["removal_known"] > offer_day[vp])
+    idx = np.flatnonzero((v["active"] | unknown) & renewing[vp] & ~v["salvage_title"])
+    pol = vp[idx]
+    paid_off = idx[(v["ownership"][idx] == "Financed") & (v["loan_end"][idx] <= offer_day[pol])]
+    v["ownership"][paid_off] = "Owned"
+    v["has_gap"][paid_off] = False
+    _record_buyouts(sim, idx[(v["ownership"][idx] == "Leased") & (v["lease_until"][idx] <= offer_day[pol])
+                             & np.isin(v["lease_end"][idx], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN])])
+    v["coll_ded_opt"][idx], v["comp_ded_opt"][idx] = _stepped_down(v["has_coll"][idx], v["coll_ded_opt"][idx], v["comp_ded_opt"][idx],
+                                                                   truth.car_value(v, idx, s_all[pol], sim.ref.cal))
+
+
 def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.ndarray, change: np.ndarray,
                      offer_day: np.ndarray) -> None:
-    """The customers' coverage changes at renewal: loans are paid off, older owned cars drop collision, and after a
-    large increase some customers raise their deductibles. (A car on a salvage title is not among them: it loses its
-    physical damage cover once the company knows of it, _salvage_at_renewal.) A loan's last installment or a lease's
-    buyout is recorded with the renewal only if it came by the renewal's offer day (`offer_day`, per policy: the day
-    its terms were first rated), so no row rated before it reflects it; one after is recorded at the next renewal, or
-    when the car or the policy leaves (_settle_buyouts, _settle_at_end)."""
+    """The customers' coverage changes at renewal: a few loans are paid off early (the customer's own doing: the lender's
+    interest ends, and with it gap cover), older owned cars drop collision, and after a large increase some customers
+    raise their deductibles. (A car on a salvage title is not among them: it loses its physical damage cover once the
+    company knows of it, _salvage_at_renewal.) What the company changes itself, a loan's scheduled payoff or a lease's
+    buyout by the offer day and a deductible stepped down as the car loses value, comes before them and is priced in
+    the offer (_scheduled_at_renewal); a deductible a customer raises past what the car is worth is stepped down again."""
     st, R, cal = sim.st, sim.R, sim.ref.cal
     v = st.v
     idx = np.flatnonzero(v["active"] & renewing[v["pol"]] & ~v["salvage_title"])
     pol = v["pol"][idx]
-    # a loan is paid off with its last installment (recorded at the first renewal offered on or after it), and a few are
-    # paid early; the lender's interest ends, and with it gap cover, which only a loan or lease needs
     early = R.random(len(idx)) < 1 - np.exp(-ty[pol] * C.EARLY_PAYOFF_RATE)
-    paid_off = idx[(v["ownership"][idx] == "Financed") & ((v["loan_end"][idx] <= offer_day[pol]) | early)]
+    paid_off = idx[(v["ownership"][idx] == "Financed") & early]
     v["ownership"][paid_off] = "Owned"
     v["has_gap"][paid_off] = False
-    # a lease bought out by the renewal's offer is recorded with it: owned, or financed with the loan taken to buy it
-    _record_buyouts(sim, idx[(v["ownership"][idx] == "Leased") & (v["lease_until"][idx] <= offer_day[pol])
-                             & np.isin(v["lease_end"][idx], [truth.LEASE_BOUGHT, truth.LEASE_BOUGHT_LOAN])])
     age = cal.year_frac(s_all[pol]) - v["model_year"][idx]
     h = np.interp(age, C.DROP_PD_AGE_KNOTS, C.DROP_PD_RATE)
     drop = idx[(v["ownership"][idx] == "Owned") & v["has_coll"][idx] & (R.random(len(idx)) < 1 - np.exp(-h * ty[pol]))]
@@ -2686,11 +2756,9 @@ def _renewal_changes(sim: Sim, renewing: np.ndarray, s_all: np.ndarray, ty: np.n
     up = idx[v["has_coll"][idx] & (v["coll_ded_opt"][idx] < len(C.COLL_DEDUCTIBLES) - 1) & (R.random(len(idx)) < p_up)]
     v["coll_ded_opt"][up] += 1
     v["comp_ded_opt"][up] = np.minimum(v["comp_ded_opt"][up] + 1, len(C.COMP_DEDUCTIBLES) - 1)
-    # a car that has lost value steps its deductible down to one worth insuring over (config.MAX_DEDUCTIBLE_SHARE)
-    worth = truth.car_value(v, idx, s_all[pol], cal)
-    low = population.affordable_deductible(v["coll_ded_opt"][idx], worth)
-    v["comp_ded_opt"][idx] = np.where(low < v["coll_ded_opt"][idx], np.minimum(v["comp_ded_opt"][idx], low + 1), v["comp_ded_opt"][idx])
-    v["coll_ded_opt"][idx] = low
+    # (a deductible raised past one worth insuring over is stepped down again: config.MAX_DEDUCTIBLE_SHARE)
+    v["coll_ded_opt"][idx], v["comp_ded_opt"][idx] = _stepped_down(v["has_coll"][idx], v["coll_ded_opt"][idx], v["comp_ded_opt"][idx],
+                                                                   truth.car_value(v, idx, s_all[pol], cal))
     # liability limits: some customers buy higher limits; after a large increase a few buy lower ones
     p = st.p
     pols = np.flatnonzero(renewing)
@@ -2803,7 +2871,8 @@ def _renewal_review(sim: Sim, P: np.ndarray, s_all, review_day, ty, tenure_years
     """The company's pre-renewal review of each policy in P, on its review day (review_day: 65 to 79 days before the
     renewal date s_all, config.TRANSFER_REVIEW_LEAD_DAYS) and with what it knows then: it orders the insurance score
     again, about every other year (config.SCORE_REFRESH), and reviews which of its companies the policy belongs in
-    (config.RETIER), on the drivers on the policy that day and their records known by then. A move takes effect at the
+    (config.RETIER), on the drivers on the policy that day and their records known by then. A policy the underwriting
+    review would flag for non-renewal that day (underwriting_grounds) is not moved. A move takes effect at the
     renewal. Illinois does not count a transfer between insurers of one group as a non-renewal, but the named insured
     must be told of it at least 60 days before the renewal date (215 ILCS 5/143.11b): the review runs early enough for
     a notice of transfer to go out on its day (tables._communications), and stands whatever then happens to the
@@ -2837,7 +2906,11 @@ def _renewal_review(sim: Sim, P: np.ndarray, s_all, review_day, ty, tenure_years
                              | ((tier == 2) & (score >= rt["standard_score"]) & (pts < 2)))
     down = (((tier == 0) & ((pts >= 2) | (scored & (score < rt["standard_score"]))))
             | ((tier == 1) & ((pts >= 5) | (scored & (score < rt["nonstandard_score"])))))
-    move = (up | down) & (u_tier < rt["p"])
+    # a policy the underwriting review flags for non-renewal on the review day (underwriting_grounds, on what was known
+    # then) is left where it is: whether it is renewed at all is decided with its offer, and a transfer notice is not
+    # mailed to a policy that may be non-renewed weeks later on the record the company already had
+    referred = underwriting_grounds(sim, P, review_day[P], s_all[P]).flag.to_numpy() if len(P) else np.zeros(0, dtype=bool)
+    move = (up | down) & (u_tier < rt["p"]) & ~referred
     p["tier"][P[move]] = (tier + np.where(up, -1, 1))[move]
     changed = P[pull | move]
     _record_account(sim, changed, review_day[changed], plan=False)
@@ -2892,8 +2965,8 @@ def _chosen_terms(sim: Sim, renewing: np.ndarray, cars: np.ndarray = None) -> tu
 
 def _changed_at_renewal(sim: Sim, renewing: np.ndarray, before: tuple) -> np.ndarray:
     """Which renewing policies the household changed at the renewal: another payment plan, another policy bought or
-    dropped, other limits, cover or deductibles (a loan paid off or a lease bought out ending gap cover included), or a
-    use or mileage declared then. Such a renewal is rated on the renewal date, the day the changes are made (run): the
+    dropped, other limits, cover or deductibles (a loan paid off early ending gap cover included), or a use or mileage
+    declared then. What the company changed itself, priced in the offer (_scheduled_at_renewal), is in `before`. Such a renewal is rated on the renewal date, the day the changes are made (run): the
     offer, made before them, could not price them. `before`: _chosen_terms taken before the changes."""
     cars, car0, pol0 = before
     _, car1, pol1 = _chosen_terms(sim, renewing, cars)

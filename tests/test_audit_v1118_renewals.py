@@ -23,7 +23,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import validate  # noqa: E402
-from autoins import billing, simulate  # noqa: E402
+from autoins import billing, refdata, simulate, truth  # noqa: E402
 from autoins import config as C  # noqa: E402
 from autoins.pipeline import generate  # noqa: E402
 from autoins.refdata import Calendar  # noqa: E402
@@ -73,8 +73,9 @@ class LatenessTest(unittest.TestCase):
 
 class FirstBillTest(unittest.TestCase):
     """billing._schedule: a new policy's first bill goes out when it is quoted and is due on its first day; a renewal's
-    goes out on the renewal date and is due RENEWAL_DUE_DAYS later, and a monthly renewal's next instalment is billed
-    as before, ISSUE_LEAD_DAYS ahead of the anniversary day (finding U1)."""
+    goes out on the renewal date and is due RENEWAL_DUE_DAYS later (on the bank-draft plan, that day: audit of v1.1.19,
+    finding 4), and a monthly renewal's next instalment is billed ISSUE_LEAD_DAYS ahead of the anniversary day, but not
+    before the first has fallen due (finding U1)."""
 
     def test_renewals_are_billed_from_the_renewal_date(self) -> None:
         dom = 15
@@ -91,12 +92,32 @@ class FirstBillTest(unittest.TestCase):
         self.assertEqual(first.loc[0, ["kind", "issue", "due"]].tolist(), ["Paid in Full", s[0] - 9, s[0]])
         self.assertEqual(first.loc[1, ["kind", "issue", "due"]].tolist(), ["Paid in Full", s[1], s[1] + billing.RENEWAL_DUE_DAYS])
         self.assertEqual(first.loc[2, ["kind", "issue", "due"]].tolist(), ["Down Payment", s[2] - 6, s[2]])
-        self.assertEqual(first.loc[3, ["kind", "issue", "due"]].tolist(), ["Down Payment", s[3], s[3] + billing.RENEWAL_DUE_DAYS])
+        # (a bank-draft renewal's first instalment is drafted on the renewal date: there is no post to wait for)
+        self.assertEqual(first.loc[3, ["kind", "issue", "due"]].tolist(), ["Down Payment", s[3], s[3]])
         # nothing of a renewal is billed before it starts; its second instalment is due on the next anniversary day
         ren = inv[inv.term.isin([1, 3])]
         self.assertTrue((ren.issue >= ren.term.map({1: s[1], 3: s[3]})).all())
         second = inv[(inv.term == 3) & (inv.inst == 2)].iloc[0]
         self.assertEqual((second.due, second.issue), (int(CAL.day_of(25, dom)), int(CAL.day_of(25, dom)) - billing.ISSUE_LEAD_DAYS))
+
+    def test_a_mailed_monthly_renewal_has_one_bill_out_at_a_time(self) -> None:
+        # renewals on January 30th and 31st, 2023, and on April 15th: the second instalment, due on the
+        # next anniversary day (February 28th for the first two), would be billed ISSUE_LEAD_DAYS ahead, on or before the
+        # day the first falls due; it is billed the day after instead
+        out = []
+        for dom, m in ((30, 12), (31, 12), (15, 15)):
+            s = int(CAL.day_of(m, dom))
+            pol = pd.DataFrame({"pay_plan": [2], "term_months": [12], "dom": [dom]})
+            terms = pd.DataFrame({"term": [0], "pol": [0], "s": [s], "offer_day": [s - 40], "rate_day": [s - 40],
+                                  "new_business": [False], "pay_plan": [2], "month0": [m]})
+            tx = pd.DataFrame({"term": [0], "kind": ["Renewal"], "amount": [1200.0], "day": [s], "processed": [s]})
+            _, inv, _, _, _, _ = billing._schedule(CAL, pol, terms, tx)
+            inv = inv.set_index("inst")
+            self.assertEqual(inv.loc[1, "due"], s + billing.RENEWAL_DUE_DAYS)
+            self.assertEqual(inv.loc[2, "issue"], max(inv.loc[2, "due"] - billing.ISSUE_LEAD_DAYS, inv.loc[1, "due"] + 1))
+            self.assertTrue((inv.issue.to_numpy()[1:] > inv.due.to_numpy()[:-1]).all())
+            out.append(int(inv.loc[2, "issue"] - (inv.loc[2, "due"] - billing.ISSUE_LEAD_DAYS)))
+        self.assertEqual(out, [2, 3, 1])     # held back two days, three days, and one day
 
 
 class OccasionalYouthfulTest(unittest.TestCase):
@@ -179,7 +200,12 @@ class AsBookedTest(unittest.TestCase):
     FIELDS = ("has_coll", "coll_ded_opt", "has_comp", "comp_ded_opt", "full_glass", "has_rent", "rent_opt", "has_tow",
               "has_umpd", "has_gap")
 
-    def sim(self) -> SimpleNamespace:
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cal = refdata.load(C.Config()).cal       # (valuing a car reads the used-car price index)
+        assert cls.cal.start == CAL.start
+
+    def sim(self, loan_end: int = 2_000, msrp: float = 40_000.0) -> SimpleNamespace:
         n = 3
         v = {"pol": np.zeros(n, dtype=int), "primary_drv": np.array([0, 1, 1]), "zi": np.array([7, 7, 7]),
              "reported_miles": np.array([12_000.0, 9_000.0, 6_000.0]), "use": np.array(["Commute", "Commute", "Pleasure"]),
@@ -187,12 +213,19 @@ class AsBookedTest(unittest.TestCase):
              "has_coll": np.ones(n, dtype=bool), "coll_ded_opt": np.array([1, 1, 2]), "has_comp": np.ones(n, dtype=bool),
              "comp_ded_opt": np.array([1, 1, 1]), "full_glass": np.zeros(n, dtype=bool), "has_rent": np.zeros(n, dtype=bool),
              "rent_opt": np.zeros(n, dtype=int), "has_tow": np.zeros(n, dtype=bool), "has_umpd": np.zeros(n, dtype=bool),
-             "has_gap": np.zeros(n, dtype=bool)}                       # (car 1's gap ended with its loan at the loss)
+             "has_gap": np.zeros(n, dtype=bool),                       # (car 1's gap ended with its loan at the loss)
+             # what the company itself changes at a renewal reads the contracts and the cars' value (_contract_ended,
+             # _stepped_down): car 1's loan runs past the renewal, and every car is worth a $2,000 deductible
+             "loan_start": np.array([truth.NO_LOAN, -400, truth.NO_LOAN]), "loan_balloon": np.zeros(n),
+             "loan_end": np.array([truth.NO_LOAN, loan_end, truth.NO_LOAN]), "lease_end": np.full(n, truth.LEASE_RUNNING),
+             "lease_until": np.full(n, -1), "msrp": np.full(n, msrp), "model_year": np.full(n, 2021), "condition": np.ones(n),
+             "service_day": np.full(n, -200), "odo_at": np.full(n, 10_000.0), "odo_day": np.zeros(n, dtype=int),
+             "true_miles": np.full(n, 10_000.0)}
         p = {"zi": np.array([7]), "homeowner": np.array([1]), "bi_opt": np.array([2]), "um_opt": np.array([2]),
              "med_opt": np.array([1]), "pay_plan": np.array([0]), "multi_policy": np.array([0])}
         drv = pd.DataFrame({"pol": [0, 0], "marital": ["M", "M"], "added_day": [0, 0], "removed_day": [-1, -1],
                             "dob_day": [born(self.S, 50, 0), born(self.S, 48, 0)]})
-        return SimpleNamespace(st=SimpleNamespace(v=v, p=p), pop=SimpleNamespace(drv=drv), ref=SimpleNamespace(cal=CAL))
+        return SimpleNamespace(st=SimpleNamespace(v=v, p=p), pop=SimpleNamespace(drv=drv), ref=SimpleNamespace(cal=self.cal))
 
     def books(self) -> pd.DataFrame:
         # the expiring term's rows on the rating day: both cars, car 1 on its loan's gap cover, declared at 4,500 miles
@@ -223,6 +256,20 @@ class AsBookedTest(unittest.TestCase):
         self.assertEqual(cover["has_gap"].tolist(), [False, True, False])
         self.assertEqual(house["reported_miles"].tolist(), [12_000.0, 4_500.0, 6_000.0])
         self.assertEqual(house["multi_car"].tolist(), [1, 1, 1])
+
+    def test_the_company_s_own_changes_at_the_renewal_are_made_to_the_books_cover(self) -> None:
+        # car 1's loan had its last installment before the rating day, and the cars are worth under $2,000 by the
+        # renewal: the offer priced the gap cover's end and a $500 collision deductible (_scheduled_at_renewal), so the
+        # renewal is written with them though the books held the gap cover and $1,000 deductibles
+        sim = self.sim(loan_end=self.RATED - 30, msrp=1_000.0)
+        T = SimpleNamespace(rate_day=np.array([self.RATED]), s=np.array([self.S]))
+        self.assertTrue((truth.car_value(sim.st.v, np.array([0, 1]), self.S, self.cal) < 2_000).all())
+        books = self.books().assign(coll_ded=[1_000, 1_000], comp_ded=[1_000, 1_000])
+        house, cover = simulate._as_booked(sim, T, np.array([0, 1]), books)
+        self.assertEqual(cover["has_gap"].tolist(), [False, False])
+        self.assertEqual(cover["coll_ded_opt"].tolist(), [1, 1])            # $500
+        self.assertEqual(cover["comp_ded_opt"].tolist(), [2, 2])            # $500: within one option of the collision one
+        self.assertEqual(house["reported_miles"].tolist(), [12_000.0, 4_500.0])
 
 
 class KeptWreckTest(unittest.TestCase):

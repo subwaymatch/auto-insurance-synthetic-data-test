@@ -46,6 +46,9 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     D = lambda day: pd.Series(cal.date(np.asarray(day))).dt.strftime("%Y-%m-%d").to_numpy()
     polno = lambda p: POLICY_BASE + np.asarray(p) + 1
     T, K = {}, {}
+    # a total loss is the company's finding once it has valued the car (or closed the feature, valued or not)
+    appraised = lambda fr: (np.minimum(fr.value_day.to_numpy(), fr.close_day.to_numpy()) <= V if "value_day" in fr
+                            else np.ones(len(fr), dtype=bool))
 
     # ---- geography ---------------------------------------------------------------------
     terr_l, terr_c = res.plan.terr_liab, res.plan.terr_comp
@@ -253,11 +256,12 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "engine_cylinders": mdl.cylinders.astype("Int64"), "engine_displacement_l": mdl.displacement,
         "msrp": mdl.msrp, **codes})
     vid = mdl.vehicle_id.to_numpy()[veh.model_idx]
-    # A removal is recorded as a total loss only once the company has the total-loss claim. Until then the
-    # extract shows what the insurer knows: the customer took a destroyed or stolen car off the policy.
+    # A removal is recorded as a total loss only once the company has found the car one: valued it (claims:
+    # VALUATION_BUSINESS_DAYS after the feature opens) or closed the feature. Until then the extract shows what the
+    # insurer knows: the customer took a destroyed or stolen car off the policy.
     reason_v = np.where(removed_v >= 0, veh.removal_reason.to_numpy(), 0)
     claimed = np.zeros(len(veh), dtype=bool)
-    tl = feats[feats.total.to_numpy().astype(bool) & ~feats.retained.to_numpy().astype(bool)]
+    tl = feats[feats.total.to_numpy().astype(bool) & ~feats.retained.to_numpy().astype(bool) & appraised(feats)]
     claimed[claims.set_index("claim_id").veh.reindex(tl.claim_id).to_numpy()] = True
     reason_v = np.where((reason_v == REMOVAL_REASONS.index("Total Loss")) & ~claimed,
                         REMOVAL_REASONS.index("Destroyed or Stolen"), reason_v)
@@ -354,10 +358,14 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "feature_status": np.where(f.closed, "Closed", np.where(f.reopened, "Reopened", "Open")), "open_date": D(f.open_day),
         "close_date": np.where(f.closed, D(f.status_close_day.clip(upper=V)), ""),
         "reopen_date": np.where(f.reopened, claim_date(f.reopen_day), ""),
-        "other_insurer_payment": pd.Series(f.offset.to_numpy()).where(f.um_type.to_numpy() == "Underinsured").round(2).to_numpy(),
+        # (known once the at-fault driver's insurer has tendered its limit: claims.tender_days)
+        "other_insurer_payment": pd.Series(f.offset.to_numpy()).where((f.um_type.to_numpy() == "Underinsured")
+                                                                      & (f.tender_day.to_numpy() <= V)).round(2).to_numpy(),
         "injury_type": f.injury_type, "attorney_date": np.where(f.attorney, claim_date(f.attorney_day), ""),
         "suit_date": np.where(f.litigated, claim_date(f.suit_day), ""),
-        "total_loss": YN[f.total.astype(int)], "owner_retained_salvage": YN[f.retained.astype(bool).astype(int)]})
+        # (whether the owner keeps the wreck is settled with its value: N until the car has been valued)
+        "total_loss": YN[f.total.astype(int)],
+        "owner_retained_salvage": YN[(f.retained.astype(bool).to_numpy() & appraised(f)).astype(int)]})
     cg = f.groupby("claim_id").agg(paid=("paid_loss", "sum"), reserve=("case_reserve", "sum"), recovery=("recovery", "sum"),
                                    net=("net_incurred", "sum"), expense=("paid_expense", "sum"), n=("fid", "size"),
                                    exp_reserve=("expense_reserve", "sum"),
@@ -741,7 +749,8 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     endorsement adding or returning premium pro rata to the end of the term; a cancellation returns the
     rest. Transactions are booked on a processed (accounting) date: new business when it is quoted and bound, a
     renewal on the day it takes effect, most endorsements and cancellations a few days after the change; those not
-    yet processed at the valuation date are not in the extract.
+    yet processed at the valuation date are not in the extract (though the change itself, on the policy's records
+    from the day it took effect, is: its exposure rows, its vehicles and drivers, a cancellation's date).
 
     The waiver rule (config.PREMIUM_WAIVER_UNDER): an additional or return premium under that amount on a change or a
     cancellation is waived, so the transaction writes nothing and `waived` holds the amount; `settle` (dollars by
@@ -792,10 +801,8 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     later_known = kn > endorse.day.to_numpy()
     endorse["processed"] = np.where(later_known, np.maximum(endorse.processed.to_numpy(), cal.next_business(np.where(later_known, kn, endorse.day.to_numpy()))),
                                     endorse.processed.to_numpy())
-    # (a change that took effect by the valuation date is on the books by then: its row is in the extract)
-    V_ = cal.valuation_day
-    endorse["processed"] = np.where((endorse.day.to_numpy() <= V_) & (endorse.processed.to_numpy() > V_),
-                                    np.maximum(cal.prev_business(V_), endorse.day.to_numpy()), endorse.processed.to_numpy())
+    # (a change keyed after the valuation date is not on the books by then, however long before it took effect: its
+    # row is not in the extract, as at any earlier year end a change made in late December is booked in January)
     # New business is booked when it is rated and bound, before it takes effect. A renewal is written when it takes
     # effect, as statutory accounting records written premium on the contract's effective date (SSAP No. 53): until
     # then the customer has not decided whether to take it, so nothing of a renewal is booked before its first day
@@ -805,16 +812,14 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
                           "processed": np.where(terms.new_business, terms.rate_day, terms.s)})
     c = terms[terms.cancel_day >= 0]
     # a cancellation for non-payment is booked by the billing system on the day it takes effect; the others
-    # are keyed by staff, on a business day, usually within days (backdated to the day it took effect), and by
-    # the valuation date for one that took effect by then (the extract shows only cancellations on the books)
+    # are keyed by staff, on a business day, usually within days (backdated to the day it took effect). The extract
+    # shows only cancellations on the books: one keyed after the valuation date is not in the premium ledger yet
     late = np.minimum(np.floor(R.exponential(2.0, len(c))), C.CANCEL_KEYING_MAX_DAYS).astype(int)
     keyed = cal.spread_business(c.cancel_day.to_numpy() + late, R.random(len(c)))
     # (a policy cancelled because its last car was written off is cancelled once the claim is reported, backdated)
     if "cancel_known" in c:
         ck = c.cancel_known.to_numpy().astype(np.int64)
         keyed = np.where(ck > c.cancel_day.to_numpy(), np.maximum(keyed, cal.next_business(np.maximum(ck, c.cancel_day.to_numpy()))), keyed)
-    V_ = cal.valuation_day
-    keyed = np.where((c.cancel_day.to_numpy() <= V_) & (keyed > V_), np.maximum(cal.prev_business(V_), c.cancel_day.to_numpy()), keyed)
     cancel = pd.DataFrame({"term": c.term, "day": c.cancel_day, "amount": -c.returned, "reason": c.cancel_reason,
                            "kind": "Cancellation",
                            "processed": np.where(c.cancel_reason == "Non-Payment", c.cancel_day, keyed)})

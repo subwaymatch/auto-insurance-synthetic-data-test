@@ -16,7 +16,9 @@ end), so a reader can rebuild each figure:
     flat annual premium. The retention and limit are set each year from the premium in force when the treaty
     incepts (round figures, as treaties are written), so they grow with the book and only its largest storms
     reach the layer. The quota share comes first: the non-standard company's losses count toward an event
-    net of what it cedes.
+    net of what it cedes. The companies share the treaty's premium by what it protects: their physical damage
+    premium in force when it incepts (every catastrophe loss here is storm damage to cars), the non-standard
+    company's net of its quota share (CAT_EXPOSED_GROUP).
 
 * reinsurance_cession: the account of each month, company and treaty: premium ceded, ceding commission, the
   reinsurer's share of the reserves outstanding at the month end (case reserves, and for the quota share the
@@ -55,6 +57,7 @@ QUOTA_SHARE_COMMISSION = 0.25       # ceding commission, on ceded premium: about
 CAT_RETENTION_SHARE = 0.025
 CAT_LIMIT_SHARE = 0.10              # the layer above the retention: four times the retention
 CAT_RATE_ON_LINE = 0.10             # annual premium as a share of the limit
+CAT_EXPOSED_GROUP = "Physical Damage"   # the premium the treaty's cost is shared by (net of the inuring quota share)
 TERM_FIGURES = 2                    # retention and limit are rounded to this many significant figures
 SETTLEMENT_DAY = 15                 # a month's account is settled on this day of the next month, or the next business
                                     # day (ASSUMED: monthly accounts, as the ledger pays commissions)
@@ -109,13 +112,14 @@ def cancelled_by(tx: pd.DataFrame, booked: np.ndarray, d: int) -> np.ndarray:
     return np.isfinite(cancel) & (back < cancel)
 
 
-def in_force_premium(P: Periods, T: dict, days) -> np.ndarray:
+def in_force_premium(P: Periods, T: dict, days, group: str = None) -> np.ndarray:
     """[day, company]: the annual premium, in cents, of the terms in force at the end of each of `days` as the books
     stood then, at the rates then booked: each term's new business or renewal premium and every endorsement booked on
     it by then, at its full-term rate (an endorsement writes its change only for what is left of the term: its premium
     times the term's days over the days left from its effective date), annualized (12 / the policy's term months);
     the terms booked and not expired, less those then standing cancelled (cancelled_by: a reinstated term counts
-    again)."""
+    again). With `group`, only the premium on that coverage group (reserving.coverage_legs: as each transaction
+    was booked)."""
     tx, pol = T["premium_transaction"], T["policy"]
     eff = P.day(tx.effective_date)
     booked = accounting_day(eff, P.day(tx.processed_date))
@@ -126,7 +130,8 @@ def in_force_premium(P: Periods, T: dict, days) -> np.ndarray:
     months = pd.Series(pol.term_months.to_numpy(), index=pol.policy_id.to_numpy()).reindex(tx.policy_id).to_numpy()
     first, change = np.isin(kind, ["New Business", "Renewal"]), kind == "Endorsement"
     full = np.where(change, (exp - s0) / np.maximum(exp - eff, 1), 1.0)
-    annual = _cents(tx.written_premium) * full * 12 / months
+    written = _cents(tx.written_premium) if group is None else reserving.coverage_legs(P, T, booked)[:, reserving.GROUPS.index(group)]
+    annual = written * full * 12 / months
     tc, nc, term = reserving.company_index(T, tx.policy_term_id), len(reserving.companies(T)), tx.policy_term_id.to_numpy()
 
     def on(d: int) -> np.ndarray:
@@ -157,6 +162,10 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
     # ---- the treaties and their premium
     treaties = []
     subject = in_force_premium(P, T, [first_day[y] - 1 for y in years])
+    # who bears the catastrophe treaty's cost: what it protects, each company's physical damage premium in force (every
+    # catastrophe loss here is a storm's damage to cars), net of the quota share that inures to its benefit
+    exposed = in_force_premium(P, T, [first_day[y] - 1 for y in years], group=CAT_EXPOSED_GROUP) \
+        * np.array([1 - QUOTA_SHARE_CESSION if c in ceding else 1.0 for c in range(nc)])
     earned = earned_by_month(P, T)
     terms = {}
     for i, y in enumerate(years):
@@ -175,8 +184,9 @@ def build(cfg: C.Config, cal, T: dict) -> dict:
         premium = int(round(CAT_RATE_ON_LINE * limit * span / whole_year)) * 100    # whole dollars, in cents
         terms[y] = (int(round(retention * 100)), int(round(limit * 100)))
         treaties.append((f"XOL-{y}", "Catastrophe Excess of Loss", y, *dates, None, None, None, retention, limit, premium / 100, base))
-        # each company bears the premium in proportion to its subject premium, earned evenly over the treaty year
-        for c, of_company in enumerate(allocate(premium, subject[i])):
+        # each company bears the premium in proportion to its physical damage premium in force, net of the quota
+        # share, earned evenly over the treaty year
+        for c, of_company in enumerate(allocate(premium, exposed[i])):
             through = np.round(of_company * np.clip(cum_end - first_day[y] + 1, 0, span) / span).astype(np.int64)
             for m in np.flatnonzero(np.diff(through)):
                 account(m, c, f"XOL-{y}")["premium"] = int(np.diff(through)[m])

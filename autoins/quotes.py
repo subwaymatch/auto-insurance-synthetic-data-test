@@ -336,7 +336,7 @@ def _pick(R: np.random.Generator, group: np.ndarray, eligible: np.ndarray, n: in
 
 
 def _price(plan, cars: pd.DataFrame, final: pd.DataFrame, bi, tele, term, level, without, extra, extra_factor,
-           no_occasional) -> np.ndarray:
+           no_occasional, with_occasional=None) -> np.ndarray:
     """The annual premium of each quote under a version's choices, from its last version's premiums by car and
     coverage (`cars`) and the rating plan's own factors: the liability limit option `bi` (bodily injury and
     property damage follow it, and uninsured motorist where it matched the bodily injury limit), the telematics
@@ -344,8 +344,9 @@ def _price(plan, cars: pd.DataFrame, final: pd.DataFrame, bi, tele, term, level,
     rate level on the proposed effective date relative to the last version's (`level`), the multi-car discount as
     cars come and go (`without`: the car this version does not have yet, a row of cars; `extra`: the car that one
     it had and later dropped is priced from, at `extra_factor` times as much) and the occasional youthful operator
-    surcharge (`no_occasional`: the driver it applies for was not yet on the quote). Arguments are per quote; with
-    the last version's own choices the result is its premium."""
+    surcharge (`no_occasional`: the driver it applies for was not yet on the quote; `with_occasional`: a driver it
+    applies for, since removed, was still on it, the surcharge on its least valuable car). Arguments are per quote;
+    with the last version's own choices the result is its premium."""
     n = len(final)
     cq = cars.quote.to_numpy()
     last_bi, last_tele, last_term = (final[k].to_numpy() for k in ("bi_opt", "telematics", "term_months"))
@@ -354,6 +355,11 @@ def _price(plan, cars: pd.DataFrame, final: pd.DataFrame, bi, tele, term, level,
     kept = np.arange(len(cars)) != without[cq]
     multi, was_multi = (n_cars > 1)[cq], cars.multi_car.to_numpy() == 1
     occasional = no_occasional[cq] & (cars.occasional.to_numpy() == 1)
+    # (the rating plan puts the surcharge on the least valuable car: a quote's cars are listed most valuable first)
+    pos, least = np.arange(len(cars)), np.full(n, -1)
+    np.maximum.at(least, cq[kept], pos[kept])
+    surcharged = (np.zeros(len(cars), dtype=bool) if with_occasional is None
+                  else with_occasional[cq] & (pos == least[cq]) & (cars.occasional.to_numpy() == 0))
     has = np.flatnonzero(extra >= 0)
     total, parts = np.zeros(n), {}
     for c in rating.FITTED_COVERAGES:
@@ -362,6 +368,7 @@ def _price(plan, cars: pd.DataFrame, final: pd.DataFrame, bi, tele, term, level,
         multi_car = f["multi_car"][1] / f["multi_car"][0]
         x = x * np.where(multi & ~was_multi, multi_car, np.where(~multi & was_multi, 1 / multi_car, 1.0))
         x = x / np.where(occasional, f["occasional_youthful"][1] / f["occasional_youthful"][0], 1.0)
+        x = x * np.where(surcharged, f["occasional_youthful"][1] / f["occasional_youthful"][0], 1.0)
         if c in LIMIT_FACTORS:
             lf = np.array(LIMIT_FACTORS[c])
             follows = cars.um_follows.to_numpy() if c == "UM" else True
@@ -396,9 +403,11 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
                   removed was still on the quote (priced from one of the cars that stayed: EXTRA_CAR_PREMIUM);
       term        the other term length;
       telematics  the other answer to the program's offer;
-      drivers     a household driver who is rated on none of the cars had been left off (the youngest driver's age
-                  and the occasional youthful operator surcharge follow), or a driver since removed, an adult rated
-                  on no car, was still listed.
+      drivers     the household's only driver under 25 rated on none of the cars had been left off (the youngest
+                  driver's age follows, and the occasional youthful operator surcharge comes off), or a driver since
+                  removed, another under 25 rated on no car, was still listed on a quote with no such driver now
+                  (the youngest driver's age follows, and the surcharge is on). These are the driver changes the
+                  rating plan prices: an adult rated on no car changes no premium.
     An earlier version is dated on the day of the version that replaced it or on an earlier day its channel quotes
     on, inside the lead time before its own proposed effective date (config.NEW_BUSINESS_QUOTE_LEAD_DAYS) and not
     before the start."""
@@ -421,13 +430,20 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
     added = _pick(R, cq, (q.n_veh.to_numpy()[cq] > 1) & (cars.driver_age.to_numpy() >= 25) & (cars.occasional.to_numpy() == 0), n)
     like = _pick(R, cq, np.ones(len(cq), dtype=bool), n)
     extra_factor = R.uniform(*EXTRA_CAR_PREMIUM, n)
-    left_off = _pick(R, pq, people.free.to_numpy() & ~people.named.to_numpy(), n)
+    # a driver revision is one the rating plan prices: a driver rated on no car changes the premium only as the
+    # occasional youthful operator surcharge (a listed driver under 25 with no car of their own), so the driver left
+    # off is the household's only such driver, and a driver since removed was another such driver, on a quote with
+    # none now (aged 16 to 24: its own stream)
     age = cal.age(last_eff[pq], people.dob.to_numpy())
+    occasional = people.free.to_numpy() & (age < 25)             # drivers the occasional youthful surcharge is for
+    sole = np.bincount(pq, occasional, n) == 1
+    left_off = _pick(R, pq, people.free.to_numpy() & ~people.named.to_numpy() & occasional & sole[pq], n)
     others = np.arange(len(pq)) != left_off[pq]
     young_without = np.full(n, np.iinfo(np.int64).max)
     np.minimum.at(young_without, pq[others], age[others])
-    occasional = people.free.to_numpy() & (age < 25)             # drivers the occasional youthful surcharge is for
-    only_occasional = (left_off >= 0) & occasional[np.maximum(left_off, 0)] & (np.bincount(pq, occasional, n) == 1)
+    only_occasional = left_off >= 0
+    gone_age = stream(cfg.seed, "quote revisions: a driver removed").integers(16, 25, n)
+    unsurcharged = np.bincount(cq, cars.occasional.to_numpy() == 1, n) == 0
 
     # the version being built: it starts as the last one
     bi, term, eff = (q[c].to_numpy().copy() for c in ("bi_opt", "term_months", "eff"))
@@ -435,6 +451,7 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
     n_veh, n_drv, young = (q[c].to_numpy().copy() for c in ("n_veh", "n_drv", "young"))
     most_cars, most_drivers = n_veh.max(initial=0), n_drv.max(initial=0)     # no version has a larger household than any last one
     without, extra, no_occasional = np.full(n, -1), np.full(n, -1), np.zeros(n, dtype=bool)
+    with_occasional = np.zeros(n, dtype=bool)
     day, order = q.quote_day.to_numpy().copy(), q.order.to_numpy().copy()
     # each quote's premium and best competing premium as the version being built stands (from the last version's)
     ours, theirs = q.premium.to_numpy().copy(), q.premium.to_numpy() / np.exp(q.log_ratio.to_numpy())
@@ -469,7 +486,7 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
                            ("start date", "moved"): w_start.sum(axis=1) > 0, ("vehicles", "added"): added[i] >= 0,
                            ("vehicles", "removed"): n_veh[i] < most_cars, ("telematics", "joined"): tele[i],
                            ("telematics", "left"): ~tele[i], ("drivers", "added"): left_off[i] >= 0,
-                           ("drivers", "removed"): n_drv[i] < most_drivers}.items():
+                           ("drivers", "removed"): (n_drv[i] < most_drivers) & unsurcharged[i]}.items():
             w[:, way[key]] *= open_
         pick = _choose(R.random(m), w)
         used[i, item_of[pick]] = True
@@ -492,7 +509,10 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
         n_drv[j] -= 1
         young[j] = np.where(n_drv[j] == 1, ni_age[j], np.minimum(young_without[j], ni_age[j]))
         no_occasional[j] = only_occasional[j]
-        n_drv[i[did("drivers", "removed")]] += 1
+        j = i[did("drivers", "removed")]                    # removed since: this version still listed them
+        n_drv[j] += 1
+        young[j] = np.minimum(young[j], gone_age[j])
+        with_occasional[j] = True
         # the day it was given: the day of the version that replaced it, or an earlier day the channel quotes on
         later = day[i]
         lo, hi = np.maximum(eff[i] - lead, 0), np.minimum(later, eff[i])
@@ -504,7 +524,7 @@ def _revisions(cfg: C.Config, cal, plan, q: pd.DataFrame, cars: pd.DataFrame, pe
         day[i] = np.where(same, later, np.where(another, before[np.arange(m), _choose(u_day, w_day)], hi))
         order[i] = u_order * np.where(day[i] == later, order[i], 1.0)
         level = cal.rate_level_at(eff) / cal.rate_level_at(last_eff)
-        premium = _price(plan, cars, q, bi, tele, term, level, without, extra, extra_factor, no_occasional)
+        premium = _price(plan, cars, q, bi, tele, term, level, without, extra, extra_factor, no_occasional, with_occasional)
         # the best competing premium: a competitor prices a change of limit, cars or drivers its own way, in the same
         # direction as ours; one only our program prices (our telematics discount, term or filed rate) leaves it be
         own = np.isin(np.array(items, dtype=object)[item_of[pick]], OWN_ITEMS)

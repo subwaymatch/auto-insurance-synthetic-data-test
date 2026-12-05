@@ -5,11 +5,227 @@ realism audit followed on 20 November 2026, two further realism audits on 22 Nov
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
 v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026,
 one of v1.1.13 on 29 November, one of v1.1.14 on 30 November, one of v1.1.15 on 1 December, those of v1.1.16
-and v1.1.17 on 2 December and one of v1.1.18 on 4 December. The newest is answered first, then the earlier ones in
-reverse order: the audits of v1.1.17, v1.1.16, v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
+and v1.1.17 on 2 December, one of v1.1.18 on 4 December and one of v1.1.19 on 5 December. The newest is answered
+first, then the earlier ones in reverse order: the audits of v1.1.18, v1.1.17, v1.1.16, v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of v1.1.19 (5 December 2026)
+
+An audit of `main` at `c0b0cf4` (after PR #30, the code released as v1.1.19; report in
+[realism-audit-v1.1.19.md](realism-audit-v1.1.19.md)) rebuilt the default run and seed 101. Both matched their
+content hashes and passed all 391 checks.
+
+It looked for information a point-in-time extract should not hold: records that told what would happen later
+(a notice of cancellation or a final balance only for the households that would lapse, renewal keys minted only for
+the offers that would be taken, an investigator chosen on when they would leave), records pulled across the
+valuation date, and amounts that ignored what the file showed (injury reserves that took no notice of attorneys,
+suits and payments; underinsured motorist claims opened with the other insurer's payment known).
+
+It reported 23 findings: six high, eleven medium and six lower. All 23 are **confirmed and fixed**.
+
+"After" figures are from the default run after these changes (content hash `b2bc9cdb365df5ef`) and seed 101
+(`6b2540ed30cdd966`). Both pass all 406 checks, as do seeds 7, 11, 23 and 42.
+
+| # | Finding | What it changes | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|---|
+| 1 | Returned bank drafts (2022 on) with a notice of cancellation the day they came back: canceled for non-payment, reinstated, cleared when taken again | Customer contacts | 979 of 979, 275 of 275, 0 of 5,692; 1,014 of 1,014, 278 of 278, 0 of 5,684 | 1,036 of 1,036, 269 of 269, 5,686 of 5,686; 1,015 of 1,015, 259 of 259, 5,781 of 5,782 (the other on a term that had ended) |
+| 2 | Standing non-payment cancellations with a final balance within 14 days (reinstated ones: none either way) | Bills | 4,014 of 4,030; 4,128 of 4,146 | 0 of 4,080 (median 31 days); 0 of 4,102 |
+| 3 | Endorsements booked on the last business day of 2022 to 2026 | Premium transactions, ledger, commission | 49, 57, 54, 48, 162; 140 in 2026 | 56, 61, 62, 58, 68; 50, 60, 37, 55, 73 |
+| 4 | Monthly renewals with the second instalment billed on or before the first's due date; bank-draft renewals' first draft, days after the renewal date | Bills, receipts | 37,179 (42.2%), 10; 36,854 (42.0%), 10 | 0, 0; 0, 0 |
+| 5 | At-fault injury features raised after an attorney's letter (median days from the letter); suits and interim payments before the raise; precautionary features cut after the attorney | Case reserves | 319 (74 days), 6, 29, 66 of 1,035; 263 (75 days), 7, 37, 66 of 1,004 | 243 (3 days), 0, 0, 0 of 1,009; 234 (3 days), 0, 0, 0 of 951 |
+| 6 | New policies' first cars (2022 on) with delivery miles; fourth-quarter next model year | Vehicles, exposure, premium | 15 (0.04%), 0; 11 (0.03%), 0 | 1,339 (3.4%), 172; 1,263 (3.3%), 163 |
+| 7 | Denied collision features opened at \$250 | Case reserves | 27 of 27; 28 of 28 | 0 of 17; 0 of 32 |
+| 8 | Underinsured motorist features opened within a week of the crash; open ones with the other insurer's payment filled in | Claim features | 57 (80.3%), 14 of 14; 47 (81.0%), 6 of 6 | 5 (8.3%), 4 of 12; 14 (25.0%; 7 of them on claims with no other coverage, set up at notice), 3 of 9 |
+| 9 | Bulk reserve's reported losses rising after full reporting, accident years 2022 to 2024 | IBNR, ledger | +\$12,985, +\$15,842, +\$11,367; +\$3,518, +\$18,034, +\$22,986 | +\$1,785, +\$1,960, +\$3,112; +\$5,510, +\$1,496, +\$1,752 |
+| 10 | Cars or policies that left still financed past the loan's last payment | Vehicles, gap cover | 558; 524 | 0; 0 |
+| 11 | Quote revisions removing a driver that left the premium unchanged; adding one | Quotes | 887 of 887, 1,115 of 1,528; 829 of 829, 1,088 of 1,495 | 0 of 855, 0 of 439; 0 of 820, 0 of 417 |
+| 12 | Third-party claimants' mean age in 2022 and 2026; aged 16 to 19 in 2026 | Claimants | 47.3, 51.5, 0; 46.5, 51.0, 0 | 44.4, 43.7, 132; 43.5, 44.3, 109 |
+| 13 | Company non-renewals first told they would move to another company (on a record already known) | Contacts, renewal offers | 100 of 533 (99); 101 of 521 (95) | 2 of 527 (0); 6 of 541 (0) |
+| 14 | Unrevised renewals rated on their effective date with no change by the customer that the replay sees | Terms, exposure rows | 731 of 17,424; 695 of 17,212 | 180 of 16,931 (early loan payoffs, the customer's choice); 154 of 16,695 |
+| 15 | Telematics scores of a window after the customer left, applied to a renewal | Exposure rows | 10 (7 policies); 12 | 0; 0 |
+| 16 | Same-day pairs in which the crash is numbered before the roadside call | Claim and feature keys | 0.646; 0.649 | 0.504; 0.499 |
+| 17 | January 2026 renewals numbered below December 2025's new business (median) | Term and exposure keys | 51.8%; 41.9% | 0.0%; 0.0% |
+| 18 | Files referred in the 180 days before an investigator left, held by them: closing before they left, after | Special investigations | none left (latent); 12 of 19, 0 of 5 | none left; 16 of 24, 0 of 2 (assigned at random on referral; files open on the day they left were handed over) |
+| 19 | Company non-renewals at five years on the renewal date but four on the offer date | Renewal offers | 25 of 533 (20 without a statutory ground); 19 of 521 (14) | 1 of 527 (0); 1 of 541 (0) |
+| 20 | Unclaimed property notices to insureds (of them, in July and August 2026) | Contacts | 9 (6); 7 (4) | 11 (7); 14 (10) |
+| 21 | Prairie Path Casualty's share of the 2026 catastrophe treaty's cost, against its share of physical damage premium (gross; net of the quota share) | Reinsurance | 10.7% (7.2%, 5.5%); 10.3% | 7.7% (7.8%, 6.0%); 7.2% (7.6%, 5.8%) |
+| 22 | Open total losses not yet valued showing the owner keeping the wreck, or the car removed as a total loss | Claim features, vehicles | 2, 11; 2, 21 | 0, 0; 0, 0 (cars removed as a total loss after valuation: 7; 6) |
+| 23 | Stale documentation | Documentation | | Corrected |
+
+**1. A notice of cancellation only for the households that would lapse.** Confirmed.
+- **What was wrong:** a returned bank draft got its `Notice of Cancellation` the day it came back only when the
+  simulation had already decided that the household would stop paying. Every returned draft that went on to clear
+  when taken again had none, so the notice told who would lapse with no error.
+- **What changed:** every draft the bank returns, on a term in force and not in a reinstatement lapse, gets its
+  returned-payment notice and its notice of cancellation the day it comes back. The notice is withdrawn when the
+  draft taken again clears, as before for mailed bills.
+
+**2. A final balance only for the cancellations that would stand.** Confirmed.
+- **What was wrong:** after a non-payment cancellation the account was settled (unpaid bills canceled, a final
+  balance billed) the next business day, but only if the household would not be reinstated. A final balance
+  within days of the cancellation meant the policy would never come back, and a year-end cut showed it before the
+  reinstatement window had closed.
+- **What changed:** the account is held until the 30-day reinstatement window has closed (`billing.reinstatement_window_closes`,
+  the next business day on or after it), reinstated or not. A household reinstated in the window is settled as
+  before; one that is not gets its final balance after the window, whatever happens next.
+
+**3. Changes pulled onto the valuation date.** Confirmed.
+- **What was wrong:** a change or cancellation that took effect by the valuation date but would have been keyed
+  after it was booked on the valuation date itself. December 31, 2026 had 162 endorsements against about 50 on the
+  last day of earlier years, and a book cut at the end of 2024 differed from the same simulation's 2026 book.
+- **What changed:** a change is booked when it is keyed, without exception. One keyed after the valuation date is
+  on the policy records (exposure rows, vehicles, drivers) from its effective date, as the household reported it,
+  and is not in `premium_transaction`, the ledger or the commission statements yet: the same as every December's
+  late changes, booked in January. `validate.py`'s earned-premium check allows for the premium of those changes
+  earned by the valuation date.
+- **Not adopted:** hiding the change from the policy records until it is keyed. The records hold what the household
+  told the company, and a real extract shows a change on the policy before accounting books it. Now listed in
+  [limitations.md](limitations.md).
+
+**4. Two monthly bills out at once.** Confirmed.
+- **What was wrong:** a renewal's first bill is due 10 days after the renewal date, and its second instalment was
+  issued 20 days before it fell due a month after the renewal date, so 42% of monthly renewals had their second
+  bill out on or before the first's due date. A bank-draft renewal's first draft was taken 10 days late.
+- **What changed:** an instalment is issued 20 days before it falls due but never before the instalment before it
+  has fallen due (`billing._issue_days`). On the bank-draft plan the first instalment of a renewal falls due, and
+  is drafted, on the renewal date.
+
+**5. Injury reserves that ignored attorneys, suits and payments.** Confirmed.
+- **What was wrong:** an at-fault injury feature opened on the nominal reserve was raised 30 to 150 days in,
+  whatever happened in the file: an attorney's letter, a suit or even a partial payment could come first. A
+  precautionary feature could be cut to the nominal reserve after the claimant had hired an attorney.
+- **What changed:** an attorney's letter of representation or a suit brings a review within three business days
+  that raises the reserve, and a payment is preceded by one (`claims._presentation`). A precautionary feature whose
+  claimant is represented is not cut while represented, and one already cut is raised again. The validator counts
+  the three days as business days (a letter dated the Sunday before Thanksgiving is reviewed the Monday after).
+
+**6. New policies' cars were never new.** Confirmed.
+- **What was wrong:** the v1.1.18 fix made a quarter of the cars bought during a policy new, but a new policy's
+  first cars were all drawn from the in-force fleet: 0.04% had delivery miles.
+- **What changed:** a household shopping because it has just bought a car new is common. About one new policy in
+  twenty (more in richer households; `config.NEW_BUSINESS_NEW_CAR`, ASSUMED) starts with a car bought new the day
+  the policy was written, of the model year then on sale (the next one from October), and financed or leased as a
+  new car is.
+
+**7. Denied collision claims all opened at $250.** Confirmed.
+- **What was wrong:** a claim denied at the desk opened every feature on the same $250 floor, which only denied
+  claims used.
+- **What changed:** a denied claim opens on its coverage's ordinary first-notice reserve, like any other, and is
+  closed within 35 days without a payment. The validator checks that no one amount opens more than half of a
+  coverage's denied features.
+
+**8. Underinsured motorist claims opened at the crash, with the other insurer's payment known.** Confirmed.
+- **What was wrong:** an underinsured motorist feature opened on the bodily injury lag (80% within a week), and
+  `other_insurer_payment` was filled in from the day it opened, even while nothing had been paid.
+- **What changed:** underinsured motorist cover is excess over the at-fault driver's liability limit (215 ILCS
+  5/143a-2), claimed once treatment shows the injury is worth more: its own lag, a median of about two months, an
+  eighth within a week (ASSUMED). The other insurer tenders its limit on a business day between the opening and the
+  company's first loss payment (`claims.tender_days`, ASSUMED), and `other_insurer_payment` is blank until then.
+- **What remains:** a claim whose only coverage is underinsured motorist (the insured's car, without collision
+  cover, written off by the other driver) is set up on it when the insured gives notice, so it opens at once. On
+  seed 101 seven of the fourteen opened within a week are such claims; the validator counts them apart.
+
+**9. Deductible reimbursements in the bulk reserve's reported losses.** Confirmed.
+- **What was wrong:** `ibnr_estimate.reported_incurred` counted `Deductible Reimbursement` payments, which pass part
+  of a subrogation recovery on to the insured, without the recovery. Mature physical damage years jumped after
+  they were fully reported, and the Cape Cod a priori rose by 50 to 77 basis points.
+- **What changed:** reported losses leave deductible reimbursements out, as they leave out salvage and
+  subrogation.
+
+**10. Loans past their last payment when the car left.** Confirmed.
+- **What was wrong:** v1.1.18 recorded lease buyouts when a car or policy left, but not a loan's last payment, so
+  558 cars left the book still financed past maturity.
+- **What changed:** a loan whose last instalment came by the day the car or the policy leaves (by the valuation
+  date) is paid off then (`simulate._settle_buyouts`), its lienholder and gap cover with it.
+
+**11. Removing a driver never changed a quote.** Confirmed.
+- **What was wrong:** a quote revision that took a driver off removed an adult rated on no car, which the rating plan
+  does not price, so the premium never moved; the data dictionary said it did.
+- **What changed:** a driver revision is one the plan prices. A driver added is the household's only driver under 25
+  without a car of their own, and brings the occasional youthful operator surcharge; a driver removed is such a
+  driver still listed on the earlier version, which carried the surcharge on its least valuable car.
+
+**12. Claimants growing older every year.** Confirmed.
+- **What was wrong:** third-party claimants were born uniformly from 1945 to 2005 whatever the accident year, so
+  their mean age rose four years from 2022 to 2026 and no claimant of 2026 was a teenager.
+- **What changed:** a claimant's age at their first loss is drawn from fixed age bands, 16 to 90
+  (`payments.CLAIMANT_AGE_BANDS`, ASSUMED from crash-involvement shares), and the birth date follows from it.
+
+**13. Notices of transfer before a non-renewal.** Confirmed.
+- **What was wrong:** the pre-renewal review moved policies to another company on their score without looking at
+  the underwriting review, so a fifth of the company non-renewals had just been told they would move, on a record
+  the company already had.
+- **What changed:** a policy the underwriting review would flag on the review day, on what was known then, is left
+  where it is; whether it is renewed at all is decided with its offer.
+
+**14. The company's own renewal changes re-rated the renewal.** Confirmed.
+- **What was wrong:** a loan's scheduled payoff, a lease's buyout and a deductible stepped down as the car lost value
+  were made after the offer, so a renewal taken as offered was re-rated on its effective date as if the customer had
+  changed it.
+- **What changed:** what the company changes itself, all known on the offer day, is applied first and priced in the
+  offer (`simulate._scheduled_at_renewal`); only the customer's own changes re-rate a renewal. The offer judges a
+  contract's end from its own dates and takes the car's value as valued when the offer was made, so it is the same
+  with the whole later history (`RenewalTimelineTest`). A renewal issued before the company learned of a write-off
+  is written as offered: its cars as the books held them on the rating day, the lost car included, with these
+  changes made to them too (`simulate._as_booked`).
+- **What remains:** the renewals still rated on their effective date with no change the replay recognizes are early
+  loan payoffs, a customer's choice at the renewal, which the replay does not see.
+
+**15. Telematics opt-outs on the scoring day.** Confirmed.
+- **What was wrong:** a customer could leave the programme on the first day of a scoring window, the day the window
+  before was scored for the renewal, so the discount ran through a term after they had left.
+- **What changed:** a customer leaves on a later day of the window (`telematics.dropout`); no one leaves a one-day
+  window.
+
+**16. Keys that told the peril.** Confirmed.
+- **What was wrong:** claims and features of a day were numbered in the order they were generated, so a crash came
+  before a roadside call of the same day 65% of the time and gap features first.
+- **What changed:** within a day, claims and the claims a feature opens on come in random order; a claim's features
+  opened together stay together, in feature order.
+
+**17. Renewal keys minted at the offer.** Confirmed.
+- **What was wrong:** `policy_term_id` and `exposure_id` were numbered by the offer date, but only renewals the customer
+  went on to take have a term, so a January renewal numbered among December's new business told the outcome.
+- **What changed:** a term is numbered when issued (new business when bound, a renewal when it takes effect), and
+  its exposure rows no sooner (`identifiers.term_issued`, `exposure_issued`).
+
+**18. Special investigators chosen on their future.** Confirmed.
+- **What was wrong:** a file went to an investigator still employed when it would close, a choice made with the
+  close date and the investigator's leaving date.
+- **What changed:** a file goes to an investigator at work on the referral day and the next business day, at random;
+  if they leave before the file closes, it is handed to one at work on their last day (`claim_files._siu_holder`).
+  The claims manager takes a file only while both desks are vacant.
+
+**19. The five-year protection judged on the offer date.** Confirmed.
+- **What was wrong:** 215 ILCS 5/143.19.1 protects a policy in force five years or more from non-renewal on
+  accidents alone, but the review counted the years to the offer date.
+- **What changed:** the years are counted to the renewal date, which the expiring term completes.
+
+**20. Unclaimed property notices cut by the valuation date.** Confirmed.
+- **What was wrong:** an insured's notice of an uncashed check was sent only if the check would be reported by the
+  valuation date, so a mid-year cut dropped notices already sent.
+- **What changed:** the notice goes 60 days to a year before the check would be reported, whether or not that falls
+  by the valuation date.
+
+**21. The catastrophe treaty's cost on gross premium.** Confirmed.
+- **What was wrong:** each company's share of the treaty's cost was its gross premium of every line, so the
+  non-standard company paid about twice its share of the physical damage the treaty protects, before its quota
+  share.
+- **What changed:** the companies share the treaty's cost by the physical damage premium each has in force when it
+  incepts, the quota-shared company's net of its 25% cession (`reinsurance.CAT_EXPOSED_GROUP`).
+
+**22. Total-loss findings before the car was valued.** Confirmed.
+- **What was wrong:** an open total loss could show the owner keeping the wreck, and the car removed as a total loss,
+  before the company had valued the car.
+- **What changed:** both are the company's findings once it has valued the car (3 to 10 business days after the
+  feature opens) or closed the feature. A car lost before then shows `Destroyed or Stolen`.
+- **What remains:** a valuation that leaves the reserve where it was writes no reserve row, so the replay still
+  counts a few valued total losses as unvalued. The validator judges by timing instead.
+
+**23. Stale documentation.** Confirmed. The README's vehicle valuation (condition and odometer move a car's value)
+and license plates, and the under-16 claimants passage in `docs/limitations.md`, are corrected.
 
 ## Audit of v1.1.18 (4 December 2026)
 

@@ -44,13 +44,15 @@ class ReviewDayTest(unittest.TestCase):
         # 2 preferred with an at-fault accident known before the review; 3 non-standard with a sound score, but new
         p = {"insurance_score": np.array([760.0, 760.0, 760.0, 700.0]), "tier": np.array([1, 0, 0, 2]),
              "score_level": np.zeros(4), "score_z": np.zeros(4), "pay_plan": np.zeros(4, dtype=int),
-             "multi_policy": np.zeros(4, dtype=int)}
+             "multi_policy": np.zeros(4, dtype=int), "zi": np.zeros(4, dtype=int),
+             "inception_day": np.array([-900, -900, -900, -300])}
         drv = pd.DataFrame({"pol": [0, 1, 1, 2, 3], "added_day": [-900, -900, self.REVIEW + 5, -900, -300],
                             "removed_day": [-1, -1, -1, -1, -1]})
         inc = pd.DataFrame({"drv": [0, 2, 3], "day": [self.REVIEW - 40, self.REVIEW - 200, self.REVIEW - 100],
                             "kind": ["minor", "accident", "accident"],
                             "known_day": [self.REVIEW + 1, self.REVIEW - 150, self.REVIEW - 10]})
         sim = SimpleNamespace(st=SimpleNamespace(p=p), pop=SimpleNamespace(drv=drv), recs=simulate.Records(inc),
+                              ref=SimpleNamespace(cal=CAL),
                               R_review=np.random.default_rng(1), account_score=simulate.History(),
                               account_plan=simulate.History())
         simulate._record_account(sim, np.arange(4), simulate.OPENING)
@@ -90,6 +92,19 @@ class ReviewDayTest(unittest.TestCase):
         simulate._record_account(sim, np.array([0]), self.REVIEW + 10, score=False)
         self.assertEqual(tier(self.EFF - 40)[0], 0)
         self.assertEqual(sim.account_plan.at(np.array([0]), np.array([self.EFF - 40]))[1].tolist(), [1])
+
+    def test_not_moved_when_flagged_for_non_renewal_that_day(self) -> None:
+        # policy 2's driver has a second at-fault accident known before the review: the underwriting review would
+        # flag the policy that day, so it is not moved (whether it is renewed at all is decided with the offer)
+        sim, p = self.sim()
+        sim.recs.add([3], [self.REVIEW - 60], [simulate.KIND["accident"]], [self.REVIEW - 20])
+        moves = self.review(sim, self.REVIEW)
+        self.assertEqual(moves.pol.tolist(), [0])
+        self.assertEqual(p["tier"].tolist(), [0, 0, 0, 2])
+        # known only after the review, the second accident leaves the move as it was
+        sim, p = self.sim()
+        sim.recs.add([3], [self.REVIEW - 60], [simulate.KIND["accident"]], [self.REVIEW + 3])
+        self.assertEqual(self.review(sim, self.REVIEW).pol.tolist(), [0, 2])
 
     def test_no_moves(self) -> None:
         sim, _ = self.sim()

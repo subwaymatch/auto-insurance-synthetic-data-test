@@ -38,9 +38,14 @@ REPORT_LAG_MEAN = {"AF_MV": 2.0, "AF_SV": 2.0, "NAF": 2.5, "PARKED": 3.0, "GLASS
 # Party, Ball State University paper); the other shapes are ASSUMED.
 OPEN_LAG = {"BI": (0.80, 8.0, 0.045, 160.0), "UM": (0.78, 12.0, 0.05, 170.0), "MED": (0.90, 20.0, 0.0, 1.0),
             "PD": (0.92, 20.0, 0.02, 90.0),
+            # Underinsured motorist cover is excess over the at-fault driver's liability insurance (215 ILCS 5/143a-2):
+            # the insured claims it once treatment shows the injury is worth more than that driver's limit, weeks or
+            # months after the crash, seldom at first notice (ASSUMED: median about two months, an eighth within a week)
+            "UIM": (0.05, 75.0, 0.12, 240.0),
             # gap cover is set up once the car is found a total loss and the lender has quoted its payoff (ASSUMED)
             "GAP": (0.0, 10.0, 0.0, 1.0)}
 OPEN_LAG_SIGMA = 1.0
+UIM_TENDER_SPAN = (0.2, 0.9)       # ASSUMED: where between a UIM feature's opening and first payment the other insurer tenders
 OPEN_LAG_CAP = {"BI": 700, "UM": 700, "MED": 700, "PD": 1800}      # days after the accident, inside the statute
 # The formula (average) reserve set at first notice, at 2024 cost levels (ASSUMED), moved with each coverage's own
 # severity trend (RESERVE_TREND, config.SEVERITY_TREND: 2024 = 1.00); rental and towing, paid within fixed dollar
@@ -68,6 +73,11 @@ PRECAUTION_FORMULA_P = 0.65        # ASSUMED: share of precautionary injury feat
 UNPRESENTED_NOMINAL_P = 0.50       # ASSUMED: share of pursued injury features set up at first notice opened on the nominal one
 PRESENTATION_DAYS = (30, 90)       # ASSUMED: days after opening of the review that cuts the reserve (uniform)
 PRESENTED_DAYS = (30, 150)         # ASSUMED: days after opening until a claimant presents and the reserve is raised (uniform)
+# A claim is shown to be pursued, whatever the review cycle, by an attorney's letter of representation, a suit or a
+# payment on it: the adjuster reviews the reserve within a few business days of the letter or the suit (ASSUMED: 0 to
+# PRESENTATION_REVIEW_BUSINESS_DAYS, uniform), and on or before the payment. A represented claim is never cut to the
+# nominal reserve as given up on, and one on the nominal reserve when the attorney appears is raised (_presentation)
+PRESENTATION_REVIEW_BUSINESS_DAYS = 3
 # log-scale (bias, noise) of an adjuster's early estimate of ultimate. Injury estimates start at about 86% of
 # ultimate on average (exp(bias + noise^2 / 2)), so injury case incurred develops upward as claims mature
 RESERVE_ERROR = {"BI": (-0.30, 0.55), "UM": (-0.30, 0.55), "MED": (-0.10, 0.35), "PD": (0.0, 0.20),
@@ -195,8 +205,10 @@ class Development:
         paid = f.paid.to_numpy()
         injury = np.isin(cvg, ["BI", "UM"])
         cap = f.day.to_numpy() + np.array([OPEN_LAG_CAP.get(c, 3650) for c in cvg])
-        # a coverage claimed after the first notice is set up by staff, on a business day
-        later = _open_lag(cvg, R)
+        # a coverage claimed after the first notice is set up by staff, on a business day (underinsured motorist cover
+        # on its own lag: OPEN_LAG["UIM"])
+        uim = (cvg == "UM") & (f.um_type.fillna("").to_numpy() == "Underinsured") if "um_type" in f else np.zeros(n, dtype=bool)
+        later = _open_lag(np.where(uim, "UIM", cvg), R)
         if "told" in f:
             # the insured reported this loss themselves (a wrecked car taken off the policy, a death in the crash):
             # the adjuster sets up the first coverage that day, so the claim is on file from its first notice
@@ -342,7 +354,7 @@ class Development:
                                                   day=f.day.to_numpy()[rent], days=rent_days[rent])))
         self.reserves.append(_reserve_history(f, pays, self.cal, self.R2, self.R4))
         self.occs.append(occ)
-        self.feats.append(f.drop(columns=["notice", "at_fault", "value_day", "settle_day"]
+        self.feats.append(f.drop(columns=["notice", "at_fault", "settle_day"]
                                  + [c for c in ("loan_balance", "replaced_day", "tax_rate", "told", "excl", "hold", "denied") if c in f]))
         self.pays.append(pays)
         return occ
@@ -505,18 +517,27 @@ def _claim_detail(occ: pd.DataFrame, f: pd.DataFrame, R: np.random.Generator, ca
     return occ
 
 
-def _presentation(f: pd.DataFrame, settled: np.ndarray, cal, R: np.random.Generator = None):
-    """When each feature carries the nominal reserve: from `start` (that day included) to `end` (excluded), and the
-    review that changes it on the day an injury claimant is given up on or presents (`change`, where `cut` or
-    `raised`). A claim against an insured not at fault, and one denied at the desk, is nominal throughout; so is a
-    precautionary injury feature on an at-fault crash (`nominal`: never pursued), except the PRECAUTION_FORMULA_P of them
-    opened on the formula reserve and cut to the nominal one at a review PRESENTATION_DAYS after opening, the claimant
-    not having come forward (if the file is still open then). A pursued injury feature on an at-fault crash set up at
-    the claim's first notice opens, UNPRESENTED_NOMINAL_P of the time, on the nominal reserve, the claimant not yet
-    having presented, and is raised to the formula reserve at a review PRESENTED_DAYS after opening, or before its
-    settlement if that comes first (one closed without payment first is closed on the nominal reserve). Reviews fall
-    on business days. Without R (or the claim's fault), every precautionary feature is nominal throughout and no other.
-    Returns (start, end, change, cut, raised)."""
+def _presentation(f: pd.DataFrame, settled: np.ndarray, cal, R: np.random.Generator = None, first_paid: np.ndarray = None):
+    """When each feature carries the nominal reserve: from `start` (that day included) to `end` (excluded); a review
+    moves the reserve on whichever of the two falls while the file is open. A claim against an insured not at fault
+    is nominal throughout (one denied at the desk is on the formula reserve: _reserve_history); so is a precautionary
+    injury feature on an at-fault crash
+    (`nominal`: never pursued), except the PRECAUTION_FORMULA_P of them opened on the formula reserve and cut to the
+    nominal one at a review PRESENTATION_DAYS after opening, the claimant not having come forward (if the file is still
+    open then). A pursued injury feature on an at-fault crash set up at the claim's first notice opens,
+    UNPRESENTED_NOMINAL_P of the time, on the nominal reserve, the claimant not yet having presented, and is raised to
+    the formula reserve at a review PRESENTED_DAYS after opening, or before its settlement if that comes first (one
+    closed without payment first is closed on the nominal reserve).
+
+    What shows the claim is pursued comes first if it comes sooner: on an at-fault crash's injury feature, an attorney's
+    letter of representation or a suit is followed within PRESENTATION_REVIEW_BUSINESS_DAYS by the review that raises
+    the reserve, and a payment (`first_paid`: each feature's first loss payment) by one on or before its day. So a
+    pursued feature represented, sued or paid from its first notice opens on the formula reserve; a precautionary one
+    whose claimant has an attorney is not cut while represented (one already cut is raised again), and one nominal from
+    its opening is raised. Reviews fall on business days. Without R (or the claim's fault), every precautionary feature
+    is nominal throughout and no other.
+    Returns (start, end, change, cut, raised): `change` the review drawn for a cut or a raise, `cut` and `raised` the
+    features cut or raised in the end."""
     n = len(f)
     nominal = f.nominal.to_numpy().astype(bool)
     start, end = np.where(nominal, NO_DAY, NEVER).astype(np.int64), np.full(n, NEVER, dtype=np.int64)
@@ -535,8 +556,33 @@ def _presentation(f: pd.DataFrame, settled: np.ndarray, cal, R: np.random.Genera
     change = cal.business_between(np.minimum(od + lag, hi), od + 1, hi, w)
     cut = at_fault & nominal & (u < PRECAUTION_FORMULA_P)
     raised = at_fault & ~nominal & first_notice & (u < UNPRESENTED_NOMINAL_P)
+
+    # the day the file shows the claim is pursued: the attorney's letter, the suit, or the first payment; the review
+    # follows the letter or the suit within a few business days, and comes on or before the payment
+    day_of = lambda c: (np.where(f[c].to_numpy() > NO_DAY, f[c].to_numpy(), NEVER).astype(np.int64) if c in f
+                        else np.full(n, NEVER, dtype=np.int64))
+    letter = np.minimum(day_of("attorney_day"), day_of("suit_day"))
+    paid_on = np.full(n, NEVER, dtype=np.int64) if first_paid is None else np.asarray(first_paid, dtype=np.int64)
+    k = R.integers(0, PRESENTATION_REVIEW_BUSINESS_DAYS + 1, n)
+    review = np.where(letter < NEVER, cal._offset(np.minimum(letter, 10 ** 8), k), NEVER)
+    shown = np.minimum(letter, paid_on)                       # the claim shown to be pursued
+    review = np.minimum(np.where(letter < NEVER, review, NEVER), paid_on)
+    pursued = at_fault & (shown < settled)
+    # a pursued feature shown from its opening (or before) opens on the formula reserve; otherwise it is raised by the
+    # review that follows, if that is sooner than the one drawn
+    raised = raised & ~(pursued & (shown <= od))
+    up = np.where(raised & pursued, np.minimum(change, review), change)
     start = np.where(cut, change, np.where(raised, NO_DAY, start))
-    end = np.where(raised, change, end)
+    end = np.where(raised, up, end)
+    # a precautionary feature (on an at-fault crash) whose claimant has an attorney: represented by the cut, it is not cut
+    # (and one opened on the nominal reserve opens on the formula one if represented from the start); represented after
+    # it, it is raised again at the review that follows the letter
+    prec = at_fault & nominal & pursued
+    kept = prec & ((cut & (shown <= change)) | (~cut & (shown <= od)))
+    start = np.where(kept, NEVER, start)
+    end = np.where(prec & ~kept, review, end)
+    cut = cut & ~kept
+    raised = raised | (prec & ~kept)
     return start, end, change, cut, raised
 
 
@@ -603,15 +649,19 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     phi = (day - od[i]) / life[i]
     est = np.where(U[i] > 0, main[i] * np.exp((mu[i] + sg[i] * z) * (1 - phi) ** 0.7), formula[i] * np.exp(0.3 * z))
     est = np.where((k == 0) & (U[i] > 0), formula[i] * np.exp(0.3 * z), est)      # formula reserve at first notice
-    # the nominal reserve while an injury claimant has not presented, or once given up on (_presentation)
-    nom_start, nom_end, change, cut, raised = _presentation(f, settled, cal, R_presented)
+    # the nominal reserve while an injury claimant has not presented, or once given up on (_presentation); a letter of
+    # representation, a suit or a payment shows the claim is pursued
+    first_paid = pd.Series(fid).map(loss[loss.amount.to_numpy() > 0].groupby("fid").day.min()).fillna(NEVER).to_numpy().astype(np.int64)
+    nom_start, nom_end, change, cut, raised = _presentation(f, settled, cal, R_presented, first_paid)
     est = np.where((day >= nom_start[i]) & (day < nom_end[i]), nominal_amt[i] * np.exp(0.3 * z), est)
     # a total loss, once valued, is reserved at the settlement the valuation supports
     est = np.where(day >= value_day[i], main[i], est)
-    # a claim denied at the desk (an excluded driver at the wheel) carries a nominal reserve while coverage is checked,
-    # not an estimate of damages it will not pay
+    # a claim denied at the desk (an excluded driver at the wheel) is reserved as any claim of its coverage is at first
+    # notice, on the formula reserve: who was at the wheel, and that the policy excludes them, is confirmed after the
+    # claim is set up, and the denial closes it without payment (DENIAL_CLOSE_DAYS). (A reserve of its own would tell a
+    # denial on the day the claim opens: a collision claim has no nominal reserve, so it sat on the $250 floor)
     denied = f["denied"].to_numpy().astype(bool) if "denied" in f else np.zeros(n, dtype=bool)
-    est = np.where(denied[i], nominal_amt[i] * np.exp(0.3 * z), est)
+    est = np.where(denied[i], formula[i] * np.exp(0.3 * z), est)
     est = np.minimum(est, cap_on(i, day))
     parts = [pd.DataFrame(dict(fid=fid[i], day=day, order=0, est=est, pay=0.0,
                                txn=np.where(k == 0, "Initial Reserve", "Reserve Review")))]
@@ -620,12 +670,14 @@ def _reserve_history(f: pd.DataFrame, pays: pd.DataFrame, cal, R: np.random.Gene
     tv = np.flatnonzero((value_day < settled) & (value_day > od))
     parts.append(pd.DataFrame(dict(fid=fid[tv], day=value_day[tv], order=0, est=np.minimum(main[tv], cap_on(tv, value_day[tv])),
                                    pay=0.0, txn="Reserve Review")))
-    pc = np.flatnonzero((cut | raised) & (change > od) & (change < settled))
-    if len(pc):
-        zc = R_presented.standard_normal(len(pc))
-        parts.append(pd.DataFrame(dict(fid=fid[pc], day=change[pc], order=0, pay=0.0, txn="Reserve Review",
-                                       est=np.minimum(np.where(cut[pc], nominal_amt[pc], formula[pc]) * np.exp(0.3 * zc),
-                                                      cap_on(pc, change[pc])))))
+    # (a feature can be cut and raised again: given up on, then represented)
+    pc = np.flatnonzero(cut & (nom_start > od) & (nom_start < settled))
+    pr = np.flatnonzero(raised & (nom_end > od) & (nom_end < settled))
+    if len(pc) + len(pr):
+        zc = R_presented.standard_normal(len(pc) + len(pr))
+        on, rows = np.r_[nom_start[pc], nom_end[pr]], np.r_[pc, pr]
+        parts.append(pd.DataFrame(dict(fid=fid[rows], day=on, order=0, pay=0.0, txn="Reserve Review",
+                                       est=np.minimum(np.r_[nominal_amt[pc], formula[pr]] * np.exp(0.3 * zc), cap_on(rows, on)))))
     ro = np.flatnonzero(f.reopen_day.to_numpy() > NO_DAY)
     supp = f.supp.to_numpy()[ro]
     parts.append(pd.DataFrame(dict(fid=fid[ro], day=f.reopen_day.to_numpy()[ro], order=0,
@@ -756,7 +808,8 @@ def first_notice(cal, occ: pd.DataFrame, R: np.random.Generator) -> np.ndarray:
 
 
 def _open_lag(cvg: np.ndarray, R: np.random.Generator) -> np.ndarray:
-    """Extra days from the claim's first notice until each coverage is opened."""
+    """Extra days from the claim's first notice until each coverage is opened (`cvg`: each feature's key in OPEN_LAG,
+    its coverage or "UIM" for underinsured motorist)."""
     n = len(cvg)
     spec = np.array([OPEN_LAG.get(c, (1.0, 1.0, 0.0, 1.0)) for c in cvg]).reshape(n, 4)
     u = R.random(n)
@@ -1047,8 +1100,26 @@ def _schedule(f: pd.DataFrame, R: np.random.Generator, cal):
     return pays[["fid", "day", "kind", "txn", "amount", "seq", "role", "ref"]], f
 
 
+def tender_days(f: pd.DataFrame, pay_all: pd.DataFrame, cal, R: np.random.Generator) -> np.ndarray:
+    """The day the at-fault driver's insurer tenders its limit on each underinsured motorist feature (NO_DAY for any
+    other feature). The company's cover is excess over that payment, so it pays nothing before it: the tender comes on
+    a business day after the feature opens (on its opening day when it pays the next day) and before its first loss
+    payment, or its close when it pays nothing, ASSUMED uniform over the middle of that span (UIM_TENDER_SPAN)."""
+    n = len(f)
+    uim = (f.cvg.to_numpy() == "UM") & (f.um_type.fillna("").to_numpy() == "Underinsured") if "um_type" in f else np.zeros(n, dtype=bool)
+    u = R.random(n)
+    first = f.fid.map(pay_all[(pay_all.kind == "Loss") & (pay_all.amount > 0)].groupby("fid").day.min()).to_numpy(dtype=float)
+    od = f.open_day.to_numpy()
+    end = np.where(np.isnan(first), f.close_day.to_numpy(), np.nan_to_num(first)).astype(np.int64)
+    lo, hi = UIM_TENDER_SPAN
+    want = od + np.floor((lo + u * (hi - lo)) * np.maximum(end - od, 0)).astype(np.int64)
+    day = cal.business_between(want, od, np.maximum(end - 1, od))
+    return np.where(uim, np.minimum(day, np.maximum(end - 1, od)), NO_DAY)
+
+
 def develop(cfg: C.Config, ref, res) -> dict:
     """Cut the developed claims off at the valuation date."""
+    from .refdata import stream
     cal = ref.cal
     V = cal.valuation_day
     occ, f, pay_all = res.occ.copy(), res.feat.copy().reset_index(drop=True), res.pays
@@ -1064,6 +1135,8 @@ def develop(cfg: C.Config, ref, res) -> dict:
     occ, pay_all = occ[occ.occ.isin(f.occ)], pay_all[pay_all.fid.isin(f.fid)]
     n = len(f)
     pos = pd.Series(np.arange(n), index=f.fid.to_numpy())
+    # what the at-fault driver's insurer paid an underinsured motorist claimant is known once it tenders its limit
+    f["tender_day"] = tender_days(f, pay_all, cal, stream(cfg.seed, "underinsured tender"))
 
     known = pay_all[pay_all.day <= V]
     idx = pos.reindex(known.fid).to_numpy()
@@ -1090,7 +1163,10 @@ def develop(cfg: C.Config, ref, res) -> dict:
     occ["report_day"] = occ.occ.map(rep.groupby("occ").open_day.min())       # first notice the company has
     claims = occ[occ.report_day.notna()].copy()
     claims["report_day"] = claims.report_day.astype(int)
-    claims = claims.sort_values(["report_day", "occ"], kind="stable").reset_index(drop=True)
+    # numbered in the order reported; within a day in no particular order (the order the losses were drawn in would
+    # put crashes before roadside calls)
+    claims["tie"] = stream(cfg.seed, "claim order").random(len(claims))
+    claims = claims.sort_values(["report_day", "tie"], kind="stable").drop(columns="tie").reset_index(drop=True)
     claims["claim_id"] = np.arange(1, len(claims) + 1)
     claims["chargeable"] = (claims.chargeable_day > NO_DAY) & (claims.chargeable_day <= V)
     claims["siu_day"] = np.where(claims.siu_day <= V, claims.siu_day, NO_DAY)

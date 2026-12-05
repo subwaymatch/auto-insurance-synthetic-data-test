@@ -1,101 +1,101 @@
 driver_id,latent_risk_factor,race_ethnicity
-59,0.8085,White (non-Hispanic)
-120,0.4197,White (non-Hispanic)
-132,0.3731,Hispanic
-232,0.3203,Hispanic
-425,0.7552,White (non-Hispanic)
-433,0.1663,White (non-Hispanic)
-512,0.1938,Hispanic
-961,0.3355,Black (non-Hispanic)
-974,0.6186,Black (non-Hispanic)
-1059,0.3324,White (non-Hispanic)
-1331,0.4788,Hispanic
-1345,0.8071,Hispanic
-1387,1.0273,Asian or Pacific Islander (non-Hispanic)
-1475,2.4233,White (non-Hispanic)
-1483,0.6107,White (non-Hispanic)
-1529,0.7722,Hispanic
+57,0.8085,White (non-Hispanic)
+118,0.4197,White (non-Hispanic)
+127,0.3731,Hispanic
+221,0.3203,Hispanic
+452,0.7552,White (non-Hispanic)
+462,0.1663,White (non-Hispanic)
+573,0.1938,Hispanic
+1009,0.3355,Black (non-Hispanic)
+1020,0.6186,Black (non-Hispanic)
+1094,0.3324,White (non-Hispanic)
+1359,0.4788,Hispanic
+1370,0.8071,Hispanic
+1406,1.0273,Asian or Pacific Islander (non-Hispanic)
+1484,2.4233,White (non-Hispanic)
+1498,0.6107,White (non-Hispanic)
+1536,0.7722,Hispanic
 1543,0.8333,Hispanic
-1648,0.7384,Black (non-Hispanic)
-1659,0.0113,Black (non-Hispanic)
-1931,0.1318,White (non-Hispanic)
-1935,0.4226,White (non-Hispanic)
-2005,0.2543,Hispanic
-2014,0.4745,Hispanic
-2035,0.7709,White (non-Hispanic)
-2466,0.3016,White (non-Hispanic)
-2553,0.4445,Black (non-Hispanic)
-2571,1.1051,Black (non-Hispanic)
-2881,0.8648,White (non-Hispanic)
-2891,0.1278,White (non-Hispanic)
-3422,0.1697,Hispanic
-3926,0.4026,Hispanic
-3943,0.1727,Hispanic
-4185,0.4179,Hispanic
-4323,0.6721,White (non-Hispanic)
-4376,0.4006,Black (non-Hispanic)
-4391,0.5805,Black (non-Hispanic)
-4436,0.8976,Hispanic
-4470,0.4051,Black (non-Hispanic)
-4514,0.4167,White (non-Hispanic)
-4520,0.1889,White (non-Hispanic)
-4877,0.1139,Black (non-Hispanic)
-4892,0.3818,Black (non-Hispanic)
-5098,0.4487,Black (non-Hispanic)
-5107,0.1538,Black (non-Hispanic)
-5447,0.5477,White (non-Hispanic)
-5638,0.9649,White (non-Hispanic)
-5645,1.8715,White (non-Hispanic)
-5655,0.7414,Black (non-Hispanic)
-5661,0.8456,Black (non-Hispanic)
-6066,0.0322,Hispanic
-6075,1.0891,Hispanic
-6247,0.4366,White (non-Hispanic)
-6383,1.5519,White (non-Hispanic)
-6399,1.2617,White (non-Hispanic)
-7153,1.6054,Hispanic
-7335,0.9853,White (non-Hispanic)
-7459,1.1307,Asian or Pacific Islander (non-Hispanic)
-7594,0.661,White (non-Hispanic)
-7609,0.1863,White (non-Hispanic)
-7683,0.2923,White (non-Hispanic)
-8304,0.1475,Hispanic
-8312,1.462,Hispanic
-8495,0.4649,Hispanic
-8571,0.6703,Black (non-Hispanic)
-8619,0.3727,Hispanic
-8635,0.3762,Hispanic
-8857,2.1505,White (non-Hispanic)
-8881,0.1253,White (non-Hispanic)
-8897,0.6648,White (non-Hispanic)
-9198,0.4542,White (non-Hispanic)
-9214,0.9516,White (non-Hispanic)
-9355,0.4241,Black (non-Hispanic)
-9371,0.902,Black (non-Hispanic)
-9482,0.702,White (non-Hispanic)
-9499,0.7773,Hispanic
-9567,1.5899,White (non-Hispanic)
-9581,0.6874,White (non-Hispanic)
-9754,0.344,White (non-Hispanic)
-9794,0.2551,White (non-Hispanic)
-9812,1.1408,White (non-Hispanic)
-10240,0.381,White (non-Hispanic)
-10448,0.1906,White (non-Hispanic)
-10460,0.6619,White (non-Hispanic)
-10596,0.3282,Black (non-Hispanic)
-10606,0.3762,Black (non-Hispanic)
-10787,0.5745,White (non-Hispanic)
-10924,0.4887,Asian or Pacific Islander (non-Hispanic)
-11038,0.2612,White (non-Hispanic)
-11051,0.2271,White (non-Hispanic)
-11314,0.2453,Hispanic
-11328,0.1391,Hispanic
-11445,1.0613,Black (non-Hispanic)
-11757,0.5856,Black (non-Hispanic)
-11928,0.3315,White (non-Hispanic)
-12200,0.5346,White (non-Hispanic)
-12207,1.0642,White (non-Hispanic)
-12212,0.3594,White (non-Hispanic)
-12219,1.3541,White (non-Hispanic)
-12552,0.5961,White (non-Hispanic)
-13003,1.0562,White (non-Hispanic)
+1640,0.7384,Black (non-Hispanic)
+1649,0.0113,Black (non-Hispanic)
+1926,0.1318,White (non-Hispanic)
+1940,0.4226,White (non-Hispanic)
+1991,0.2543,Hispanic
+1998,0.4745,Hispanic
+2018,0.7709,White (non-Hispanic)
+2472,0.3016,White (non-Hispanic)
+2563,0.4445,Black (non-Hispanic)
+2574,1.1051,Black (non-Hispanic)
+2877,0.8648,White (non-Hispanic)
+2894,0.1278,White (non-Hispanic)
+3330,0.1697,Hispanic
+3836,0.4026,Hispanic
+3844,0.1727,Hispanic
+4100,0.4179,Hispanic
+4260,0.6721,White (non-Hispanic)
+4301,0.4006,Black (non-Hispanic)
+4316,0.5805,Black (non-Hispanic)
+4350,0.8976,Hispanic
+4376,0.4051,Black (non-Hispanic)
+4419,0.4167,White (non-Hispanic)
+4434,0.1889,White (non-Hispanic)
+4792,0.1139,Black (non-Hispanic)
+4804,0.3818,Black (non-Hispanic)
+5010,0.4487,Black (non-Hispanic)
+5020,0.1538,Black (non-Hispanic)
+5297,0.5477,White (non-Hispanic)
+5505,0.9649,White (non-Hispanic)
+5509,1.8715,White (non-Hispanic)
+5516,0.7414,Black (non-Hispanic)
+5526,0.8456,Black (non-Hispanic)
+5907,0.0322,Hispanic
+5920,1.0891,Hispanic
+6100,0.4366,White (non-Hispanic)
+6242,1.5519,White (non-Hispanic)
+6251,1.2617,White (non-Hispanic)
+6944,1.6054,Hispanic
+7132,0.9853,White (non-Hispanic)
+7261,1.1307,Asian or Pacific Islander (non-Hispanic)
+7405,0.661,White (non-Hispanic)
+7419,0.1863,White (non-Hispanic)
+7517,0.2923,White (non-Hispanic)
+8153,0.1475,Hispanic
+8164,1.462,Hispanic
+8332,0.4649,Hispanic
+8405,0.6703,Black (non-Hispanic)
+8450,0.3727,Hispanic
+8466,0.3762,Hispanic
+8727,2.1505,White (non-Hispanic)
+8746,0.1253,White (non-Hispanic)
+8753,0.6648,White (non-Hispanic)
+9086,0.4542,White (non-Hispanic)
+9099,0.9516,White (non-Hispanic)
+9255,0.4241,Black (non-Hispanic)
+9269,0.902,Black (non-Hispanic)
+9383,0.702,White (non-Hispanic)
+9401,0.7773,Hispanic
+9458,1.5899,White (non-Hispanic)
+9471,0.6874,White (non-Hispanic)
+9649,0.344,White (non-Hispanic)
+9698,0.2551,White (non-Hispanic)
+9714,1.1408,White (non-Hispanic)
+10165,0.381,White (non-Hispanic)
+10351,0.1906,White (non-Hispanic)
+10363,0.6619,White (non-Hispanic)
+10508,0.3282,Black (non-Hispanic)
+10526,0.3762,Black (non-Hispanic)
+10697,0.5745,White (non-Hispanic)
+10851,0.4887,Asian or Pacific Islander (non-Hispanic)
+10965,0.2612,White (non-Hispanic)
+10976,0.2271,White (non-Hispanic)
+11216,0.2453,Hispanic
+11231,0.1391,Hispanic
+11359,1.0613,Black (non-Hispanic)
+11678,0.5856,Black (non-Hispanic)
+11862,0.3315,White (non-Hispanic)
+12136,0.5346,White (non-Hispanic)
+12143,1.0642,White (non-Hispanic)
+12150,0.3594,White (non-Hispanic)
+12157,1.3541,White (non-Hispanic)
+12465,0.5961,White (non-Hispanic)
+12942,1.0562,White (non-Hispanic)

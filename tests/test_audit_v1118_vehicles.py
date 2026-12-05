@@ -147,7 +147,7 @@ class LoanTermTest(unittest.TestCase):
 
 
 class BuyoutTimingTest(unittest.TestCase):
-    """simulate._renewal_changes and _settle_at_end: a lease bought out, or a loan's last instalment, is recorded with a
+    """simulate._scheduled_at_renewal and _settle_at_end: a lease bought out, or a loan's last instalment, is recorded with a
     renewal only if it came by the renewal's offer day (no row rated before it shows it); a lease bought out before
     the policy ended (by the valuation date) is recorded as the policy ends."""
 
@@ -161,7 +161,7 @@ class BuyoutTimingTest(unittest.TestCase):
              "coll_ded_opt": f(1), "comp_ded_opt": f(1), "msrp": f(30_000.0), "condition": f(1.0), "service_day": f(-200),
              "odo_at": f(10_000.0), "odo_day": f(0), "true_miles": f(10_000.0), "loan_start": f(-500), "loan_months": f(36),
              "buy_months": f(0), "loan_amount": f(30_000.0), "loan_apr": f(0.05), "loan_balloon": f(17_000.0),
-             "buy_apr": f(0.0)}
+             "buy_apr": f(0.0), "removal_reason": f(0), "removed_day": f(-1), "removal_known": f(-1)}
         p = {"bi_opt": f(2), "um_opt": f(2), "zi": f(0)}
         return SimpleNamespace(st=SimpleNamespace(v=v, p=p), R=np.random.default_rng(0), R_umpd=np.random.default_rng(1),
                                ref=SimpleNamespace(cal=CAL))
@@ -174,6 +174,8 @@ class BuyoutTimingTest(unittest.TestCase):
         due = day("2023-06-01")
         offer = np.array([due - 10, due, due - 10, due + 5])               # each renewal begins a month after the buyout
         renewal = np.full(4, due + 30)
+        # (the company's own changes, priced in the offer, come first: then the customer's, here none)
+        simulate._scheduled_at_renewal(s, np.ones(4, dtype=bool), renewal, offer)
         simulate._renewal_changes(s, np.ones(4, dtype=bool), renewal, np.full(4, 1e-9), np.zeros(4), offer)
         self.assertEqual(v["ownership"].tolist(), ["Leased", "Owned", "Financed", "Owned"])
         self.assertEqual(v["has_gap"].tolist(), [True, False, True, False])

@@ -11,8 +11,9 @@ Two things happen here, after every table is built:
   (license_plates, called by tables.build, which knows when each car was bought).
 
 * Surrogate keys. The integer ..._id columns are renumbered in the order the records were created (a policy
-  by the day it was written, a term by the day it was offered, a driver or vehicle by the day it joined, an
-  exposure row by the day it was rated, a claim feature by the day it was opened), as an auto-increment key
+  by the day it was written, a term by the day it was issued (new business when bound, a renewal when it takes
+  effect: until then it is an offer), a driver or vehicle by the day it joined, an exposure row by the day it was
+  rated or, for a renewal's, issued, a claim feature by the day it was opened), as an auto-increment key
   would be. The simulation builds its records in another order (the opening book first, then one pass per
   term), and that order must not show in the data.
 
@@ -70,8 +71,8 @@ PLATE_FORMAT = re.compile(r"[A-Z]{2} \d{5}|[A-Z]\d{2} \d{4}")
 # in 2012; comparative-rater and online quoting came in 2014, the correspondence system in 2016 and the telematics
 # program in 2018.
 KEY_SYSTEMS = {
-    "policy": ("written", C.FOUNDED), "policy_term": ("offer_date", C.FOUNDED), "driver": ("added_date", C.FOUNDED),
-    "insured_vehicle": ("added_date", C.FOUNDED), "exposure": ("rating_date", C.FOUNDED),
+    "policy": ("written", C.FOUNDED), "policy_term": ("issued", C.FOUNDED), "driver": ("added_date", C.FOUNDED),
+    "insured_vehicle": ("added_date", C.FOUNDED), "exposure": ("issued", C.FOUNDED),
     "premium_transaction": ("processed_date", C.FOUNDED), "renewal_offer": ("offer_date", C.FOUNDED),
     "driver_incident": ("known_date", C.FOUNDED), "agency": ("appointment_date", C.FOUNDED),
     "producer": ("start_date", C.FOUNDED), "agency_statement": ("statement_month", C.FOUNDED),
@@ -202,6 +203,20 @@ def _rank(*keys) -> np.ndarray:
     return r
 
 
+def term_issued(term: pd.DataFrame, day) -> np.ndarray:
+    """The day each policy term was issued, as a day number (`day` turns dates into them): new business on its rating
+    date, when it was quoted and bound; a renewal on its effective date, when it is booked and billed (until then it
+    is an offer: renewal_offer, which the company keeps for every renewal, taken or not)."""
+    return np.where(term.business_type.to_numpy() == "New", day(term.rating_date), day(term.effective_date))
+
+
+def exposure_issued(e: pd.DataFrame, term: pd.DataFrame, day) -> np.ndarray:
+    """The day each exposure row was issued: the day it was rated, but no sooner than its term was issued (term_issued:
+    a renewal's rows, rated with the offer or a revision of it, are issued with the renewal)."""
+    issued = pd.Series(term_issued(term, day), index=term.policy_term_id.to_numpy())
+    return np.maximum(day(e.rating_date), issued.reindex(e.policy_term_id).to_numpy())
+
+
 def _remap(tables: dict, table: str, new_id: np.ndarray) -> None:
     """Give `table` new primary key values (aligned with its rows) and carry them to every foreign key that
     points at it, in the data tables and the answer key alike. The table is then sorted by its key."""
@@ -260,7 +275,7 @@ def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
 
     # ---- terms, drivers, vehicles, exposure rows: in the order they were created
     t = both["policy_term"]
-    _remap(both, "policy_term", _rank(day(t.offer_date), t.policy_id.to_numpy(), t.term_number.to_numpy()))
+    _remap(both, "policy_term", _rank(term_issued(t, day), t.policy_id.to_numpy(), t.term_number.to_numpy()))
     d = both["driver"]
     d.insert(2, "driver_number", d.assign(a=day(d.added_date)).sort_values(["policy_id", "a", "driver_id"], kind="stable")
              .groupby("policy_id").cumcount().add(1).reindex(d.index).to_numpy())
@@ -278,8 +293,8 @@ def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
     both["insured_vehicle"] = v = v.drop(columns="vin_prefix")       # the catalogue's pattern: the VIN's first ten characters
     _remap(both, "insured_vehicle", _rank(day(v.added_date), v.policy_id.to_numpy(), v.insured_vehicle_id.to_numpy()))
     e = both["exposure"]
-    _remap(both, "exposure", _rank(day(e.rating_date), e.policy_term_id.to_numpy(), e.endorsement_number.to_numpy(),
-                                   e.insured_vehicle_id.to_numpy()))
+    _remap(both, "exposure", _rank(exposure_issued(e, both["policy_term"], day), e.policy_term_id.to_numpy(),
+                                   e.endorsement_number.to_numpy(), e.insured_vehicle_id.to_numpy()))
 
     # ---- claims: a number from the report year and a sequence; features opened later are numbered later
     c = both["claim"]
@@ -290,7 +305,14 @@ def finish(cfg: C.Config, cal, T: dict, K: dict) -> None:
     k = f.assign(o=day(f.open_date)).sort_values(["claim_id", "o", "claim_feature_id"], kind="stable").groupby("claim_id").cumcount().add(1)
     f.insert(2, "feature_number", c.set_index("claim_id").claim_number.reindex(f.claim_id).to_numpy()
              + "-" + k.reindex(f.index).astype(str).str.zfill(2).to_numpy())
-    _remap(both, "claim_feature", _rank(day(f.open_date), f.claim_id.to_numpy(), f.claim_feature_id.to_numpy()))
+    # numbered in the order opened. Within a day the claims a feature is opened on come in no particular order (by
+    # claim_id, a feature opened late on an older claim would come first); a claim's own features opened together
+    # stay together, in the order the claim lists them
+    o = day(f.open_date)
+    together = f.claim_id.to_numpy().astype(np.int64) * 100_000 + (o - o.min())
+    groups, which = np.unique(together, return_inverse=True)
+    shuffle = stream(cfg.seed, "feature order").random(len(groups))[which]
+    _remap(both, "claim_feature", _rank(o, shuffle, f.claim_feature_id.to_numpy()))
     en = both["telematics_enrollment"]
     _remap(both, "telematics_enrollment", _rank(day(en.enrollment_date), en.policy_id.to_numpy()))
 
@@ -350,6 +372,10 @@ def surrogate_keys(cfg: C.Config, cal, T: dict, K: dict) -> None:
             created = assigned
         elif table == "agency_statement":                       # a statement is drawn up when its month closes
             created = day(pd.to_datetime(t[col] + "-01") + pd.offsets.MonthEnd(0))
+        elif table == "policy_term":                             # issued: new business when bound, a renewal when
+            created = term_issued(t, day)                        # it takes effect (an offer until then)
+        elif table == "exposure":
+            created = exposure_issued(t, both["policy_term"], day)        # (its keys as renumbered above)
         elif table == "claimant":                                # set up when the person's first feature was opened
             f = both["claim_feature"].dropna(subset=["claimant_id"])
             created = day(f.groupby(f.claimant_id.astype(np.int64)).open_date.min().reindex(t[pk]))
