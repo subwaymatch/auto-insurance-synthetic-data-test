@@ -105,10 +105,20 @@ def read_info(db: Database, where: str) -> dict | None:
     if res.returncode == 0 and isinstance(out, list) and out and out[0].get("success"):
         rows = out[0].get("results") or []
         return rows[0] if rows else None
-    error = out.get("error", {}).get("text", "") if isinstance(out, dict) else ""
-    if f"no such table: {LOAD_INFO_TABLE}" in error:
+    if f"no such table: {LOAD_INFO_TABLE}" in error_text(out):
         return None
     raise SystemExit(f"could not read {LOAD_INFO_TABLE} from {db.name}:\n{res.stdout}{res.stderr}")
+
+
+def error_text(out: object) -> str:
+    """The error in `wrangler d1 execute --json` output, with its notes. Locally the SQLite error is the error's
+    text; remotely the text says the API request failed and the SQLite error is in a note."""
+    error = out.get("error") if isinstance(out, dict) else None
+    if not isinstance(error, dict):
+        return ""
+    notes = error.get("notes") if isinstance(error.get("notes"), list) else []
+    texts = [error.get("text")] + [n.get("text") for n in notes if isinstance(n, dict)]
+    return "\n".join(t for t in texts if isinstance(t, str))
 
 
 def serving(dbs: list[Database]) -> Database | None:
