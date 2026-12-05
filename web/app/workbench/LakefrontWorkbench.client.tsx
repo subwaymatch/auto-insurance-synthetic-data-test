@@ -999,11 +999,11 @@ function Workbench() {
           <span className="lf-read-only">Read-only · runs on the full dataset</span>
           <div className="header-sep" />
           <nav className="lf-header-links" aria-label="Lakefront">
-            <Link className="header-btn" to="/data-dictionary/">
+            <Link className="header-btn" to="/data-dictionary/" target="_blank" rel="noopener noreferrer">
               <BookOpen size={14} aria-hidden="true" />
               <span className="lf-link-label">Dictionary</span>
             </Link>
-            <Link className="header-btn" to="/data-model/">
+            <Link className="header-btn" to="/data-model/" target="_blank" rel="noopener noreferrer">
               <Network size={14} aria-hidden="true" />
               <span className="lf-link-label">Data model</span>
             </Link>
@@ -1021,10 +1021,6 @@ function Workbench() {
 
         <div className="sql-shell" ref={shellRef}>
           <aside className="sql-sidebar" aria-label="Database explorer">
-            <div className="lf-sidebar-heading">
-              <span>Lakefront{schema ? ` · ${tables.length} tables` : ""}</span>
-              <Link to="/data-dictionary/">Dictionary</Link>
-            </div>
             <div className="sql-sidebar-body">
               <div className="sql-sidebar-content">
                 <div className="sql-tree">
