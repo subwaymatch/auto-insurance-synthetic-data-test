@@ -1,6 +1,6 @@
 # Realism audit of the Chicago auto insurance dataset, v1.1.10
 
-Reviewed November 25, 2026. The audited revision of `main` and tag `v1.1.10` is `7f6f4d1c393e3873365b3e7474dd98dfcc036849`, which includes the fixes from PRs #16–18. This report covers fresh builds from that revision. [Audited source](https://github.com/subwaymatch/auto-insurance-synthetic-data-test/tree/7f6f4d1c393e3873365b3e7474dd98dfcc036849) · [Prior findings and responses](review_response.md)
+Reviewed November 25, 2026. The audited revision of `main` and tag `v1.1.10` is `7f6f4d1c393e3873365b3e7474dd98dfcc036849`, which includes the fixes from PRs #16–18. This report covers fresh builds from that revision. [Audited source](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/tree/7f6f4d1c393e3873365b3e7474dd98dfcc036849) · [Prior findings and responses](review_response.md)
 
 **Verdict.** The book is credible for teaching portfolio-level premium, loss ratios, and retention. The claim-cost distribution resembles the real comparison portfolio through much of its range, and the simulated book reproduces the expected direction of customer attrition after a claim. Two uses need particular care. A small set of original renewal offers uses information received weeks later. Roughly two-thirds of the published hard-braking rates cannot have come from a whole number of events over the recorded miles. Fix the renewal history first for point-in-time modeling, and the event rates first for driving-behavior exercises.
 
