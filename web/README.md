@@ -170,7 +170,10 @@ data. To load from your own computer, with `npx wrangler login` first and the SQ
 
 `app/workbench/` is a copy of Dataslope's SQLite workbench (its `app/_components/sql/` and the files they use),
 kept in Dataslope's folder layout so changes there can be carried over file by file. It matches Dataslope's `main` at
-`950ecec` (December 5, 2026). To carry over later changes, take each changed file as it is when the copy here is
+`950ecec` (December 5, 2026), plus two of Dataslope's later fixes in `playground.css` and `sqlPlayground.css`:
+context menus paint above the editor/results splitter, and the result grid scrolls past its last row. Those count as
+changes made here, so the next carry-over merges both files rather than copying them, and the merge sees the same
+change on both sides. To carry over later changes, take each changed file as it is when the copy here is
 unchanged from `950ecec`, and otherwise merge it three ways with `950ecec` as the base (`git merge-file`); changes
 to `SqlPlayground.tsx` go into `LakefrontWorkbench.client.tsx` by hand. `sql/utils/explain.test.ts` is Dataslope's
 `__tests__/explain.test.ts`, run with `node --test`. What changed:

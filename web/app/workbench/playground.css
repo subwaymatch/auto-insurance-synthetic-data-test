@@ -3012,6 +3012,22 @@ input[type="range"].fs-slider:disabled {
   transform: scale(0.96) translateY(-4px);
 }
 
+/* The z-index above never reaches the page. Base UI positions a popup by
+   giving its positioner `position: fixed` and a `transform`, which makes
+   the positioner a stacking context of its own: the popup's 9999 only
+   ranks it against its siblings in there, and the positioner itself sits
+   at `z-index: auto`, under anything on the page with a positive one. The
+   SQL playgrounds' editor/results splitter is `z-index: 1`, so its hairline
+   ran across every menu that opened over it.
+
+   So the z-index goes on the positioner: the element that directly holds a
+   `.bui-popup`. `:where()` keeps the rule at zero specificity, so the
+   positioners that already set their own level (the 500s and 600s that
+   rank tooltips under these menus) keep it. */
+:where(:has(> .bui-popup)) {
+  z-index: 9999;
+}
+
 /* The legacy .examples-dropdown rule used `position: absolute` because
    it was anchored against `.header-action-wrap`. With Base UI's Menu it
    is portalled and positioned via the Positioner element, so we strip
