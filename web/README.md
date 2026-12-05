@@ -96,7 +96,7 @@ There is no database to create by hand, and no id to commit.
 
    | Setting | Value |
    | --- | --- |
-   | Worker name | `lakefront-dataset-docs`. It must match `name` in `wrangler.jsonc`. |
+   | Worker name | `lakefront-dataset`. It must match `name` in `wrangler.jsonc`. |
    | Production branch | `main` |
    | Root directory | `web` |
    | Build command | `pip install -r ../site/requirements.txt && npm run build` |
