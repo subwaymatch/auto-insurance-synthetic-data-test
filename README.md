@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo/lakefront-logo-dark.svg">
+    <img src="brand/logo/lakefront-logo.svg" alt="Lakefront" width="320">
+  </picture>
+</p>
+
 # Synthetic auto insurance data for Chicago and its suburbs
 
 A seeded generator that produces a realistic personal auto insurance book for one fictional
