@@ -64,8 +64,11 @@ npm run d1:load:local
 
 `build_d1_sql.py` writes `build/d1/lakefront.sql` (about 530 MB for the release's 43,368 policies), then loads it
 into an in-memory SQLite database with foreign keys enforced and compares every table with the source, so a file
-that would fail in D1 fails here first. `npm run d1:load:local` runs `scripts/load_d1.py --local`, which loads it the
-way the site's data is loaded (below), into the local copies of the two databases.
+that would fail in D1 fails here first. It then runs the file's `DROP TABLE` statements again over that complete
+load, as the next load into the same database will. They can clear it because the file first empties
+`policy.named_insured_driver_id`: policy names its insured driver and each driver names its policy, so neither table
+could be dropped while the other's rows name it. `npm run d1:load:local` runs `scripts/load_d1.py --local`, which
+loads it the way the site's data is loaded (below), into the local copies of the two databases.
 
 ```bash
 npm run dev
@@ -149,6 +152,10 @@ by dropping every table. So the site never reads the database being loaded:
 - `load_d1.py` reads both, loads into the one the site is not serving, and checks the hash afterwards. The site
   switches over within 30 seconds. A load that fails leaves no `lakefront_load_info` row (or, if D1 rolls it back,
   the older one), so the site keeps serving the other database.
+- It loads the file as a series of imports, not one: D1 resets a database whose import uses too much CPU, which a
+  single 530 MB import did. The file is split at statement boundaries into chunks of table data of about 50 MB, then
+  chunks of ten `CREATE INDEX` statements, then the `lakefront_load_info` row, about 20 imports in all. A chunk that
+  fails is tried once more, and the load stops if it fails again; the next load starts over from the first chunk.
 - If the site already serves the same data (a push that changed only the dictionary, say), it stops there. If the
   other database already holds it (going back to an earlier release), it only marks that one as loaded now.
 

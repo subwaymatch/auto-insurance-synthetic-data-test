@@ -15,7 +15,9 @@ writer, scripts/release_formats.py, which checks every foreign key), written the
   checks foreign keys as each row arrives;
 - rows in multi-row INSERTs kept under D1's 100 KB statement limit;
 - indexes created after the rows, which is faster;
-- by default, DROP TABLE statements first (children first), so loading the file replaces what the database held;
+- by default, DROP TABLE statements first (children first), so loading the file replaces what the database held,
+  after emptying the column that closes the loop between policy and driver, which would otherwise keep both
+  from being dropped;
 - the table lakefront_load_info dropped by the first statement and written by the last, with a hash of the data and
   the time the load finished. A database whose load is still running, or failed, has no such row, which is how the
   Worker tells a complete load from one in progress (workers/liveDb.ts).
@@ -24,7 +26,8 @@ Only the student tables are written. The answer key (output/answer_key/, every *
 unreported_claim) is never read: the website's SQL viewer cannot query what is not in D1.
 
 With --check (the default), the file is also loaded into an in-memory SQLite database with foreign keys enforced,
-the same rules D1 applies, and its row counts are compared with the CSV files.
+the same rules D1 applies, and every table is compared with the database it was written from. Then the file's
+DROP statements run again over that complete load, as they will at the next load into the same D1 database.
 """
 from __future__ import annotations
 
@@ -184,6 +187,13 @@ def write_sql(db: Path, out: Path, drop: bool, source: str) -> tuple[dict[str, i
         fh = HashingWriter(raw)
         if drop:
             fh.write(f"DROP TABLE IF EXISTS {FIXUP_TABLE};\n")
+            # A deferred column closes a loop (policy names its insured driver, each driver its policy). In a
+            # database holding a complete load, neither table could be dropped while the other's rows name it,
+            # since D1 checks foreign keys as each statement runs: so empty that column first. CREATE TABLE IF NOT
+            # EXISTS lets the UPDATE run in an empty database; the table is dropped just below.
+            for t, c in deferred:
+                fh.write(f"CREATE TABLE IF NOT EXISTS {quote_ident(t)} ({quote_ident(c)});\n")
+                fh.write(f"UPDATE {quote_ident(t)} SET {quote_ident(c)} = NULL;\n")
             for t in reversed(order):
                 fh.write(f"DROP TABLE IF EXISTS {quote_ident(t)};\n")
         # Every table first: SQLite will not insert into a table whose foreign keys name a missing table.
@@ -254,27 +264,33 @@ def table_digest(con: sqlite3.Connection, table: str) -> tuple[int, str]:
     return n, h.hexdigest()
 
 
+def statements(sql_file: Path):
+    """The file's statements, in order and as written; comment lines between statements are left out."""
+    lines: list[str] = []
+    with sql_file.open(encoding="utf-8", newline="") as fh:
+        for line in fh:
+            if not lines and (line.startswith("--") or not line.strip()):
+                continue
+            lines.append(line)
+            # A line ending in ";" can be inside a string value: only a complete statement ends one.
+            if line.rstrip().endswith(";"):
+                text = "".join(lines)
+                if sqlite3.complete_statement(text):
+                    yield text if text.endswith("\n") else text + "\n"
+                    lines = []
+    if "".join(lines).strip():
+        raise SystemExit(f"{sql_file} ends in the middle of a statement")
+
+
 def check(sql_file: Path, source: Path, content_hash: str) -> None:
     """Load the file statement by statement with foreign keys enforced, as D1 does, and compare every table with
     the database it was written from."""
     con = sqlite3.connect(":memory:")
     con.execute("PRAGMA foreign_keys = ON")
-    statement = []
-    with sql_file.open(encoding="utf-8") as fh:
-        for line in fh:
-            if not statement and line.startswith("--"):
-                continue
-            statement.append(line)
-            if not line.rstrip().endswith(";"):
-                continue
-            text = "".join(statement)
-            if sqlite3.complete_statement(text):
-                if len(text.encode("utf-8")) > 100_000:
-                    raise SystemExit(f"a statement is longer than D1's 100,000-byte limit: {text[:80]}...")
-                con.execute(text)
-                statement = []
-    if "".join(statement).strip():
-        raise SystemExit("the file ends in the middle of a statement")
+    for text in statements(sql_file):
+        if len(text.encode("utf-8")) > 100_000:
+            raise SystemExit(f"a statement is longer than D1's 100,000-byte limit: {text[:80]}...")
+        con.execute(text)
     con.commit()
     if con.execute("PRAGMA foreign_key_check").fetchall():
         raise SystemExit("foreign keys do not resolve after loading")
@@ -293,6 +309,21 @@ def check(sql_file: Path, source: Path, content_hash: str) -> None:
     if wrong:
         raise SystemExit(f"tables whose contents differ after loading: {wrong}")
     src.close()
+    # The next load into this database starts with the same statements, up to the first CREATE TABLE: they must
+    # clear a complete load, with foreign keys checked as each one runs.
+    drops = 0
+    for text in statements(sql_file):
+        if text.startswith("CREATE TABLE ") and not text.startswith("CREATE TABLE IF NOT EXISTS "):
+            break
+        try:
+            con.execute(text)
+        except sqlite3.Error as e:
+            raise SystemExit(f"loading the file again would fail at {text.strip()[:80]}: {e}") from None
+        drops += text.startswith('DROP TABLE IF EXISTS "')
+    con.commit()
+    left = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    if drops and left:
+        raise SystemExit(f"loading the file again would leave these tables in place: {left}")
     con.close()
 
 
@@ -326,7 +357,8 @@ def main() -> None:
             raise SystemExit("the file's last statement does not read back")
         if not args.no_check:
             check(args.out, db, content_hash)
-            print("checked: the file loads into SQLite with foreign keys enforced, and every table matches")
+            print("checked: the file loads into SQLite with foreign keys enforced, every table matches, "
+                  "and loading it again would replace it")
 
 
 if __name__ == "__main__":
