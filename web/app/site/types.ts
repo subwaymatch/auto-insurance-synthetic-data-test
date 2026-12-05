@@ -84,3 +84,19 @@ export interface TableSummary {
   rows: number | null;
   columns: number;
 }
+
+/** A table as the data model page's ER diagram draws it: its columns with their keys. */
+export interface ErTable {
+  name: string;
+  group: string;
+  rows: number | null;
+  columns: ErColumn[];
+}
+
+export interface ErColumn {
+  name: string;
+  type: string;
+  pk: boolean;
+  /** The column this one's foreign key points to. */
+  fk: { table: string; column: string } | null;
+}

@@ -12,6 +12,7 @@ it.
 | --- | --- |
 | `app/routes/` | The pages: home, the Markdown pages, the data dictionary, `/query/`, `robots.txt`, `sitemap.xml` |
 | `app/workbench/` | The SQL viewer, copied from Dataslope's SQLite workbench and slimmed (see below) |
+| `app/site/ErDiagram*.tsx` | The data model page's diagram of every table and key: React Flow, laid out by ELK, adapted from Dataslope's ER diagram |
 | `workers/api.ts` | `POST /api/query` and `GET /api/schema`, served from the D1 database `liveDb.ts` picks |
 | `workers/liveDb.ts` | Which of the two D1 databases holds the newest complete load (tested in `liveDb.test.ts`) |
 | `workers/sqlGuard.ts` | What makes the API read-only (tested in `sqlGuard.test.ts`) |

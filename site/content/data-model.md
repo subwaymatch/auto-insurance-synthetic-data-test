@@ -5,16 +5,22 @@ nav_title: Data Model
 eyebrow: The data
 lede: How the 43 tables fit together, which ones hold history, and how to join them without counting anything twice.
 wide: true
-description: The Lakefront data model: a diagram of how the tables link, their keys, current versus historical values, dates and the valuation cut-off, and safe ways to join them.
+description: The Lakefront data model: diagrams of how the tables link, their keys, current versus historical values, dates and the valuation cut-off, and safe ways to join them.
 ---
 
 ## The tables and how they link
 
-Each box is a table; a line joins a table to the one its key points to (the dot marks the table being pointed to). Click a box to open the table in the data dictionary. The diagram shows the main links only: the [data dictionary](/data-dictionary/) lists every key, and the SQLite release declares them all.
+Each box is a table; a line joins a table to the one its key points to (the dot marks the table being pointed to). Click a box to open the table in the data dictionary. The diagram shows the main links only: the [diagram of every key](#every-table-and-key) below has them all, as do the [data dictionary](/data-dictionary/) and the SQLite release.
 
 <!-- data-model-diagram -->
 
 The spine of the data runs from left to right: an **agency** sells a **policy**; the policy has **terms**, **drivers** and **vehicles**; each vehicle’s cover for each stretch of time is an **exposure** row; a **claim** arises under one exposure row and has **features**, **payments** and **reserve changes**. Billing hangs off the policy terms, and the **general ledger** summarizes premiums, billing, commission and claims by month.
+
+## Every table and key
+
+This diagram has every table and every foreign key. Each table lists its primary key (the key icon), its foreign keys (the link icon) and the columns other tables' keys point to; **All columns** lists the rest as well. A line runs from a foreign key to the column it points to: the bar marks the column pointed to, and the crow's foot the table holding the key, many of whose rows can point to the same one. Click a table to highlight its keys and the tables at their other ends, or the arrow by its name to open it in the data dictionary.
+
+<!-- er-diagram -->
 
 ## What one row is
 
