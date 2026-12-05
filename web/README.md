@@ -1,7 +1,8 @@
 # Lakefront web app
 
 The Lakefront website as a React app on Cloudflare Workers, with a SQL viewer at `/query/` that runs read-only
-queries on the full dataset in a Cloudflare D1 database.
+queries on the full dataset in Cloudflare D1. The data is reloaded automatically whenever the generator changes on
+`main` (see [Loading the data](#loading-the-data)).
 
 The GitHub Pages site in [`../site/`](../site/) is unchanged and keeps publishing. This app renders the same
 Markdown pages, data dictionary and stylesheet, so the two sites read the same.
@@ -10,17 +11,20 @@ Markdown pages, data dictionary and stylesheet, so the two sites read the same.
 | --- | --- |
 | `app/routes/` | The pages: home, the Markdown pages, the data dictionary, `/query/`, `robots.txt`, `sitemap.xml` |
 | `app/workbench/` | The SQL viewer, copied from Dataslope's SQLite workbench and slimmed (see below) |
-| `workers/api.ts` | `POST /api/query` and `GET /api/schema`, served from the D1 database bound as `DB` |
+| `workers/api.ts` | `POST /api/query` and `GET /api/schema`, served from the D1 database `liveDb.ts` picks |
+| `workers/liveDb.ts` | Which of the two D1 databases holds the newest complete load (tested in `liveDb.test.ts`) |
 | `workers/sqlGuard.ts` | What makes the API read-only (tested in `sqlGuard.test.ts`) |
 | `scripts/export_content.py` | Renders `site/content/*.md` and `site/dictionary/` to `app/generated/content.json` |
 | `scripts/build_d1_sql.py` | Writes the student tables as one SQL file to load into D1 |
+| `scripts/load_d1.py` | Loads that file into the D1 database the site is not serving |
 
 ## The answer key is not here
 
 The answer key (every `*_truth` table and `unreported_claim`) is not in D1, the API, the data dictionary or the SQL
 viewer, for anyone. `build_d1_sql.py` never reads `answer_key/` and refuses to write a file that would contain one of
-those tables, and `export_content.py` leaves them out of the dictionary and fails if one slips through. Instructors
-get the answer key from the release files, as before.
+those tables, and `export_content.py` leaves them out of the dictionary and fails if one slips through. The
+[data workflow](../.github/workflows/web-data.yml) downloads only the release's student zip, never the answer key's.
+Instructors get the answer key from the release files, as before.
 
 ## Run it locally
 
@@ -34,9 +38,10 @@ pip install -r ../site/requirements.txt
 npm install
 ```
 
-Build the data, then load it into the local D1 database (kept in `.wrangler/`). From the repository root,
-`generate.py` writes the data; or unzip a release's student CSV zip (`chicago-auto-insurance-data-<tag>-csv.zip`) into
-a folder and use that.
+Build the data, then load it into the local D1 databases (kept in `.wrangler/`). From the repository root,
+`generate.py` writes the data. Or skip the next two steps: unzip a release's student SQLite zip
+(`chicago-auto-insurance-data-<tag>-sqlite.zip`) and run `python3 scripts/build_d1_sql.py --sqlite <its .sqlite file>`,
+which needs no packages.
 
 ```bash
 pip install -r ../requirements.txt
@@ -56,7 +61,8 @@ npm run d1:load:local
 
 `build_d1_sql.py` writes `build/d1/lakefront.sql` (about 530 MB for the release's 43,368 policies), then loads it
 into an in-memory SQLite database with foreign keys enforced and compares every table with the source, so a file
-that would fail in D1 fails here first.
+that would fail in D1 fails here first. `npm run d1:load:local` runs `scripts/load_d1.py --local`, which loads it the
+way the site's data is loaded (below), into the local copies of the two databases.
 
 ```bash
 npm run dev
@@ -77,13 +83,13 @@ npm run typecheck
 Cloudflare Workers Builds deploys the app. The Worker is connected to this repository in the Cloudflare dashboard: it
 builds each push that changes the app or its content, deploys `main`, and uploads a preview version of other
 branches. The [Web app workflow](../.github/workflows/web.yml) only checks (typecheck, tests and a build) and does
-not deploy. Neither one loads data.
+not deploy. The data is loaded by a third, the [Web app data workflow](../.github/workflows/web-data.yml).
 
 ### One-time setup
 
-`wrangler.jsonc` names the D1 database (`lakefront`) but gives no id. Each deploy finds the database by name and
-binds it, and the first deploy creates it, empty, when there is none (Wrangler's automatic provisioning). There is no
-database to create by hand, and no id to commit.
+`wrangler.jsonc` names the two D1 databases (`lakefront-a` and `lakefront-b`) but gives no ids. Each deploy finds
+them by name and binds them, and creates them, empty, when they do not exist yet (Wrangler's automatic provisioning).
+There is no database to create by hand, and no id to commit.
 
 1. In the Cloudflare dashboard, under Workers & Pages, create an application by importing this repository, with
    these settings (later under the Worker's Settings, Build):
@@ -99,12 +105,13 @@ database to create by hand, and no id to commit.
    | Build watch paths, include | `web/*`, `site/*`, `samples/*`, `autoins/schema.py`, `brand/logo/*` |
 
 2. Let the build token use D1. The token Workers Builds creates can edit Workers, KV and R2 but not D1, and Wrangler
-   needs D1 to find or create the database. Under My Profile, API Tokens, edit that token and add the permission
+   needs D1 to find or create the databases. Under My Profile, API Tokens, edit that token and add the permission
    Account, D1, Edit. If a build already failed without it, retry the build.
-3. Load the data once the first deploy has created the database. With `npx wrangler login` first, from `web/`, and
-   after building `build/d1/lakefront.sql` as in [Run it locally](#run-it-locally):
-   `npx wrangler d1 execute lakefront --remote --file build/d1/lakefront.sql --yes`. This takes several minutes.
-   Until then the site works and the SQL viewer shows no tables.
+3. Let GitHub load the data. Create an API token with the permission Account, D1, Edit (My Profile, API Tokens,
+   Create Token, Custom token), and add two repository secrets on GitHub (Settings, Secrets and variables, Actions):
+   `CLOUDFLARE_API_TOKEN`, that token, and `CLOUDFLARE_ACCOUNT_ID`, the account's id (on the Workers & Pages
+   overview). Then run the Web app data workflow once from the Actions tab, with the tag `latest`. It loads the
+   data in several minutes. Until then the site works and the SQL viewer shows no tables.
 
 Workers Builds installs the npm packages from `package-lock.json` before the build command runs. The build command
 installs Markdown and Jinja2 because `npm run build` starts with `scripts/export_content.py`, which renders the site's
@@ -116,18 +123,34 @@ Preview versions use the same database, which the API only reads. Do not use `np
 branches (the dashboard may offer it): it binds only databases listed with an id under `previews`, so a preview would
 have no database.
 
-To deploy by hand instead: `npm run deploy`. If that deploy creates the database, Wrangler writes its id into
+To deploy by hand instead: `npm run deploy`. If that deploy creates the databases, Wrangler writes their ids into
 `wrangler.jsonc`; committing that change and discarding it both work.
 
-### New data
+## Loading the data
 
-The SQL file starts by dropping every table, so loading it into the live database leaves the viewer without tables
-until the load finishes. For a new release, load it into a new database and switch over:
+Every push to `main` that changes the generator makes the [Release dataset](../.github/workflows/release.yml)
+workflow rebuild the rolling `latest` release. When that succeeds, the
+[Web app data workflow](../.github/workflows/web-data.yml) downloads the release's student SQLite zip, checks it
+against the release's `SHA256SUMS.txt`, writes the SQL file with `build_d1_sql.py`, and runs
+`scripts/load_d1.py --remote`. Nothing else needs doing; the Worker is not redeployed.
 
-1. `npx wrangler d1 create lakefront-v1-2-0`, and load the new file into it with `--remote`.
-2. Change `database_name` in `wrangler.jsonc` to `lakefront-v1-2-0` and merge it to `main`. The deploy finds the new
-   database by name.
-3. Delete the old database once the new one is serving: `npx wrangler d1 delete lakefront`.
+Wrangler warns that a database "will be unavailable to serve queries" while a file loads into it, and the file starts
+by dropping every table. So the site never reads the database being loaded:
+
+- The Worker binds two databases, `lakefront-a` and `lakefront-b`. Each load starts by dropping the table
+  `lakefront_load_info` and ends by writing it, with a hash of the data and the time the load finished.
+- The API reads the database whose load finished last (`workers/liveDb.ts`). It checks every 30 seconds in each
+  Worker instance, and keeps what it knew about a database that does not answer in time.
+- `load_d1.py` reads both, loads into the one the site is not serving, and checks the hash afterwards. The site
+  switches over within 30 seconds. A load that fails leaves no `lakefront_load_info` row (or, if D1 rolls it back,
+  the older one), so the site keeps serving the other database.
+- If the site already serves the same data (a push that changed only the dictionary, say), it stops there. If the
+  other database already holds it (going back to an earlier release), it only marks that one as loaded now.
+
+To load a versioned release instead, run the workflow from the Actions tab with its tag, such as `v1.2.0`; the
+next change to the generator loads `latest` again. Tick "force" to load even when the site already serves the same
+data. To load from your own computer, with `npx wrangler login` first and the SQL file built as in
+[Run it locally](#run-it-locally): `python3 scripts/load_d1.py --remote`.
 
 ## The SQL viewer
 

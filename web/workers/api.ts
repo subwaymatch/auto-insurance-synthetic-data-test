@@ -1,11 +1,15 @@
-// The SQL viewer's API: read-only queries and the schema, served from the D1 database bound as DB.
+// The SQL viewer's API: read-only queries and the schema, served from whichever of the D1 databases DB_A and DB_B
+// holds the newest complete load (liveDb.ts).
 //
 //   POST /api/query   { sql, limit?, offset?, count? }  ->  QueryResponse | { error }
 //   GET  /api/schema                                     ->  SchemaResponse
 //
 // Every statement passes sqlGuard.classify first; see that file for why nothing here can change the data.
 
+import { liveDatabase } from "./liveDb";
 import { classify, cleanError, countSql, pagedSql, userError, type StatementKind } from "./sqlGuard";
+
+const databases = (env: Env) => ({ DB_A: env.DB_A, DB_B: env.DB_B });
 
 export const MAX_PAGE_ROWS = 1000;
 const DEFAULT_PAGE_ROWS = 100;
@@ -119,17 +123,18 @@ export async function handleQuery(request: Request, env: Env): Promise<Response>
   const limit = clamp(body.limit, 1, MAX_PAGE_ROWS, DEFAULT_PAGE_ROWS);
   const offset = checked.kind === "select" ? clamp(body.offset, 0, Number.MAX_SAFE_INTEGER, 0) : 0;
   const started = Date.now();
+  const { db } = await liveDatabase(databases(env));
   try {
     if (checked.kind === "select") {
       // One extra row says whether another page follows.
-      const { columns, rows } = await rawRows(env.DB.prepare(pagedSql(checked.sql, limit + 1, offset)));
+      const { columns, rows } = await rawRows(db.prepare(pagedSql(checked.sql, limit + 1, offset)));
       const hasMore = rows.length > limit;
       // A page that ends the result already says how many rows there are; only count when it doesn't.
       let totalCount: number | null = null;
       if (body.count) {
         totalCount =
           hasMore || (offset > 0 && rows.length === 0)
-            ? await env.DB.prepare(countSql(checked.sql))
+            ? await db.prepare(countSql(checked.sql))
                 .first<number>("n")
                 .catch(() => null)
             : offset + rows.length;
@@ -145,7 +150,7 @@ export async function handleQuery(request: Request, env: Env): Promise<Response>
         elapsedMs: Date.now() - started,
       } satisfies QueryResponse);
     }
-    const { columns, rows } = await rawRows(env.DB.prepare(checked.sql));
+    const { columns, rows } = await rawRows(db.prepare(checked.sql));
     return json({
       kind: checked.kind,
       columns,
@@ -164,7 +169,7 @@ export async function handleQuery(request: Request, env: Env): Promise<Response>
 // Names D1 and the loader use for their own bookkeeping; never part of the dataset.
 const HIDDEN = /^(sqlite_|_cf_|d1_|lakefront_load_)/i;
 
-let schemaCache: { at: number; body: string } | null = null;
+let schemaCache: { at: number; key: string; body: string } | null = null;
 const SCHEMA_TTL_MS = 5 * 60 * 1000;
 
 export async function loadSchema(db: D1Database): Promise<SchemaResponse> {
@@ -211,9 +216,12 @@ export async function loadSchema(db: D1Database): Promise<SchemaResponse> {
 }
 
 export async function handleSchema(env: Env): Promise<Response> {
-  if (!schemaCache || Date.now() - schemaCache.at > SCHEMA_TTL_MS) {
+  const live = await liveDatabase(databases(env));
+  // A new load can change the tables, so the cached schema belongs to one load of one database.
+  const key = `${live.name} ${live.info?.loadedAt ?? ""}`;
+  if (!schemaCache || schemaCache.key !== key || Date.now() - schemaCache.at > SCHEMA_TTL_MS) {
     try {
-      schemaCache = { at: Date.now(), body: JSON.stringify(await loadSchema(env.DB)) };
+      schemaCache = { at: Date.now(), key, body: JSON.stringify(await loadSchema(live.db)) };
     } catch (e) {
       return fail(503, "The database is not available: " + cleanError(e instanceof Error ? e.message : String(e)));
     }

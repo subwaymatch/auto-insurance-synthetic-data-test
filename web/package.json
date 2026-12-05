@@ -11,7 +11,7 @@
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy",
     "d1:sql": "python3 scripts/build_d1_sql.py",
-    "d1:load:local": "wrangler d1 execute DB --local --file build/d1/lakefront.sql --yes",
+    "d1:load:local": "python3 scripts/load_d1.py --local",
     "cf-typegen": "wrangler types",
     "postinstall": "wrangler types"
   },

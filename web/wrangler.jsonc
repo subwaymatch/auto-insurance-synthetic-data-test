@@ -2,9 +2,9 @@
  * The Lakefront website on Cloudflare Workers, with the student data in D1.
  * https://developers.cloudflare.com/workers/wrangler/configuration/
  *
- * The D1 database is found by name, so there is no database_id here: each deploy binds the database
- * named below and creates it, empty, if there is none (Wrangler's automatic provisioning). Loading
- * the data is a separate step; see web/README.md.
+ * The D1 databases are found by name, so there is no database_id here: each deploy binds the
+ * databases named below and creates them, empty, if there are none (Wrangler's automatic
+ * provisioning). The data is loaded separately; see "Loading the data" in web/README.md.
  */
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
@@ -16,11 +16,11 @@
 	},
 	"upload_source_maps": true,
 	"d1_databases": [
-		{
-			// The student tables only. The answer key is never loaded into D1.
-			"binding": "DB",
-			"database_name": "lakefront"
-		}
+		// Two databases take turns holding the student tables, so a new load never touches the one the
+		// site is serving: scripts/load_d1.py loads the other one, and the API reads whichever holds the
+		// newest complete load (workers/liveDb.ts). The answer key is never loaded into either.
+		{ "binding": "DB_A", "database_name": "lakefront-a" },
+		{ "binding": "DB_B", "database_name": "lakefront-b" }
 	],
 	"ratelimits": [
 		{

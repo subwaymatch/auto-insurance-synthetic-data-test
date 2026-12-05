@@ -3,8 +3,8 @@
 
     python3 generate.py --out output                          # or unzip a release's student CSV zip into output/
     python3 web/scripts/build_d1_sql.py --data output         # writes web/build/d1/lakefront.sql
-    cd web && npx wrangler d1 execute DB --local --file build/d1/lakefront.sql --yes     # local development
-    cd web && npx wrangler d1 execute lakefront --remote --file build/d1/lakefront.sql --yes
+    python3 web/scripts/build_d1_sql.py --sqlite chicago-auto-insurance-data-latest.sqlite   # or a release's database
+    cd web && python3 scripts/load_d1.py --local              # loads it (see load_d1.py)
 
 The file holds the same tables, types, keys and indexes as the SQLite release (it is built with the release's own
 writer, scripts/release_formats.py, which checks every foreign key), written the way D1 imports data:
@@ -15,7 +15,10 @@ writer, scripts/release_formats.py, which checks every foreign key), written the
   checks foreign keys as each row arrives;
 - rows in multi-row INSERTs kept under D1's 100 KB statement limit;
 - indexes created after the rows, which is faster;
-- by default, DROP TABLE statements first (children first), so loading the file replaces what the database held.
+- by default, DROP TABLE statements first (children first), so loading the file replaces what the database held;
+- the table lakefront_load_info dropped by the first statement and written by the last, with a hash of the data and
+  the time the load finished. A database whose load is still running, or failed, has no such row, which is how the
+  Worker tells a complete load from one in progress (workers/liveDb.ts).
 
 Only the student tables are written. The answer key (output/answer_key/, every *_truth table and
 unreported_claim) is never read: the website's SQL viewer cannot query what is not in D1.
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import sqlite3
 import sys
 import tempfile
@@ -42,6 +46,9 @@ from autoins import schema  # noqa: E402
 
 MAX_STATEMENT_BYTES = 90_000          # D1's limit is 100,000 bytes per statement
 DEFAULT_OUT = WEB / "build" / "d1" / "lakefront.sql"
+LOAD_INFO_TABLE = "lakefront_load_info"   # the API hides lakefront_load_* tables (workers/api.ts)
+LOAD_INFO_RE = re.compile(r"INSERT INTO lakefront_load_info \(content_hash, source, loaded_at\) "
+                          r"VALUES \('([0-9a-f]{64})', '((?:[^']|'')*)', datetime\('now'\)\);\s*$")
 
 
 def is_answer_key(table: str) -> bool:
@@ -131,7 +138,32 @@ def self_reference_order(rows: list[tuple], columns: list[str], table: str) -> l
     return ordered
 
 
-def write_sql(db: Path, out: Path, drop: bool) -> dict[str, int]:
+class HashingWriter:
+    """Writes to a file and hashes what it writes."""
+
+    def __init__(self, fh):
+        self.fh = fh
+        self.hash = hashlib.sha256()
+
+    def write(self, text: str) -> None:
+        self.hash.update(text.encode("utf-8"))
+        self.fh.write(text)
+
+
+def read_load_info(sql_file: Path) -> tuple[str, str]:
+    """(content hash, source) from the last statement of a file written by write_sql."""
+    with sql_file.open("rb") as fh:
+        fh.seek(max(0, sql_file.stat().st_size - 8192))
+        tail = fh.read().decode("utf-8", errors="replace")
+    m = LOAD_INFO_RE.search(tail)
+    if not m:
+        raise SystemExit(f"{sql_file} does not end with the {LOAD_INFO_TABLE} row; rebuild it with build_d1_sql.py")
+    return m.group(1), m.group(2).replace("''", "'")
+
+
+def write_sql(db: Path, out: Path, drop: bool, source: str) -> tuple[dict[str, int], str]:
+    """Writes the SQL file; returns the rows per table and the content hash (of every statement but the
+    lakefront_load_info ones)."""
     con = sqlite3.connect(db)
     names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
     leaked = [n for n in names if is_answer_key(n)]
@@ -144,9 +176,12 @@ def write_sql(db: Path, out: Path, drop: bool) -> dict[str, int]:
     counts = {}
     fixups: list[tuple[str, str, str, list[tuple]]] = []    # (table, key column, deferred column, [(key, value)])
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("w", encoding="utf-8", newline="\n") as fh:
-        fh.write("-- Lakefront student data for Cloudflare D1, written by web/scripts/build_d1_sql.py.\n"
-                 "-- The answer key is not in this file.\n")
+    with out.open("w", encoding="utf-8", newline="\n") as raw:
+        raw.write("-- Lakefront student data for Cloudflare D1, written by web/scripts/build_d1_sql.py.\n"
+                  "-- The answer key is not in this file.\n")
+        # First: until the last statement writes it again, this database holds no complete load.
+        raw.write(f"DROP TABLE IF EXISTS {LOAD_INFO_TABLE};\n")
+        fh = HashingWriter(raw)
         if drop:
             fh.write(f"DROP TABLE IF EXISTS {FIXUP_TABLE};\n")
             for t in reversed(order):
@@ -177,8 +212,14 @@ def write_sql(db: Path, out: Path, drop: bool) -> dict[str, int]:
             fh.write(f"DROP TABLE {FIXUP_TABLE};\n")
         for _, sql in indexes:
             fh.write(sql + ";\n")
+        content_hash = fh.hash.hexdigest()
+        # Last: the load is complete. loaded_at is the time D1 runs this statement.
+        raw.write(f"CREATE TABLE {LOAD_INFO_TABLE} (content_hash TEXT NOT NULL, source TEXT NOT NULL, "
+                  f"loaded_at TEXT NOT NULL);\n")
+        raw.write(f"INSERT INTO {LOAD_INFO_TABLE} (content_hash, source, loaded_at) "
+                  f"VALUES ({literal(content_hash)}, {literal(source)}, datetime('now'));\n")
     con.close()
-    return counts
+    return counts, content_hash
 
 
 FIXUP_TABLE = "lakefront_load_fixup"
@@ -213,7 +254,7 @@ def table_digest(con: sqlite3.Connection, table: str) -> tuple[int, str]:
     return n, h.hexdigest()
 
 
-def check(sql_file: Path, source: Path) -> None:
+def check(sql_file: Path, source: Path, content_hash: str) -> None:
     """Load the file statement by statement with foreign keys enforced, as D1 does, and compare every table with
     the database it was written from."""
     con = sqlite3.connect(":memory:")
@@ -237,7 +278,11 @@ def check(sql_file: Path, source: Path) -> None:
     con.commit()
     if con.execute("PRAGMA foreign_key_check").fetchall():
         raise SystemExit("foreign keys do not resolve after loading")
-    names = sorted(r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'"))
+    info = con.execute(f"SELECT content_hash FROM {LOAD_INFO_TABLE}").fetchall()
+    if info != [(content_hash,)]:
+        raise SystemExit(f"{LOAD_INFO_TABLE} does not hold this file's content hash: {info}")
+    names = sorted(r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                   if r[0] != LOAD_INFO_TABLE)
     if any(is_answer_key(n) for n in names):
         raise SystemExit("an answer-key table is in the loaded database")
     src = sqlite3.connect(source)
@@ -259,7 +304,10 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--no-drop", action="store_true", help="do not start with DROP TABLE statements")
     ap.add_argument("--no-check", action="store_true", help="skip loading the file into SQLite to check it")
+    ap.add_argument("--source", help="where the data came from, kept in lakefront_load_info "
+                                     "(default: the --data folder or --sqlite file's name)")
     args = ap.parse_args()
+    source = args.source or (args.data or args.sqlite).resolve().name
 
     with tempfile.TemporaryDirectory() as tmp:
         if args.data:
@@ -270,11 +318,14 @@ def main() -> None:
             write_sqlite(tables, db)
         else:
             db = args.sqlite
-        counts = write_sql(db, args.out, drop=not args.no_drop)
+        counts, content_hash = write_sql(db, args.out, drop=not args.no_drop, source=source)
         size = args.out.stat().st_size
         print(f"wrote {len(counts)} tables, {sum(counts.values()):,} rows, to {args.out} ({size / 1e6:,.0f} MB)")
+        print(f"content hash {content_hash}, source {source!r}")
+        if read_load_info(args.out) != (content_hash, source):
+            raise SystemExit("the file's last statement does not read back")
         if not args.no_check:
-            check(args.out, db)
+            check(args.out, db, content_hash)
             print("checked: the file loads into SQLite with foreign keys enforced, and every table matches")
 
 
