@@ -111,20 +111,26 @@ class LoadD1Test(unittest.TestCase):
             _, again = build_d1_sql.write_sql(src, out, drop=True, source="another name")
             self.assertEqual(again, content_hash)
 
+    @staticmethod
+    def policy_and_driver(tmp: str) -> Path:
+        """A database in which policy names its insured driver and each driver names its policy."""
+        src = Path(tmp) / "src.sqlite"
+        con = sqlite3.connect(src)
+        con.executescript("""
+            CREATE TABLE policy (policy_id INTEGER PRIMARY KEY,
+                                 named_insured_driver_id INTEGER REFERENCES driver (driver_id));
+            CREATE TABLE driver (driver_id INTEGER PRIMARY KEY, policy_id INTEGER REFERENCES policy (policy_id));
+            INSERT INTO policy VALUES (1, 2), (2, 3);
+            INSERT INTO driver VALUES (1, 1), (2, 1), (3, 2);
+        """)
+        con.close()
+        return src
+
     def test_sql_file_replaces_a_complete_load(self):
-        # Policy names its insured driver and each driver names its policy: the file must still load into a
-        # database that holds a complete load of it, with foreign keys checked as each statement runs.
+        # The file must load into a database that holds a complete load of it, with foreign keys checked as each
+        # statement runs.
         with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "src.sqlite"
-            con = sqlite3.connect(src)
-            con.executescript("""
-                CREATE TABLE policy (policy_id TEXT PRIMARY KEY,
-                                     named_insured_driver_id INTEGER REFERENCES driver (driver_id));
-                CREATE TABLE driver (driver_id INTEGER PRIMARY KEY, policy_id TEXT REFERENCES policy (policy_id));
-                INSERT INTO policy VALUES ('P1', 2), ('P2', 3);
-                INSERT INTO driver VALUES (1, 'P1'), (2, 'P1'), (3, 'P2');
-            """)
-            con.close()
+            src = self.policy_and_driver(tmp)
             out = Path(tmp) / "out.sql"
             _, content_hash = build_d1_sql.write_sql(src, out, drop=True, source="test")
             build_d1_sql.check(out, src, content_hash)   # loads it, then runs its drops over that load
@@ -135,11 +141,26 @@ class LoadD1Test(unittest.TestCase):
                 for statement in build_d1_sql.statements(out):
                     db.execute(statement)
                 db.commit()
-            self.assertEqual(db.execute("SELECT * FROM policy ORDER BY policy_id").fetchall(),
-                             [("P1", 2), ("P2", 3)])
+            self.assertEqual(db.execute("SELECT * FROM policy ORDER BY policy_id").fetchall(), [(1, 2), (2, 3)])
             self.assertEqual(db.execute("SELECT content_hash FROM lakefront_load_info").fetchall(),
                              [(content_hash,)])
 
+    def test_deferred_column_is_filled_in_by_key(self):
+        # Scanning the scratch table once per policy took 25 seconds for 43,368 policies.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.policy_and_driver(tmp)
+            out = Path(tmp) / "out.sql"
+            build_d1_sql.write_sql(src, out, drop=True, source="test")
+            db = sqlite3.connect(":memory:")
+            db.execute("PRAGMA foreign_keys = ON")
+            for statement in build_d1_sql.statements(out):
+                if statement.startswith('UPDATE "policy" SET "named_insured_driver_id" = (SELECT'):
+                    break
+                db.execute(statement)
+            else:
+                self.fail("the file does not fill in policy.named_insured_driver_id")
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + statement)]
+            self.assertFalse([step for step in plan if step.startswith("SCAN")], plan)
 
 if __name__ == "__main__":
     unittest.main()

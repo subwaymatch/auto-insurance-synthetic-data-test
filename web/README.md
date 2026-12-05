@@ -152,10 +152,12 @@ by dropping every table. So the site never reads the database being loaded:
 - `load_d1.py` reads both, loads into the one the site is not serving, and checks the hash afterwards. The site
   switches over within 30 seconds. A load that fails leaves no `lakefront_load_info` row (or, if D1 rolls it back,
   the older one), so the site keeps serving the other database.
-- It loads the file as a series of imports, not one: D1 resets a database whose import uses too much CPU, which a
-  single 530 MB import did. The file is split at statement boundaries into chunks of table data of about 50 MB, then
-  chunks of ten `CREATE INDEX` statements, then the `lakefront_load_info` row, about 20 imports in all. A chunk that
-  fails is tried once more, and the load stops if it fails again; the next load starts over from the first chunk.
+- It loads the file as a series of imports, not one. D1 reset the database during a single 530 MB import for using
+  too much CPU, probably because of one slow statement (since fixed: filling in `policy.named_insured_driver_id` took
+  25 seconds); smaller imports keep each one well within D1's limits and show progress. The file is split at
+  statement boundaries into chunks of table data of about 50 MB, then chunks of ten `CREATE INDEX` statements, then
+  the `lakefront_load_info` row, about 20 imports in all. A chunk that fails is tried once more, and the load stops
+  if it fails again; the next load starts over from the first chunk.
 - If the site already serves the same data (a push that changed only the dictionary, say), it stops there. If the
   other database already holds it (going back to an earlier release), it only marks that one as loaded now.
 

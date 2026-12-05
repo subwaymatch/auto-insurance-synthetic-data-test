@@ -177,7 +177,8 @@ def write_sql(db: Path, out: Path, drop: bool, source: str) -> tuple[dict[str, i
     indexes = con.execute("SELECT tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL "
                           "ORDER BY tbl_name, name").fetchall()
     counts = {}
-    fixups: list[tuple[str, str, str, list[tuple]]] = []    # (table, key column, deferred column, [(key, value)])
+    # (table, key column, its declared type, deferred column, [(key, value)])
+    fixups: list[tuple[str, str, str, str, list[tuple]]] = []
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="\n") as raw:
         raw.write("-- Lakefront student data for Cloudflare D1, written by web/scripts/build_d1_sql.py.\n"
@@ -200,7 +201,8 @@ def write_sql(db: Path, out: Path, drop: bool, source: str) -> tuple[dict[str, i
         for t in order:
             fh.write(ddl[t] + ";\n")
         for t in order:
-            columns = [r[1] for r in con.execute(f"PRAGMA table_info({quote_ident(t)})")]
+            info = con.execute(f"PRAGMA table_info({quote_ident(t)})").fetchall()
+            columns = [r[1] for r in info]
             rows = con.execute(f"SELECT * FROM {quote_ident(t)} ORDER BY rowid").fetchall()
             rows = self_reference_order(rows, columns, t)
             counts[t] = len(rows)
@@ -208,13 +210,16 @@ def write_sql(db: Path, out: Path, drop: bool, source: str) -> tuple[dict[str, i
             if later:
                 key_i = columns.index(schema.PRIMARY_KEYS[t])
                 for i in later:
-                    fixups.append((t, columns[key_i], columns[i],
+                    fixups.append((t, columns[key_i], info[key_i][2], columns[i],
                                    [(r[key_i], r[i]) for r in rows if r[i] is not None]))
                 rows = [tuple(None if j in later else v for j, v in enumerate(r)) for r in rows]
             write_inserts(fh, quote_ident(t), rows)
-        for t, key, col, pairs in fixups:
-            # Fill the deferred column once the rows it names exist: one UPDATE through a scratch table.
-            fh.write(f"CREATE TABLE {FIXUP_TABLE} (k PRIMARY KEY, v);\n")
+        for t, key, key_type, col, pairs in fixups:
+            # Fill the deferred column once the rows it names exist: one UPDATE through a scratch table. Its key
+            # has the type of the table's key, so the UPDATE looks each row up by key. Without the type, SQLite
+            # cannot use the key's index to compare it with an INTEGER column and scans the scratch table once
+            # per row: 43,368 times for policy, 25 seconds in SQLite, near D1's 30-second limit on a query.
+            fh.write(f"CREATE TABLE {FIXUP_TABLE} (k {key_type} PRIMARY KEY, v);\n")
             write_inserts(fh, FIXUP_TABLE, pairs)
             fh.write(f"UPDATE {quote_ident(t)} SET {quote_ident(col)} = (SELECT v FROM {FIXUP_TABLE} "
                      f"WHERE k = {quote_ident(t)}.{quote_ident(key)}) "

@@ -15,12 +15,13 @@ so this script:
    only marks it as loaded now, which switches the site back to it at once;
 5. reads lakefront_load_info again and checks the hash: the site switches over within 30 seconds.
 
-The file is loaded as a series of imports (`wrangler d1 execute --file`), not one: D1 resets a database whose import
-uses too much CPU, which a 530 MB import did. It is split at statement boundaries into chunks of table data of about
-50 MB, chunks of a few CREATE INDEX statements, and a last chunk that writes lakefront_load_info. A chunk that fails
-is tried once more, for an error that passes; if it fails again (as it does when the first try left some of its rows
-in place), the load stops. A load that fails part way leaves no lakefront_load_info row, so the site keeps reading the
-other database, and the next load starts again from the first chunk, which drops every table.
+The file is loaded as a series of imports (`wrangler d1 execute --file`), not one, so each stays well within D1's
+limits (D1 reset the database during a single 530 MB import for using too much CPU) and the log shows progress. It
+is split at statement boundaries into chunks of table data of about 50 MB, chunks of a few CREATE INDEX statements,
+and a last chunk that writes lakefront_load_info. A chunk that fails is tried once more, in case the error was a
+passing one; if it fails again (as it does when the first try left some of its rows in place), the load stops. A
+load that fails part way leaves no lakefront_load_info row, so the site keeps reading the other database, and the
+next load starts again from the first chunk, which drops every table.
 Before loading, the script waits until the serving database has served for at least a minute, so no Worker still
 reads the one it is about to empty (each Worker keeps its choice for 30 seconds).
 """
