@@ -167,7 +167,15 @@ export function statementAtCursor(
   sql: string,
   cursorPos: number,
 ): SqlStatementRange | null {
-  const stmts = splitSqlStatements(sql);
+  return pickStatementAtCursor(splitSqlStatements(sql), cursorPos);
+}
+
+/** `statementAtCursor` over statements already split, for a caller that
+ *  keeps the split of an unchanged document across cursor moves. */
+export function pickStatementAtCursor(
+  stmts: readonly SqlStatementRange[],
+  cursorPos: number,
+): SqlStatementRange | null {
   if (stmts.length === 0) return null;
   for (const st of stmts) {
     if (cursorPos >= st.from && cursorPos <= st.to) return st;

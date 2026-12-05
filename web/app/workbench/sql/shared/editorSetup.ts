@@ -44,6 +44,7 @@ import {
   lineNumbers,
   rectangularSelection,
   tooltips,
+  ViewPlugin,
   type KeyBinding,
 } from "@codemirror/view";
 import { themeFor, redoKeymap } from "../../cmExtensions";
@@ -53,7 +54,12 @@ import {
   type SqlCompletionSchema,
   type SqlDialect,
 } from "../sqlCompletion";
-import { splitSqlStatements, statementAtCursor } from "../utils/sqlAnalysis";
+import {
+  pickStatementAtCursor,
+  splitSqlStatements,
+  statementAtCursor,
+  type SqlStatementRange,
+} from "../utils/sqlAnalysis";
 
 // 75 ms keeps schema suggestions feeling immediate while coalescing rapid
 // typing (CodeMirror's default is 100 ms).
@@ -172,8 +178,48 @@ export interface CreateSqlEditorExtensionsOptions {
   // refs so the editor needn't be torn down when a tab switch changes them.
   onDocChange: (code: string) => void;
   onSelectionChange: (hasSelection: boolean) => void;
+  /** Reports the SQL a statement-scoped action (Explain) would act on: the
+   *  selection, else the statement under the cursor, else the whole
+   *  document, the same choice `activeSqlForEditor` makes. Called once when
+   *  the editor mounts and again whenever that text changes. */
+  onActiveSqlChange?: (sql: string) => void;
   onRunSelection: (text: string) => void;
   onRunAll: () => void;
+}
+
+/** Drives `onActiveSqlChange`. A view plugin rather than an update listener
+ *  because its constructor runs when the editor mounts, so the initial
+ *  document is reported too (an update listener only hears later changes).
+ *  The document is split into statements once per change and the split is
+ *  reused while only the cursor moves, so holding an arrow key in a long
+ *  script costs a scan of the ranges, not a re-parse. */
+function activeSqlReporter(onActiveSqlChange: (sql: string) => void): Extension {
+  return ViewPlugin.define((view) => {
+    let doc = view.state.doc;
+    let stmts: SqlStatementRange[] = splitSqlStatements(doc.toString());
+    let last: string | null = null;
+    const report = (state: EditorState) => {
+      if (state.doc !== doc) {
+        doc = state.doc;
+        stmts = splitSqlStatements(doc.toString());
+      }
+      const sel = state.selection.main;
+      const sql = !sel.empty
+        ? state.sliceDoc(sel.from, sel.to)
+        : stmts.length > 1
+          ? (pickStatementAtCursor(stmts, sel.head)?.text ?? "")
+          : (stmts[0]?.text ?? "");
+      if (sql === last) return;
+      last = sql;
+      onActiveSqlChange(sql);
+    };
+    report(view.state);
+    return {
+      update(update) {
+        if (update.docChanged || update.selectionSet) report(update.state);
+      },
+    };
+  });
 }
 
 // `@codemirror/lang-sql` is loaded on demand so it lives in its own chunk.
@@ -306,6 +352,7 @@ export function createSqlEditorExtensions(
     initialWordWrap,
     onDocChange,
     onSelectionChange,
+    onActiveSqlChange,
     onRunSelection,
     onRunAll,
   } = opts;
@@ -338,6 +385,7 @@ export function createSqlEditorExtensions(
     sqlCompletionPopupStyle,
     compartments.theme.of(themeFor(initialTheme)),
     compartments.wrap.of(initialWordWrap ? EditorView.lineWrapping : []),
+    onActiveSqlChange ? activeSqlReporter(onActiveSqlChange) : [],
     EditorView.updateListener.of((update) => {
       if (update.selectionSet) {
         onSelectionChange(!update.state.selection.main.empty);

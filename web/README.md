@@ -155,7 +155,11 @@ data. To load from your own computer, with `npx wrangler login` first and the SQ
 ## The SQL viewer
 
 `app/workbench/` is a copy of Dataslope's SQLite workbench (its `app/_components/sql/` and the files they use),
-kept in Dataslope's folder layout so changes there can be carried over file by file. What changed:
+kept in Dataslope's folder layout so changes there can be carried over file by file. It matches Dataslope's `main` at
+`950ecec` (December 5, 2026). To carry over later changes, take each changed file as it is when the copy here is
+unchanged from `950ecec`, and otherwise merge it three ways with `950ecec` as the base (`git merge-file`); changes
+to `SqlPlayground.tsx` go into `LakefrontWorkbench.client.tsx` by hand. `sql/utils/explain.test.ts` is Dataslope's
+`__tests__/explain.test.ts`, run with `node --test`. What changed:
 
 - **The engine.** Dataslope runs SQLite compiled to WASM in the browser. Here every statement goes to
   `/api/query` (`app/workbench/d1/client.ts`) and runs in D1. A single `SELECT` is paged on the server, 25 to 500 rows

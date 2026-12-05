@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SavedQuery } from "../types";
 import { persistAsync } from "../utils/persistedStorage";
+import { publishSavedQueryCount } from "../utils/savedQueryPresence";
 
 /** Cap on saved queries kept (and persisted). */
 const MAX_SAVED = 200;
@@ -65,6 +66,8 @@ export function useSavedQueries(storageKey?: string): UseSavedQueriesResult {
   useEffect(() => {
     if (!storageKey) return;
     persistAsync(storageKey, JSON.stringify(saved.slice(0, MAX_SAVED)));
+    // Tells the toolbar's History button, which cannot see this list.
+    publishSavedQueryCount(storageKey, saved.length);
   }, [saved, storageKey]);
 
   const toggleSaved = useCallback((entry: { sql: string; source: string }) => {

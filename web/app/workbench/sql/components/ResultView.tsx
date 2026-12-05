@@ -443,7 +443,7 @@ function ResultSetExportButton({
               className="sql-result-export-btn"
               aria-label="Export result set"
             >
-              <ArrowDownToLine size={11} aria-hidden="true" />
+              <ArrowDownToLine size={13} aria-hidden="true" />
               <span className="sql-result-export-btn-label">Download</span>
             </Menu.Trigger>
           )}
@@ -2046,7 +2046,7 @@ function ResultViewImpl({
                       title="Re-run this query"
                       aria-label="Refresh result"
                     >
-                      <RefreshCw size={11} aria-hidden="true" />
+                      <RefreshCw size={13} aria-hidden="true" />
                     </button>
                   )}
                   {onExportResultSet && (
@@ -2079,7 +2079,7 @@ function ResultViewImpl({
               className="sql-edit-undo-btn"
               onClick={handleUndoCommit}
             >
-              <Undo2 size={12} aria-hidden="true" />
+              <Undo2 size={13} aria-hidden="true" />
               Undo
             </button>
             <button
@@ -2088,7 +2088,7 @@ function ResultViewImpl({
               aria-label="Dismiss"
               onClick={dismissCommitUndo}
             >
-              <X size={12} aria-hidden="true" />
+              <X size={13} aria-hidden="true" />
             </button>
           </div>
         )}
@@ -3935,6 +3935,7 @@ function FilterInput({
   onPendingChange?: (pending: boolean) => void;
 }) {
   const [text, setText] = useState(value);
+  const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Last value handed to `onChange`: re-syncs the field on *outside* changes
   // without clobbering in-flight typing, and skips no-op commits.
@@ -3992,9 +3993,22 @@ function FilterInput({
   useEffect(() => () => clearTimer(), [clearTimer]);
 
   return (
-    <div className="sql-result-filter">
-      <Search size={12} aria-hidden="true" className="sql-result-filter-icon" />
+    <div
+      className="sql-result-filter"
+      // The field has no box at rest and takes a soft fill on hover, which
+      // covers the icon and the padding as well as the input. A click on any
+      // of it has to land in the field, not only one on the text.
+      onMouseDown={(e) => {
+        if (e.target instanceof Element && e.target.closest("input, button")) {
+          return;
+        }
+        e.preventDefault();
+        inputRef.current?.focus();
+      }}
+    >
+      <Search size={13} aria-hidden="true" className="sql-result-filter-icon" />
       <input
+        ref={inputRef}
         className="sql-result-filter-input"
         type="text"
         value={text}
@@ -4165,7 +4179,7 @@ export function ResultPager({
             title="Last execution time"
             aria-label="Last execution time"
           >
-            <Clock size={11} aria-hidden="true" />
+            <Clock size={12} aria-hidden="true" />
             <span>{(elapsedMs / 1000).toFixed(3)}s</span>
           </span>
         )}
@@ -4205,8 +4219,84 @@ export function ResultPager({
           <span>Delete selected</span>
         </button>
       )}
+      {/* Only a result with more than one page has anything to page through.
+          The four arrows are always rendered and disabled at the ends, never
+          added and removed: when "first" and "previous" only existed past
+          page 1, the page field and everything left of it jumped sideways on
+          the first click of "next". The group also sits ahead of the
+          page-size select so that nothing else in the bar moves when it
+          appears or disappears. */}
+      {totalPages > 1 && (
+        <div className="sql-result-pager-controls">
+          <button
+            type="button"
+            className="sql-result-pager-btn"
+            onClick={() => onPageChange(0)}
+            disabled={safePage === 0}
+            aria-label="First page"
+            title="First page"
+          >
+            <ChevronsLeft size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="sql-result-pager-btn"
+            onClick={() => onPageChange(Math.max(0, safePage - 1))}
+            disabled={safePage === 0}
+            aria-label="Previous page"
+            title="Previous page"
+          >
+            <ChevronLeft size={14} aria-hidden="true" />
+          </button>
+          <span
+            className="sql-result-pager-page"
+            // The field is as wide as the largest page number, so it neither
+            // wastes room on a six-page result nor resizes while paging.
+            style={
+              {
+                "--pager-digits": String(totalPages).length,
+              } as React.CSSProperties
+            }
+          >
+            <input
+              className="sql-result-pager-page-input"
+              type="number"
+              min={1}
+              max={totalPages}
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              onBlur={commitPageInput}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitPageInput();
+                else if (e.key === "Escape") setPageInput(String(safePage + 1));
+              }}
+              aria-label="Page number"
+            />
+            <span className="sql-result-pager-page-total">/ {totalPages}</span>
+          </span>
+          <button
+            type="button"
+            className="sql-result-pager-btn"
+            onClick={() => onPageChange(Math.min(totalPages - 1, safePage + 1))}
+            disabled={safePage >= totalPages - 1}
+            aria-label="Next page"
+            title="Next page"
+          >
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="sql-result-pager-btn"
+            onClick={() => onPageChange(totalPages - 1)}
+            disabled={safePage >= totalPages - 1}
+            aria-label="Last page"
+            title="Last page"
+          >
+            <ChevronsRight size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <div className="sql-result-pager-size">
-        <span>Rows per page</span>
         <Select.Root
           value={String(pageSize)}
           onValueChange={(value) => onPageSizeChange(Number(value))}
@@ -4219,7 +4309,13 @@ export function ResultPager({
               {PAGE_SIZE_OPTIONS.find((opt) => opt.value === pageSize)?.label ??
                 String(pageSize)}
             </Select.Value>
-            <ChevronDown size={10} aria-hidden="true" />
+            {/* The select names its own unit ("50 / page", "All rows"), which
+                replaces the "Rows per page" caption that used to sit beside
+                it. */}
+            <span className="sql-result-pager-size-unit">
+              {pageSize > 0 ? "/ page" : "rows"}
+            </span>
+            <ChevronDown size={11} aria-hidden="true" />
           </Select.Trigger>
           <Select.Portal>
             <Select.Positioner sideOffset={4} alignItemWithTrigger={false}>
@@ -4237,70 +4333,6 @@ export function ResultPager({
             </Select.Positioner>
           </Select.Portal>
         </Select.Root>
-      </div>
-      <div className="sql-result-pager-controls">
-        {safePage > 0 && (
-          <button
-            type="button"
-            className="sql-result-pager-btn"
-            onClick={() => onPageChange(0)}
-            aria-label="First page"
-            title="First page"
-          >
-            <ChevronsLeft size={13} aria-hidden="true" />
-          </button>
-        )}
-        {safePage > 0 && (
-          <button
-            type="button"
-            className="sql-result-pager-btn"
-            onClick={() => onPageChange(Math.max(0, safePage - 1))}
-            aria-label="Previous page"
-            title="Previous page"
-          >
-            <ChevronLeft size={13} aria-hidden="true" />
-          </button>
-        )}
-        <span className="sql-result-pager-page">
-          <input
-            className="sql-result-pager-page-input"
-            type="number"
-            min={1}
-            max={totalPages}
-            value={pageInput}
-            onChange={(e) => setPageInput(e.target.value)}
-            onBlur={commitPageInput}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commitPageInput();
-              else if (e.key === "Escape") setPageInput(String(safePage + 1));
-            }}
-            aria-label="Page number"
-          />
-          {" / "}
-          {totalPages}
-        </span>
-        {safePage < totalPages - 1 && (
-          <button
-            type="button"
-            className="sql-result-pager-btn"
-            onClick={() => onPageChange(Math.min(totalPages - 1, safePage + 1))}
-            aria-label="Next page"
-            title="Next page"
-          >
-            <ChevronRight size={13} aria-hidden="true" />
-          </button>
-        )}
-        {safePage < totalPages - 1 && (
-          <button
-            type="button"
-            className="sql-result-pager-btn"
-            onClick={() => onPageChange(totalPages - 1)}
-            aria-label="Last page"
-            title="Last page"
-          >
-            <ChevronsRight size={13} aria-hidden="true" />
-          </button>
-        )}
       </div>
       {children}
     </div>

@@ -2,13 +2,13 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { ChevronDown, ListTree, Play, Square } from "lucide-react";
+import { ChevronDown, CircleStop, Play } from "lucide-react";
 import { stopRunningQuery } from "../utils/stopQuery";
 
 export interface SqlEditorToolbarProps {
-  /** Editor actions pinned to the bar's left edge (format, query history).
-   *  They are flex children of the bar rather than floated over it, so they
-   *  share its vertical centre with Run and Explain at any bar height. */
+  /** Editor actions pinned to the bar's left edge (format, query history,
+   *  explain). They are flex children of the bar rather than floated over
+   *  it, so they share its vertical centre with Run at any bar height. */
   leadingActions?: ReactNode;
   loaded: boolean;
   running: boolean;
@@ -21,9 +21,6 @@ export interface SqlEditorToolbarProps {
   onRunSelection: () => void;
   onRunStatement: () => void;
   onRunAll: () => void;
-  /** Show the execution plan (EXPLAIN) for the selection / statement at the
-   *  cursor / whole query. */
-  onExplain: () => void;
   /** Lakefront: stops waiting for the running query. Omit to fall back to
    *  Dataslope's reload (utils/stopQuery.ts). */
   onStop?: () => void;
@@ -86,7 +83,7 @@ function StopButton({ onStop, title }: { onStop?: () => void; title?: string }) 
         "Stop this query. The engine cannot be interrupted, so the page reloads and reopens your workspace from its last saved state."
       }
     >
-      <Square size={10} aria-hidden="true" />
+      <CircleStop size={13} aria-hidden="true" />
       Stop
     </button>
   );
@@ -122,7 +119,7 @@ function RunSplit({
         disabled={disabled}
         onClick={onMain}
       >
-        {running ? SPINNER : <Play size={10} aria-hidden="true" />}
+        {running ? SPINNER : <Play size={9} aria-hidden="true" />}
         {running ? (
           <>
             Running…
@@ -173,7 +170,6 @@ export function SqlEditorToolbar({
   onRunSelection,
   onRunStatement,
   onRunAll,
-  onExplain,
   onStop,
   stopTitle,
 }: SqlEditorToolbarProps) {
@@ -231,7 +227,7 @@ export function SqlEditorToolbar({
             disabled={disabled}
             onClick={onRunAll}
           >
-            {running ? SPINNER : <Play size={10} aria-hidden="true" />}
+            {running ? SPINNER : <Play size={9} aria-hidden="true" />}
             {running ? (
               <>
                 Running…
@@ -242,20 +238,7 @@ export function SqlEditorToolbar({
             )}
           </button>
         )}
-        {running ? (
-          <StopButton onStop={onStop} title={stopTitle} />
-        ) : (
-          <button
-            type="button"
-            className="sql-explain-btn"
-            disabled={disabled}
-            onClick={onExplain}
-            title="Show the execution plan (EXPLAIN) for the current statement"
-          >
-            <ListTree size={12} aria-hidden="true" />
-            Explain
-          </button>
-        )}
+        {running && <StopButton onStop={onStop} title={stopTitle} />}
       </div>
     </div>
   );

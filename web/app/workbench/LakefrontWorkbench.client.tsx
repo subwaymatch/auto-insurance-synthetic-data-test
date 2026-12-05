@@ -50,7 +50,8 @@ import type {
   ResultSetExportSnapshot,
   TableColumnInfo,
 } from "./sql/types";
-import { buildExplainSql, formatExplainResult } from "./sql/utils/explain";
+import { buildExplainSql, explainBlocker, formatExplainResult } from "./sql/utils/explain";
+import { useHasSavedQueries } from "./sql/utils/savedQueryPresence";
 import { exportResultToCsv, exportResultToJson, exportResultToSql, toFileSafeName } from "./sql/utils/exportUtils";
 import { bareTableSelectSource, splitSqlStatements, statementAtCursor, stripSqlComments } from "./sql/utils/sqlAnalysis";
 import type { SqlMobilePane } from "./sql/utils/mobilePane";
@@ -298,6 +299,9 @@ function Workbench() {
   }, []);
 
   const { history, addHistoryEntry, clearHistory } = useQueryHistory(KEY("history"));
+  // The history tab also lists saved queries, which outlive "Clear history", so History stays enabled while
+  // either list has entries.
+  const hasSavedQueries = useHasSavedQueries(KEY("saved-queries"));
   const [mobilePane, setMobilePane] = useState<SqlMobilePane>("editor");
 
   // ─── Running queries ─────────────────────────────────────────────────
@@ -478,6 +482,9 @@ function Workbench() {
   const editorThemeRef = useRef(editorTheme);
   editorThemeRef.current = editorTheme;
   const [hasEditorSelection, setHasEditorSelection] = useState(false);
+  // Why Explain has nothing to act on at the cursor (an empty editor, a CREATE TABLE, …), or null when it does.
+  // Reported by the editor (`onActiveSqlChange`) and shown as the disabled button's tooltip.
+  const [explainBlock, setExplainBlock] = useState<string | null>(null);
   const [hasMultipleStatements, setHasMultipleStatements] = useState(false);
   const isMac = useMemo(() => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent), []);
 
@@ -546,6 +553,7 @@ function Workbench() {
         }, 300);
       },
       onSelectionChange: setHasEditorSelection,
+      onActiveSqlChange: (sql) => setExplainBlock(explainBlocker("sqlite", sql)),
       onRunSelection: (text) => runTextRef.current(text),
       onRunAll: () => runActiveTabRef.current(),
     });
@@ -1145,6 +1153,10 @@ function Workbench() {
                     isFormatting={isFormatting}
                     onFormat={() => void formatCode()}
                     onOpenHistory={openHistoryTab}
+                    hasHistory={history.length > 0 || hasSavedQueries}
+                    running={running}
+                    explainBlocker={explainBlock}
+                    onExplain={() => void handleExplain()}
                   />
                 }
                 loaded
@@ -1155,7 +1167,6 @@ function Workbench() {
                 onRunSelection={runCurrentSelection}
                 onRunStatement={runStatementAtCursor}
                 onRunAll={runActiveTab}
-                onExplain={() => void handleExplain()}
                 onStop={stopQuery}
                 stopTitle="Stop waiting for this query. Nothing in the database changes either way."
               />
