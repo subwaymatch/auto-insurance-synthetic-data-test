@@ -125,7 +125,7 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
    days), a lease buyout is owed as bought from its day, the bulk reserve's coverage split uses only what was rated
    by each booking, no notice threatens to cancel a policy that has ended, and the README figures read each row's
    own rating.
-26. **Unreleased, An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/27)).**
+26. **2026-12-04, [v1.1.19](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.19): An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/27)).**
    A renewal is written and billed when it takes effect, so the books no longer reveal who will renew; reserves no
    longer know which injury claims will pay, and total losses are valued before they are settled; claims move
    between offices as they develop; the ledger carries the claims department's cost and the capital a parent puts
@@ -160,12 +160,12 @@ published files; it is given where the changelog recorded it.
 | [v1.1.16](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.16) | 2026-12-01 | `3aa2fcf` | #24 | 43,368 policies to 2026-12-31 | `7f6e97ef3d50d064` |
 | [v1.1.17](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.17) | 2026-12-02 | `86cfc11` | #25 | 43,368 policies to 2026-12-31 | `fc09dbeaaab67a7e` |
 | [v1.1.18](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.18) | 2026-12-02 | `30514bc` | #26 | 43,368 policies to 2026-12-31 | `f102a20055cd4a02` |
-| Unreleased | | | #27 | 43,368 policies to 2026-12-31 | `3e92e80f97e88422` |
+| [v1.1.19](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.19) | 2026-12-05 | `d1dc6a4` | #27 (#28 to #30 change no data) | 43,368 policies to 2026-12-31 | `3e92e80f97e88422` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
 
-## Unreleased: An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/27))
+## 2026-12-04, [v1.1.19](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.19): An audit of v1.1.18 ([PR #27](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/27))
 
 An audit of the state after PR #26 ([docs/realism-audit-v1.1.18.md](docs/realism-audit-v1.1.18.md)) covered the
 default run and seed 101 and was wider than the last ones. Four reviews covered claims, finance and capital,
