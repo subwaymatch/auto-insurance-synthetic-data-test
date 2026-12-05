@@ -26,7 +26,7 @@ a rating plan fitted to simulated experience with credibility).
 > comparison. Since the audit of v1.1.16 the script reads each term's own payment plan and insurance score (not
 > the policy's latest), and counts synthetic claim persistence and claim cost by calendar year (each vehicle's
 > exposure split at January 1, claims by the accident's year), the grain closest to the real annual periods. On the
-> current default run (`python scripts/compare_real_data.py`; content hash `b2bc9cdb365df5ef`): installment payers claim 1.10 times as often as
+> current default run (`python scripts/compare_real_data.py`; content hash `e43e21c78330bed5`): installment payers claim 1.10 times as often as
 > others, other things equal (real 1.61); customers of ten years or more 0.85 times (real 0.69);
 > independent-agent business 1.02 times (real brokers 1.02); the costliest 1% of vehicle calendar years with a
 > claim make up 18.7% of cost (real 23.8% of annual periods); a claim this calendar year goes with 1.29 times the

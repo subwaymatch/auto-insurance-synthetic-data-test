@@ -1273,15 +1273,20 @@ def integrity_limits(rep, f) -> None:
 def integrity_reserve_sharing(rep, f, pay, reserves) -> None:
     """At the end of every day with a payment or reserve change, an accident's injury claimants under one coverage
     have been paid, and are reserved for, no more than the coverage's per-accident limit in total (for underinsured
-    motorist, less what the at-fault driver's insurer paid). `f` is the coverage features joined to their risk rows."""
+    motorist, less what the at-fault driver's insurer paid, from the day it tendered). `f` is the coverage features
+    joined to their risk rows."""
     cent = 0.005
     inj = f[f["coverage_code"].isin(["BI", "UM"])].copy()
     inj["g"] = inj.groupby(["claim_id", "coverage_code"]).ngroup()
     inj = inj[inj.groupby("g")["claim_feature_id"].transform("size") > 1]
     lim = np.where(inj["coverage_code"] == "BI", inj["bi_limit"].str.split("/").str[1].astype(float) * 1000,
                    inj["um_limit"].str.split("/").str[1].astype(float) * 1000)
-    limit = pd.Series(lim, index=inj.index).groupby(inj["g"]).first() \
-        - inj["other_insurer_payment"].fillna(0).groupby(inj["g"]).sum()
+    gross = pd.Series(lim, index=inj.index).groupby(inj["g"]).first()
+    limit = gross - inj["other_insurer_payment"].fillna(0).groupby(inj["g"]).sum()
+    # (for underinsured motorist, what the at-fault driver's insurer paid comes off the limit from the day it tendered,
+    # other_insurer_payment_date: before then the policy's own per-accident limit is all the company knows)
+    tendered = (inj["other_insurer_payment_date"].groupby(inj["g"]).min() if "other_insurer_payment_date" in inj
+                else pd.Series(np.nan, index=gross.index))
     group = inj.set_index("claim_feature_id")["g"]
     r = reserves[(reserves["reserve_type"] == "Loss") & reserves["claim_feature_id"].isin(group.index)]
     r = r.sort_values(["claim_feature_id", "transaction_date", "reserve_transaction_id"], kind="stable") \
@@ -1296,9 +1301,14 @@ def integrity_reserve_sharing(rep, f, pay, reserves) -> None:
     grid["paid"] = grid["pay"].fillna(0).groupby(grid["claim_feature_id"]).cumsum()
     grid["out"] = grid.groupby("claim_feature_id")["out"].ffill().fillna(0)
     tot = (grid["paid"] + grid["out"]).groupby([grid["g"], grid["date"]]).sum()
-    over = tot > limit.reindex(tot.index.get_level_values(0)).to_numpy() + cent
+    g_ = tot.index.get_level_values(0)
+    d_ = np.asarray(tot.index.get_level_values(1), dtype=object).astype(str)
+    sw = tendered.reindex(g_)
+    before = sw.notna().to_numpy() & (d_ < np.asarray(sw.fillna(""), dtype=object).astype(str))
+    on_day = np.where(before, gross.reindex(g_).to_numpy(), limit.reindex(g_).to_numpy())
+    over = tot > on_day + cent
     shared = tot.index.get_level_values(0).unique()
-    full = (tot >= limit.reindex(tot.index.get_level_values(0)).to_numpy() - 1.0).groupby(level=0).any()
+    full = (tot >= on_day - 1.0).groupby(level=0).any()
     rep.check("on every day, paid loss plus case reserve across an accident's injury claimants under one coverage stays "
               "within its per-accident limit", not over.any(),
               f"{len(shared):,} accidents with several claimants under one coverage; {full.sum():,} of them reserved or "
@@ -3287,7 +3297,6 @@ def integrity_audit_v1118_ledger(rep, t: dict, valuation) -> None:
 # The claim offices (autoins/payments.py routing): catastrophes, injury, total loss and theft, glass and roadside, Chicago,
 # the suburbs; and how a claim moves between them
 CATASTROPHE_OFFICE, INJURY_OFFICE, TOTAL_LOSS_OFFICE, EXPRESS_OFFICE, CITY_OFFICE, SUBURBAN_OFFICE = 6, 3, 5, 4, 1, 2
-TOTAL_LOSS_APPRAISAL_DAYS = 3  # ASSUMED (payments.py): a car is found a total loss this many business days after its feature opens
 ROADSIDE_DISPATCH_DAYS = 1     # ASSUMED (payments.py): a call the company dispatched was notified the day of the call or the next
 
 
@@ -3295,23 +3304,17 @@ def claim_routing(t: dict, valuation) -> dict:
     """Which office the routing rule names for each claim, worked out from the published tables: on its report day, the
     transfers after it and on its last day (its close, or the valuation date). By the first rule that applies on a day:
     a catastrophe (6); a bodily injury or uninsured motorist feature open (3); a vehicle theft, or a car found a total
-    loss (at the appraisal TOTAL_LOSS_APPRAISAL_DAYS business days after its feature opened, or sooner when it is paid
-    for or its gap cover is opened) (5); glass or roadside assistance (4); a car garaged in the City of Chicago (1); the
+    loss (the day the company valued it, claim_feature.total_loss_date, or its gap cover opened, which is no sooner) (5); glass or roadside assistance (4); a car garaged in the City of Chicago (1); the
     rest (2). Something that happens after the report day moves the file on that day, or the next business day.
     Returns dict(first, final: Series by claim_id; moves: frame of claim_id, day, office)."""
-    clm, feat, pay = t["claim"], t["claim_feature"], t["claim_payment"]
+    clm, feat = t["claim"], t["claim_feature"]
     V = str(pd.Timestamp(valuation).date())
     never = "9999-12-31"
     c = clm.set_index("claim_id")
     report = c["report_date"]
     injury = feat[feat["coverage_code"].isin(["BI", "UM"])].groupby("claim_id")["open_date"].min().reindex(c.index).fillna(never)
-    paid = pay[(pay["payment_type"] == "Loss") & (pay["amount"] > 0)
-               & ~pay["transaction_type"].isin(["Void", "Reissue", "Unclaimed Property Remittance"])]
-    first_paid = paid.groupby("claim_feature_id")["payment_date"].min()
-    tl = feat[feat["total_loss"] == "Y"]
-    appraised = business_days_after(tl["open_date"], TOTAL_LOSS_APPRAISAL_DAYS).astype(str)
-    settled = first_paid.reindex(tl["claim_feature_id"]).fillna(never).to_numpy().astype(str)
-    found = np.where(settled < appraised, settled, appraised)
+    tl = feat[(feat["total_loss"] == "Y") & feat["total_loss_date"].notna()]
+    found = tl["total_loss_date"].astype(str).to_numpy()
     gap = feat[feat["coverage_code"] == "GAP"]
     wreck = pd.concat([pd.Series(found, index=tl["claim_id"].to_numpy()),
                        pd.Series(gap["open_date"].to_numpy(), index=gap["claim_id"].to_numpy())])
@@ -3868,19 +3871,32 @@ def integrity_audit_v1119_claims(rep, t: dict, valuation) -> None:
               ", ".join(f"{c} {n_den[c]:,} (top amount {worst[c]:.0%})" for c in worst.index) or "too few denied features")
 
     # ---- 3. underinsured motorist cover is claimed once the injury is shown to be worth more than the other driver's
-    # limit: weeks after the crash, seldom within a week. (A claim with no other coverage is set up on it when the
-    # insured gives notice, as when they report the car written off: those are counted apart)
-    uim = feat[feat["um_uim_type"] == "Underinsured"].merge(clm[["claim_id", "loss_date"]], on="claim_id")
-    other = feat[feat["um_uim_type"].fillna("") != "Underinsured"]["claim_id"].unique()
-    alone = ~uim["claim_id"].isin(other)
+    # limit: weeks after the crash, seldom within a week. A crash the company first hears of from the insured's own call,
+    # taking the wrecked car off the policy (the car `Destroyed or Stolen`, the claim reported by its removal), or from
+    # the family reporting a death in it (a listed driver on the claim removed as `Deceased`), is set up on its first
+    # coverage that day, which can be the underinsured motorist injury claim: those claims are counted apart, by that
+    # recorded fact (the audit of a43648e, finding 4), not by the claim's having no other coverage
+    uim = feat[feat["um_uim_type"] == "Underinsured"].merge(clm[["claim_id", "loss_date", "report_date", "insured_vehicle_id"]],
+                                                           on="claim_id")
+    veh, drv = t["insured_vehicle"].set_index("insured_vehicle_id"), t["driver"].set_index("driver_id")
+    within = lambda d, lo: d.notna() & (d.fillna("").astype(str) >= lo) & (dt(d) <= dt(lo) + pd.Timedelta(days=31))
+    gone = uim["insured_vehicle_id"].map(veh["removed_date"])
+    car_call = (uim["insured_vehicle_id"].map(veh["removal_reason"]) == "Destroyed or Stolen") & within(gone, uim["loss_date"]) \
+        & (uim["report_date"] <= gone.fillna(""))
+    hurt = feat[feat["injured_driver_id"].notna()][["claim_id", "injured_driver_id"]].merge(
+        clm[["claim_id", "loss_date", "report_date"]], on="claim_id")
+    hurt["died"] = hurt["injured_driver_id"].map(drv["removed_date"])
+    dead = hurt[(hurt["injured_driver_id"].map(drv["removal_reason"]) == "Deceased") & within(hurt["died"], hurt["loss_date"])
+                & (hurt["report_date"] <= hurt["died"].fillna(""))]["claim_id"]
+    called = (car_call | uim["claim_id"].isin(dead)).to_numpy()
     lag = (dt(uim["open_date"]) - dt(uim["loss_date"])).dt.days
-    week = float((lag[~alone] <= 7).mean()) if (~alone).any() else 0.0
+    week = float((lag[~called] <= 7).mean()) if (~called).any() else 0.0
     rep.check("an underinsured motorist feature is opened weeks after the crash, seldom within a week of it (on a claim "
-              "with another coverage)",
-              week <= UIM_OPEN_WEEK_MOST or int((~alone).sum()) < 20,
-              f"{int((~alone).sum()):,} features, {week:.1%} opened within a week, median "
-              f"{lag[~alone].median() if (~alone).any() else 0:.0f} days; {int(alone.sum()):,} on claims with no other "
-              f"coverage, {int((lag[alone] <= 7).sum()):,} of them within a week",
+              "not first reported by the insured's own call about the wrecked car or a death)",
+              week <= UIM_OPEN_WEEK_MOST or int((~called).sum()) < 20,
+              f"{int((~called).sum()):,} features, {week:.1%} opened within a week, median "
+              f"{lag[~called].median() if (~called).any() else 0:.0f} days; {int(called.sum()):,} on claims first reported "
+              f"by that call, {int((lag[called] <= 7).sum()):,} of them within a week",
               statistical=True)
 
     # ---- 4. numbered in the order reported, in no order within a day: a crash and a roadside call reported the same day
@@ -4025,6 +4041,139 @@ def integrity_audit_v1119_policies(rep, t: dict, valuation, vehicle_truth=None) 
     rep.check("each catastrophe treaty's cost is shared among the companies by the physical damage premium each had in force "
               "when it incepted (the quota-shared company's net of its cession)",
               worst <= CAT_SHARE_TOLERANCE, f"largest gap {worst:.2%}; " + "; ".join(shown_years[-2:]))
+
+
+VALUATION_MOST_BUSINESS_DAYS = 10     # ASSUMED (autoins/claims.py VALUATION_BUSINESS_DAYS): business days to a valuation, at most
+SETTLEMENT_RESERVE_ROUNDING = 50      # (autoins/claims.py RESERVE_ROUNDING) the reserve set at the valuation is the settlement
+                                      # rounded to this, within the car's value
+
+
+def integrity_audit_a43648e_claims(rep, t: dict, valuation) -> None:
+    """Checks added for the audit of a43648e (tests/test_audit_a43648e.py): a car is found a total loss the day the company
+    values it (claim_feature.total_loss_date), the day its reserve is set to the settlement (whether or not that changes
+    it: a valuation can leave the reserve where it was and write no row) and the claim moves to the Total Loss and Theft
+    Unit, never before (finding 2); and an underinsured motorist claim is reserved within the policy's own limits until
+    the at-fault driver's insurer tenders (claim_feature.other_insurer_payment_date), and within them less what that
+    insurer paid only from then on (finding 3)."""
+    clm, feat, pay, res = t["claim"], t["claim_feature"], t["claim_payment"], t["claim_reserve_transaction"]
+    asg, emp = t["claim_assignment"], t["employee"]
+    V = str(pd.Timestamp(valuation).date())
+    cent = 0.005
+    lp = pay[(pay["payment_type"] == "Loss") & (pay["amount"] > 0)
+             & ~pay["transaction_type"].isin(["Void", "Reissue", "Unclaimed Property Remittance"])]
+    first_paid = lp.groupby("claim_feature_id")["payment_date"].min()
+    loss = res[res["reserve_type"] == "Loss"].sort_values(["claim_feature_id", "transaction_date", "reserve_transaction_id"],
+                                                          kind="stable")
+
+    def reserve_on(fid, day) -> np.ndarray:
+        """Each feature's case reserve at the end of a day (the outstanding of its last row by then; 0 if none)."""
+        q = pd.DataFrame({"claim_feature_id": np.asarray(fid), "d": np.asarray(day, dtype=object).astype(str)})
+        m = q.reset_index().merge(loss[["claim_feature_id", "transaction_date", "outstanding_reserve"]], on="claim_feature_id")
+        m = m[m["transaction_date"].astype(str) <= m["d"]]
+        return m.groupby("index")["outstanding_reserve"].last().reindex(q.index).fillna(0.0).to_numpy()
+
+    # ---- 1. the valuation date: on total losses only, 3 to 10 business days after the feature opened, a business day by
+    # the valuation date, before anything is paid on the feature; every total loss paid or closed has one, and one still
+    # without it opened too recently to have been valued
+    tl = feat[feat["total_loss"] == "Y"].assign(first=lambda d: d["claim_feature_id"].map(first_paid))
+    dated = tl[tl["total_loss_date"].notna()]
+    d_ = dated["total_loss_date"].astype(str).to_numpy()
+    lo = business_days_after(dated["open_date"], VALUATION_LEAST_BUSINESS_DAYS).astype(str)
+    hi = business_days_after(dated["open_date"], VALUATION_MOST_BUSINESS_DAYS).astype(str)
+    paid_first = dated["first"].fillna("9999-12-31").astype(str).to_numpy()
+    undated = tl[tl["total_loss_date"].isna()]
+    waiting = business_days_after(undated["open_date"], VALUATION_MOST_BUSINESS_DAYS).astype(str) > V
+    rep.check("a car is found a total loss the day the company values it (claim_feature.total_loss_date): only on total "
+              "losses, 3 to 10 business days after the feature opened, on a business day by the valuation date and before "
+              "anything is paid on it; every total loss paid or closed has been valued, and one not yet valued opened within "
+              "10 business days of the valuation date",
+              not (feat["total_loss_date"].notna() & (feat["total_loss"] != "Y")).any()
+              and bool(((lo <= d_) & (d_ <= hi) & (d_ <= V) & (paid_first > d_)).all())
+              and bool(business_day(pd.Series(d_)).all())
+              and not ((undated["feature_status"] != "Open") | undated["first"].notna()).any() and bool(waiting.all()),
+              f"{len(dated):,} total losses valued, {len(undated):,} still to be; "
+              f"{int(((lo > d_) | (d_ > hi)).sum()):,} outside 3 to 10 business days, "
+              f"{int((paid_first <= d_).sum()):,} paid on or before the valuation")
+
+    # ---- 2. the claim moves to the Total Loss and Theft Unit no sooner than the car is found a total loss (a theft
+    # apart, known from the report; a gap claim is set up only once the car has been valued)
+    office = emp.set_index("employee_id")["claim_office_id"]
+    moves = asg[asg["reason"] == "Transferred"].assign(office=lambda d: d["employee_id"].map(office))
+    gap = feat[feat["coverage_code"] == "GAP"].groupby("claim_id")["open_date"].min()
+    found = pd.concat([dated.groupby("claim_id")["total_loss_date"].min(), gap], axis=1).min(axis=1)
+    to_tl = moves[(moves["office"] == TOTAL_LOSS_OFFICE)].merge(clm[["claim_id", "cause_of_loss"]], on="claim_id")
+    to_tl = to_tl[to_tl["cause_of_loss"] != "THEFT_TOTAL"]
+    when = to_tl["claim_id"].map(found)
+    early = when.isna() | (to_tl["assigned_date"].astype(str) < when.fillna("9999-12-31").astype(str))
+    rep.check("a claim moves to the Total Loss and Theft Unit no sooner than its car is valued (claim_feature.total_loss_date)",
+              not early.any(), f"{len(to_tl):,} transfers to office {TOTAL_LOSS_OFFICE} on claims other than vehicle thefts, "
+                               f"{int(early.sum()):,} before the valuation")
+
+    # ---- 3. the reserve at the end of the valuation day is the settlement the valuation supports (paid by the valuation
+    # date, rounded to the reserve's $50), whether the valuation wrote a row or found the reserve already there
+    legs = lp[lp["transaction_type"].isin(["Partial Payment", "Final Payment"])]
+    settled = dated[dated["claim_feature_id"].isin(legs.loc[legs["transaction_type"] == "Final Payment", "claim_feature_id"])]
+    amount = settled["claim_feature_id"].map(legs.groupby("claim_feature_id")["amount"].sum()).to_numpy()
+    held = reserve_on(settled["claim_feature_id"], settled["total_loss_date"])
+    on_day = loss.merge(settled[["claim_feature_id", "total_loss_date"]], on="claim_feature_id")
+    wrote = on_day["transaction_date"].astype(str) == on_day["total_loss_date"].astype(str)
+    gap_ = np.abs(held - amount)
+    rep.check("on the day a total loss is valued its case reserve is set to the settlement then paid (to the reserve's $50), "
+              "whether or not the valuation changed it",
+              bool((gap_ <= SETTLEMENT_RESERVE_ROUNDING / 2 + 0.01).all()),
+              f"{len(settled):,} valued and settled; {int(on_day.loc[wrote, 'claim_feature_id'].nunique()):,} with a reserve row "
+              f"that day; largest gap ${gap_.max() if len(gap_) else 0:,.2f}")
+
+    # ---- 4. the at-fault driver's insurer tenders once for the accident: the date is filled exactly when the amount is,
+    # the same on all of a claim's underinsured features, a business day by the valuation date, after its first such
+    # feature opened and before the company's first loss payment on any of them (or the close of one that paid nothing)
+    uim = feat[feat["um_uim_type"] == "Underinsured"].merge(clm[["claim_id", "exposure_id"]], on="claim_id") \
+        .merge(t["exposure"][["exposure_id", "um_limit"]], on="exposure_id", how="left")
+    uim["first"] = uim["claim_feature_id"].map(first_paid)
+    td = uim["other_insurer_payment_date"]
+    per_claim = uim.groupby("claim_id")
+    same = per_claim["other_insurer_payment_date"].nunique(dropna=False) <= 1
+    known = uim[td.notna()]
+    kc = known.groupby("claim_id")
+    t_ = kc["other_insurer_payment_date"].first().astype(str)
+    opened = per_claim["open_date"].min().reindex(t_.index).astype(str)
+    stop = pd.concat([per_claim["first"].min(), per_claim["close_date"].min()], axis=1).min(axis=1).reindex(t_.index)
+    paid_after = per_claim["first"].min().reindex(t_.index)
+    # (a claim paid the day it opened was tendered that day, before the payment)
+    pa = paid_after.fillna("9999-12-31").astype(str)
+    ok_window = (t_ >= opened) & (t_ <= V) & (paid_after.isna() | (pa > t_) | ((pa == t_) & (opened == t_))) \
+        & (stop.isna() | (stop.fillna("9999-12-31").astype(str) >= t_))
+    rep.check("the at-fault driver's insurer tenders once for an accident's underinsured motorist claims "
+              "(claim_feature.other_insurer_payment_date): filled exactly when other_insurer_payment is, the same day on all "
+              "of a claim's underinsured features, a business day by the valuation date, after the first of them opened and "
+              "before the company's first loss payment on any of them (that day, on one paid the day it opened)",
+              bool((td.notna() == uim["other_insurer_payment"].notna()).all()) and bool(same.all())
+              and not feat.loc[feat["um_uim_type"] != "Underinsured", "other_insurer_payment_date"].notna().any()
+              and bool(ok_window.all()) and bool(business_day(t_).all()),
+              f"{len(uim):,} underinsured features on {uim['claim_id'].nunique():,} claims, {len(t_):,} claims tendered by the "
+              f"valuation date")
+
+    # ---- 5. an underinsured motorist reserve before the tender stays within the policy's own per-person limit and is not
+    # held at the limit less a payment not yet known; from the tender on, within the limit less what that insurer paid
+    if len(uim):
+        r = loss[loss["claim_feature_id"].isin(uim["claim_feature_id"])].merge(
+            uim[["claim_feature_id", "um_limit", "other_insurer_payment", "other_insurer_payment_date"]], on="claim_feature_id")
+        pp = r["um_limit"].str.split("/").str[0].astype(float) * 1000
+        net = pp - r["other_insurer_payment"].fillna(0.0)
+        paid_by = np.array([lp[(lp["claim_feature_id"] == f) & (lp["payment_date"] <= d)]["amount"].sum()
+                            for f, d in zip(r["claim_feature_id"], r["transaction_date"].astype(str))]) if len(r) else np.zeros(0)
+        before = r["other_insurer_payment_date"].isna() | (r["transaction_date"].astype(str) < r["other_insurer_payment_date"].fillna("").astype(str))
+        out = r["outstanding_reserve"].to_numpy() + paid_by
+        within = np.where(before, out <= pp + cent, out <= net + cent)
+        at_net = before & (net < pp) & (np.abs(out - net) < 0.01) & (r["outstanding_reserve"] > 0)
+    else:
+        within, at_net, before = np.ones(0, dtype=bool), np.zeros(0, dtype=bool), np.zeros(0, dtype=bool)
+    rep.check("an underinsured motorist claim is reserved within the policy's own per-person limit until the at-fault "
+              "driver's insurer tenders, and within that limit less what it paid from then on; no reserve before the "
+              "tender sits at the limit less a payment not yet known",
+              bool(np.all(within)) and not bool(np.any(at_net)),
+              f"{len(within):,} reserve rows on underinsured features, {int(np.sum(before)):,} before the tender; "
+              f"{int(np.sum(~within)):,} over the limit then known, {int(np.sum(at_net)):,} at the net limit before the tender")
 
 
 def integrity_reinstatement(rep, t: dict, valuation) -> None:
@@ -5566,6 +5715,7 @@ def main() -> None:
     integrity_audit_v1119_billing(rep, t, valuation)
     integrity_audit_v1119_claims(rep, t, valuation)
     integrity_audit_v1119_policies(rep, t, valuation, pd.read_csv(vt) if vt.exists() else None)
+    integrity_audit_a43648e_claims(rep, t, valuation)
     integrity_reinstatement(rep, t, valuation)
     integrity_coverage_changes(rep, t, valuation)
     calibration_work_changes(rep, t)

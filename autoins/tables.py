@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import config as C
-from . import billing, claim_files, identifiers, names, payments, population, rating, telematics, truth
+from . import billing, claim_files, identifiers, names, payments, population, rating, refdata, telematics, truth
 from .claims import NO_DAY
 from .refdata import stream
 from .simulate import DRIVER_REMOVAL_REASONS, END_ENDORSED, END_GONE, REMOVAL_REASONS
@@ -358,13 +358,18 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
         "feature_status": np.where(f.closed, "Closed", np.where(f.reopened, "Reopened", "Open")), "open_date": D(f.open_day),
         "close_date": np.where(f.closed, D(f.status_close_day.clip(upper=V)), ""),
         "reopen_date": np.where(f.reopened, claim_date(f.reopen_day), ""),
-        # (known once the at-fault driver's insurer has tendered its limit: claims.tender_days)
+        # (known once the at-fault driver's insurer has tendered its limits, on the accident's tender day: claims.tender_days)
         "other_insurer_payment": pd.Series(f.offset.to_numpy()).where((f.um_type.to_numpy() == "Underinsured")
                                                                       & (f.tender_day.to_numpy() <= V)).round(2).to_numpy(),
+        "other_insurer_payment_date": np.where((f.um_type.to_numpy() == "Underinsured") & (f.tender_day.to_numpy() <= V),
+                                               claim_date(np.minimum(f.tender_day.to_numpy(), V)), ""),
         "injury_type": f.injury_type, "attorney_date": np.where(f.attorney, claim_date(f.attorney_day), ""),
         "suit_date": np.where(f.litigated, claim_date(f.suit_day), ""),
         # (whether the owner keeps the wreck is settled with its value: N until the car has been valued)
         "total_loss": YN[f.total.astype(int)],
+        # the day the company found the car a total loss, valuing it (claims: value_day); blank until then
+        "total_loss_date": np.where(f.total.astype(bool).to_numpy() & (f.value_day.to_numpy() <= V),
+                                    claim_date(np.minimum(f.value_day.to_numpy(), V)), ""),
         "owner_retained_salvage": YN[(f.retained.astype(bool).to_numpy() & appraised(f)).astype(int)]})
     cg = f.groupby("claim_id").agg(paid=("paid_loss", "sum"), reserve=("case_reserve", "sum"), recovery=("recovery", "sum"),
                                    net=("net_incurred", "sum"), expense=("paid_expense", "sum"), n=("fid", "size"),
@@ -377,11 +382,8 @@ def build(cfg: C.Config, ref, pop, res, dev) -> tuple[dict, dict]:
     # which office handles each claim, from when (payments.routing): routed on its report day on what is known that
     # day, and transferred when an injury feature opens or the car is found a total loss. `branch` is each claim's home
     # office, where its handling ends once its features are known: the offices are staffed for these
-    first_paid = pays[(pays.kind.to_numpy() == "Loss") & (pays.amount.to_numpy() > 0)
-                      & ~pays.txn.isin(["Void", "Reissue"]).to_numpy()].groupby("feature_id").day.min()
     last_day = np.minimum(np.where(cg.open.to_numpy(), cal.horizon + 1, cg.close_day.to_numpy()), V)
-    route = payments.routing(cal, claims, f, first_paid.reindex(f.feature_id)
-                             .fillna(np.iinfo(np.int64).max // 4).to_numpy().astype(np.int64), city, last_day)
+    route = payments.routing(cal, claims, f, city, last_day)
     branch = route["home"]
     # A loss with no driver (a parked car, a theft, the weather) is recorded against the named insured on the loss
     # date, and a payment to the insured is made out to the named insured on the payment date: the policy's named
@@ -757,7 +759,9 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     term: the small balance billing found left on a cancelled account, owed positive) is waived on the term's
     cancellation the same way, and `crumbs` (dollars by term and day: the few dollars a return premium would leave
     to bill or refund) on that endorsement, so no bill or refund is made for either."""
-    R = stream(cfg.seed, "transactions")
+    # each change's keying is drawn for the change itself (refdata.keyed: by term and the day it took effect, or the
+    # term it cancels), so a change made later does not move when the earlier ones were booked
+    key = lambda name, *k: refdata.keyed(cfg.seed, "transactions:" + name, *k)
     t = terms.set_index("term")
     e, s0 = t.e.reindex(rows.term).to_numpy(), t.s.reindex(rows.term).to_numpy()
     span = e - s0
@@ -795,8 +799,10 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     endorse["kind"] = "Endorsement"
     # most changes are keyed the day they take effect (the next business day, for a weekend); the rest a few
     # days later, backdated to the day of the change
-    lag = np.where(R.random(len(endorse)) < C.ENDORSEMENT_SAME_DAY_P, 0, 1 + np.floor(R.exponential(4.0, len(endorse)))).astype(int)
-    endorse["processed"] = cal.spread_business(endorse.day.to_numpy() + lag, R.random(len(endorse)))
+    change = (endorse.term.to_numpy(), endorse.day.to_numpy())
+    lag = np.where(key("same-day", *change) < C.ENDORSEMENT_SAME_DAY_P, 0,
+                   1 + np.floor(-4.0 * np.log1p(-key("lag", *change)))).astype(int)
+    endorse["processed"] = cal.spread_business(endorse.day.to_numpy() + lag, key("keyed-on", *change))
     kn = endorse.known.to_numpy().astype(np.int64)
     later_known = kn > endorse.day.to_numpy()
     endorse["processed"] = np.where(later_known, np.maximum(endorse.processed.to_numpy(), cal.next_business(np.where(later_known, kn, endorse.day.to_numpy()))),
@@ -814,8 +820,8 @@ def _transactions(cfg, cal, policies, agencies, terms, rows, veh, D, polno, sett
     # a cancellation for non-payment is booked by the billing system on the day it takes effect; the others
     # are keyed by staff, on a business day, usually within days (backdated to the day it took effect). The extract
     # shows only cancellations on the books: one keyed after the valuation date is not in the premium ledger yet
-    late = np.minimum(np.floor(R.exponential(2.0, len(c))), C.CANCEL_KEYING_MAX_DAYS).astype(int)
-    keyed = cal.spread_business(c.cancel_day.to_numpy() + late, R.random(len(c)))
+    late = np.minimum(np.floor(-2.0 * np.log1p(-key("cancel-lag", c.term.to_numpy()))), C.CANCEL_KEYING_MAX_DAYS).astype(int)
+    keyed = cal.spread_business(c.cancel_day.to_numpy() + late, key("cancel-keyed-on", c.term.to_numpy()))
     # (a policy cancelled because its last car was written off is cancelled once the claim is reported, backdated)
     if "cancel_known" in c:
         ck = c.cancel_known.to_numpy().astype(np.int64)
@@ -883,15 +889,17 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     notices to insureds whose claim cheque is about to be reported as unclaimed property (payments.details: claim_id,
     day). `transfers`: the policies the pre-renewal review moved to another of the group's companies (simulate.
     _renewal_review: pol, day), each told in a notice of transfer on its review day."""
-    R = stream(cfg.seed, "communications")
+    # each draw is keyed to its policy, or to the contact itself (purpose, policy, day: refdata.keyed), so a contact
+    # added later (a notice for a later bill, say) leaves how the others were made as it was
+    key = lambda name, *k: refdata.keyed(cfg.seed, "communications:" + name, *k)
     V = cal.valuation_day
-    paperless = R.random(len(pol)) < 0.62
+    paperless = key("paperless", np.arange(len(pol))) < 0.62
     parts = []
 
     def add(p, day, purpose, digital_ok=True, phone=0.0, by=None):
         """`by`: the day by which the contact must reach the customer (a revised renewal offer: the renewal date)."""
         p, day = np.asarray(p), np.asarray(day)
-        u = R.random(len(p))
+        u = key(purpose, p, day)
         kind = np.where(u < phone, "Phone Call", np.where(paperless[p] & digital_ok, "Email", "Written Letter"))
         parts.append(pd.DataFrame(dict(pol=p, day=day, kind=kind, purpose=purpose,
                                        by=np.full(len(p), np.inf) if by is None else np.asarray(by, dtype=float))))
@@ -943,7 +951,7 @@ def _communications(cfg, cal, pol, terms, rows, claims, cg, veh, offers, notices
     if transfers is not None and len(transfers):
         # a policy the pre-renewal review moves to another of the group's companies is told in writing on the review
         # day, a business day at least 60 days before the renewal date (215 ILCS 5/143.11b): a letter, as the other
-        # statutory notices are, whatever then becomes of the renewal. (Added last, so the draws of the others stay.)
+        # statutory notices are, whatever then becomes of the renewal
         add(transfers.pol.to_numpy(), transfers.day.to_numpy(), "Notice of Transfer", digital_ok=False)
 
     c = pd.concat(parts, ignore_index=True)

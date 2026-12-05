@@ -44,7 +44,7 @@ class RoutingTest(unittest.TestCase):
         self.r = r
         weekend = next(d for d in range(r + 30, r + 40) if not CAL.is_business(d))
         self.weekend = weekend
-        # claim: (peril, catastrophe, city); its features: (claim, coverage, opened, total loss, first paid)
+        # claim: (peril, catastrophe, city); its features: (claim, coverage, opened, total loss, valued)
         claims = [("AF_MV", -1, True), ("NAF", -1, False), ("HAIL_CAT", 0, False), ("AF_SV", -1, False),
                   ("THEFT_TOTAL", -1, False), ("AF_MV", -1, False), ("AF_MV", -1, False), ("GLASS", -1, True),
                   ("AF_MV", -1, False)]
@@ -53,15 +53,15 @@ class RoutingTest(unittest.TestCase):
                  (3, "COMP", r, False, NEVER), (3, "BI", r + 60, False, NEVER),
                  (4, "COLL", r, True, r + 20), (4, "BI", r + 40, False, NEVER),
                  (5, "COMP", r, True, r + 35),
-                 (6, "COLL", r, True, r),
+                 (6, "COLL", r, True, int(CAL._offset(r, 5))),
                  (7, "PD", r, False, NEVER), (7, "BI", r + 50, False, NEVER),
                  (8, "COMP", r, False, NEVER),
                  (9, "PD", r, False, NEVER), (9, "BI", weekend, False, NEVER)]
         self.claims = pd.DataFrame(claims, columns=["peril", "cat", "city"]).assign(report_day=r)
-        self.feats = pd.DataFrame(feats, columns=["claim_id", "cvg", "open_day", "total", "paid"])
+        self.feats = pd.DataFrame(feats, columns=["claim_id", "cvg", "open_day", "total", "value_day"])
         last = np.full(len(claims), 900)
         last[6] = r + 30                                                 # claim 7 closed before its injury feature opened
-        self.route = payments.routing(CAL, self.claims, self.feats, self.feats.paid.to_numpy(), self.claims.city.to_numpy(), last)
+        self.route = payments.routing(CAL, self.claims, self.feats, self.claims.city.to_numpy(), last)
 
     def moves(self, claim: int) -> list:
         mv = self.route["moves"]
@@ -70,30 +70,37 @@ class RoutingTest(unittest.TestCase):
     def test_the_report_day_reads_only_what_is_known_then(self) -> None:
         first = self.route["first"].tolist()
         # a crash garaged in Chicago with no injury yet; an injury open at the report; a catastrophe; a crash whose car is
-        # not yet found a total loss; a theft; a total loss paid the day it was reported; glass
-        self.assertEqual(first, [1, 3, 6, 2, 5, 5, 2, 4, 2])
+        # not yet found a total loss; a theft; a total loss not yet valued; glass
+        self.assertEqual(first, [1, 3, 6, 2, 5, 2, 2, 4, 2])
 
     def test_a_later_injury_or_total_loss_moves_the_file_that_day(self) -> None:
         r = self.r
         self.assertEqual(self.moves(1), [(r + 100, 3)])                  # the bodily injury feature opened
-        appraised = int(CAL._offset(r, payments.TOTAL_LOSS_APPRAISAL_DAYS))
-        self.assertEqual(self.moves(4), [(appraised, 5), (int(CAL.next_business(r + 40)), 3)])   # a total loss, then an injury
+        self.assertEqual(self.moves(4), [(r + 20, 5), (int(CAL.next_business(r + 40)), 3)])   # a total loss, then an injury
+        self.assertEqual(self.moves(6), [(int(CAL._offset(r, 5)), 5)])  # valued
         self.assertEqual(self.moves(9), [(int(CAL.next_business(self.weekend)), 3)])   # (on the next business day)
-        for k in (2, 3, 5, 6, 7, 8):                                     # nothing to move: already there, a catastrophe,
+        for k in (2, 3, 5, 7, 8):                                     # nothing to move: already there, a catastrophe,
             self.assertEqual(self.moves(k), [], k)                       # or after the claim's last day
         self.assertEqual(self.route["final"].tolist(), [3, 3, 6, 3, 5, 5, 2, 4, 3])
         # the home office (staffing) is the final one once everything known at the valuation date is known
         self.assertEqual(self.route["home"].tolist(), [3, 3, 6, 3, 5, 5, 3, 4, 3])
 
-    def test_the_total_loss_is_found_at_the_appraisal_or_its_payment_or_gap_cover(self) -> None:
+    def test_the_total_loss_is_found_when_the_car_is_valued(self) -> None:
+        # (the audit of a43648e: a car valued on the tenth business day after its feature opened stays with its field
+        # office through the ninth, whatever is paid or reserved before; a gap claim, set up once the car is valued,
+        # moves it no sooner; a car valued after the claim's last day never moves it)
         r = self.r
-        claims = pd.DataFrame(dict(peril=["AF_MV"] * 3, cat=-1, report_day=r))
-        feats = pd.DataFrame(dict(claim_id=[1, 2, 3, 3], cvg=["COLL", "COLL", "COLL", "GAP"], open_day=[r, r, r, r + 1],
-                                  total=[True, True, True, False], paid=[NEVER, r + 1, NEVER, NEVER]))
-        route = payments.routing(CAL, claims, feats, feats.paid.to_numpy(), np.zeros(3, dtype=bool), np.full(3, 900))
-        days = route["moves"].set_index("claim").day.to_dict()
-        self.assertEqual(days, {0: int(CAL._offset(r, payments.TOTAL_LOSS_APPRAISAL_DAYS)), 1: int(CAL.next_business(r + 1)),
-                                2: int(CAL.next_business(r + 1))})
+        day = lambda k: int(CAL._offset(r, k))
+        claims = pd.DataFrame(dict(peril=["AF_MV"] * 4, cat=-1, report_day=r))
+        feats = pd.DataFrame(dict(claim_id=[1, 2, 3, 3, 4], cvg=["COLL", "COMP", "COLL", "GAP", "COLL"],
+                                  open_day=[r, r, r, day(4), r], total=[True, True, True, False, True],
+                                  value_day=[day(10), day(3), day(4), NEVER, day(8)]))
+        last = np.array([900, 900, 900, day(7)])
+        route = payments.routing(CAL, claims, feats, np.array([True, False, False, False]), last)
+        days = route["moves"].set_index("claim")[["day", "office"]].apply(tuple, axis=1).to_dict()
+        self.assertEqual(days, {0: (day(10), 5), 1: (day(3), 5), 2: (day(4), 5)})
+        self.assertEqual(route["first"].tolist(), [1, 2, 2, 2])
+        self.assertEqual(route["final"].tolist(), [5, 5, 5, 2])
 
 
 class TransferHistoryTest(unittest.TestCase):
@@ -213,7 +220,8 @@ class ValidatorTest(unittest.TestCase):
             "claim_feature": pd.DataFrame(
                 [(1001, 101, "PD", "2023-03-01", "N"), (1002, 101, "BI", "2023-05-10", "N"), (1003, 102, "COLL", "2023-04-03", "Y"),
                  (1004, 103, "TOW", "2023-06-20", "N"), (1005, 104, "TOW", "2023-06-12", "N"), (1006, 105, "TOW", "2023-06-20", "N")],
-                columns=["claim_feature_id", "claim_id", "coverage_code", "open_date", "total_loss"]),
+                columns=["claim_feature_id", "claim_id", "coverage_code", "open_date", "total_loss"]).assign(
+                total_loss_date=[nan, nan, "2023-04-06", nan, nan, nan]),          # (the car valued three business days in)
             "claim_payment": pd.DataFrame(
                 [(1, 1001, 101, "2023-03-15", "Loss", "Final Payment", 3_000.0, "Claimant", nan, 1),
                  (2, 1003, 102, "2023-05-01", "Loss", "Partial Payment", 19_230.0, "Lienholder", 2, 7),

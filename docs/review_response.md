@@ -5,11 +5,88 @@ realism audit followed on 20 November 2026, two further realism audits on 22 Nov
 of the release that fixed them, an audit of v1.1.7 on 23 November 2026, audits of v1.1.8 on 24 November and
 v1.1.9 on 25 November 2026, audits of v1.1.10 and v1.1.11 the same day, an audit of v1.1.12 on 28 November 2026,
 one of v1.1.13 on 29 November, one of v1.1.14 on 30 November, one of v1.1.15 on 1 December, those of v1.1.16
-and v1.1.17 on 2 December, one of v1.1.18 on 4 December and one of v1.1.19 on 5 December. The newest is answered
-first, then the earlier ones in reverse order: the audits of v1.1.18, v1.1.17, v1.1.16, v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
+and v1.1.17 on 2 December, one of v1.1.18 on 4 December, one of v1.1.19 on 5 December and one of `main` at
+`a43648e` (after the fixes for that audit) the same day. The newest is answered first, then the earlier ones in
+reverse order: the audits of v1.1.19, v1.1.18, v1.1.17, v1.1.16, v1.1.15, v1.1.14, v1.1.13, v1.1.12, v1.1.11, v1.1.10, v1.1.9, v1.1.8 and v1.1.7, the follow-up checks, the two
 audits, the 20 November audit at commit `03c2634` and the third review at `9fe6062`; the first two follow. Each
 finding is answered: **confirmed and fixed**, **already addressed**, **not adopted** (a suggestion outside this
 dataset's scope, now listed in [limitations.md](limitations.md)), or **agreed, already documented**.
+
+## Audit of a43648e (5 December 2026)
+
+An audit of `main` at `a43648e` (after PR #33, the fixes for the audit of v1.1.19; report in
+[realism-audit-a43648e.md](realism-audit-a43648e.md)) rebuilt the default run and seed 101, which matched their
+content hashes and passed all 406 checks, and replayed billing, claim routing and underinsured motorist reserves
+with fixed inputs.
+
+It looked for records that a later event rewrites, or that act on something not yet known: billing draws that
+move when a later bill is added, files moved to the total-loss unit before the car was valued, and reserves capped
+by a payment the other insurer had not yet made.
+
+It reported four findings: one high, two medium and one low. All four are **confirmed and fixed**. It also asked
+that the samples' README say which edition they show; it now does.
+
+"After" figures are from the default run after these changes (content hash `e43e21c78330bed5`) and seed 101
+(`22b704b258e8088f`). Both pass all 411 checks, as do seeds 7, 11, 23 and 42. Claims, payments and loss ratios are
+unchanged (69.7% overall); bills, receipts, notices, premium transaction processing days, case reserves on
+underinsured motorist claims and claim transfers change.
+
+| # | Finding | What it changes | Before (default; seed 101) | After (default; seed 101) |
+|---|---|---|---|---|
+| 1 | Receipts through March 7, 2023 of the audit's two-term replay changed by a \$50 endorsement on May 16 | Bills, receipts, notices, ledger | 3 of 4 moved, 1 more removed | 0 of 4 (and none of 60 households' bills, payments, refunds and notices, after a later endorsement or cancellation) |
+| 2 | Transfers to the Total Loss and Theft Unit before the car was valued | Claim assignments, claim office | 2,096 of 2,438; 2,070 of 2,345 | 0 of 2,389; 0 of 2,297 |
+| 3 | Underinsured motorist features with a reserve at the eventual net limit before the other insurer tendered; the audit's opening reserve with a \$25,000 or \$45,000 offset still to come | Case reserves | 5; 1; \$7,500 or \$5,000 | 0; 0; \$7,500 either way, reviewed to \$5,000 the day of the tender |
+| 4 | The explanation of underinsured motorist claims opened at notice | Documentation | | Corrected |
+
+**1. A later endorsement rewrote earlier receipts.** Confirmed.
+- **What was wrong:** billing drew each kind of draw (whether a bill is paid late, how late, a returned draft, a
+  refund's timing) as one block from a single stream, one draw per bill in the order of the schedule. A bill added
+  later (an endorsement, a cancellation's refund) lengthened a block and shifted every draw after it, so payments,
+  late fees and returned drafts already in the books moved. In the audit's replay a \$50 endorsement in May moved
+  three January and February receipts and removed a March one.
+- **What changed:** every billing draw is keyed to what it is for (`refdata.keyed`, a counter-based hash of the
+  seed, the purpose and the keys): a household's way of paying to the policy; a bill's payment, lateness, returned
+  draft and redraft to the bill, identified by its term and instalment, and an endorsement's own bill also by the
+  day the endorsement took effect, so two changes of one term are two bills; a settlement to its term; a refund to
+  the change or settlement it repays; the gaps in invoice numbers to the bill. The premium ledger's processing days
+  and the customer notices are keyed the same way (`tables._transactions`, `_communications`). A later event
+  adds its own records and leaves the ones before it as they were: bills, their numbers and IDs, payments,
+  late fees, returned drafts, refunds and notices. `tests/test_audit_a43648e.py` replays 60 households on all three
+  plans, settled and not, with an endorsement and, separately, a cancellation after the earlier date.
+- **What remains:** this holds for one simulated book cut at two dates. `generate.py --valuation` with another
+  date simulates another book (the horizon sets who is in it), so its records differ throughout.
+
+**2. Total-loss transfers before the car was valued.** Confirmed.
+- **What was wrong:** routing found a car a total loss three business days after its feature opened (or at an
+  earlier payment), while claims valued it 3 to 10 business days after the opening. Most transfers to the Total
+  Loss and Theft Unit came before the valuation, by six days at the median.
+- **What changed:** routing reads the valuation day itself (`payments.routing`, from claims' `value_day`): the file
+  moves the day the car is valued (the next business day if it is not one), with theft known from the report and
+  catastrophe and injury claims staying where they are. The day is published as `claim_feature.total_loss_date`
+  (3,800 valued total losses on the default run, 3,634 on seed 101), and `validate.py` checks the transfer against
+  it, and the reserve that day against the settlement, whether or not the valuation wrote a reserve row (one that
+  found the reserve already at the settlement writes none: 528 of 3,759 on the default run). The routing fixture
+  values a car on the tenth business day after its feature opened; it stays with its field office through the ninth.
+
+**3. Underinsured motorist reserves capped by a payment not yet made.** Confirmed.
+- **What was wrong:** the other insurer's payment came off the claim's limits from the day it opened, although the
+  tender was drawn later and only decided when the amount was shown. A larger payment still to come lowered the
+  opening reserve and the share of the accident's limit.
+- **What changed:** the tender is drawn first, once for the accident (`claims.tender_days`): a business day after
+  its first underinsured motorist feature opens and before the company's first loss payment on any of them. Until
+  then reserves stay within the policy's own per-person and per-accident limits; from the tender, within those
+  limits less what that insurer paid, with a reserve review that day where that lowers a reserve, the accident's
+  claimants sharing what is left. A claimant who presents after the tender opens with it known. The day is published as
+  `claim_feature.other_insurer_payment_date` (42 of 47 claims by the valuation date on the default run; 43 of 48 on
+  seed 101). In the audit's fixture the reserves before the tender are the same whatever the offset to come.
+
+**4. The explanation of underinsured motorist claims opened at notice.** Confirmed. The answer to finding 8 of
+the audit of v1.1.19 described such a claim as the insured's car, without collision cover, written off by the
+other driver, as if underinsured motorist cover paid for the car. It covers the insured's injuries. The claim is
+set up at notice because the insured's first call takes the wrecked car off the policy (with no collision cover,
+it has no damage claim) or reports a death; the injury claim is the first set up that day. Those opened within a
+week are fractures, head or spinal injuries and lacerations. The answer is corrected, and the validator counts
+these claims by that first call, not by the absence of a damage feature.
 
 ## Audit of v1.1.19 (5 December 2026)
 
@@ -123,9 +200,11 @@ It reported 23 findings: six high, eleven medium and six lower. All 23 are **con
   5/143a-2), claimed once treatment shows the injury is worth more: its own lag, a median of about two months, an
   eighth within a week (ASSUMED). The other insurer tenders its limit on a business day between the opening and the
   company's first loss payment (`claims.tender_days`, ASSUMED), and `other_insurer_payment` is blank until then.
-- **What remains:** a claim whose only coverage is underinsured motorist (the insured's car, without collision
-  cover, written off by the other driver) is set up on it when the insured gives notice, so it opens at once. On
-  seed 101 seven of the fourteen opened within a week are such claims; the validator counts them apart.
+- **What remains:** an injured insured's underinsured motorist claim is set up at once when their first call is
+  to take the car the other driver wrecked off the policy (with no collision cover, it has no damage claim) or to
+  report a death: that call is the claim's first notice. On seed 101 eight of the fourteen opened within a week are
+  on such claims (fractures, head or spinal injuries and lacerations); the validator counts them apart. (Corrected
+  after the audit of a43648e: the first answer read as if the cover paid for the car.)
 
 **9. Deductible reimbursements in the bulk reserve's reported losses.** Confirmed.
 - **What was wrong:** `ibnr_estimate.reported_incurred` counted `Deductible Reimbursement` payments, which pass part

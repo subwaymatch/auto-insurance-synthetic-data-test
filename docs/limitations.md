@@ -237,18 +237,20 @@ Those synthetic figures are plausible but unverified.
   withdrawals are probably concentrated in minor injuries; the data has no target for the gradient.
 - Payment patterns, reserve review cycles and timing (rating lead times, driving-record posting lags, replacement
   delays, endorsement processing) are judgment calls. So are the newer ones, none anchored to a source: a total
-  loss is valued 3 to 10 business days after its feature opens (and taken to be one, for routing the claim, 3
-  business days after); a total-loss rental is paid for up to 5 days after the settlement; 65% of precautionary
+  loss is valued 3 to 10 business days after its feature opens, and the claim moves to the total-loss unit that day
+  (`claim_feature.total_loss_date`); a total-loss rental is paid for up to 5 days after the settlement; 65% of precautionary
   injury claims open on the formula reserve and are cut to the nominal one 30 to 90 days in (never while the
   claimant has an attorney); half of the pursued at-fault injury claims set up at first notice open on the nominal
   reserve and are raised 30 to 150 days in, or sooner: within 3 business days of an attorney's letter or a suit,
   and by the first payment; an underinsured motorist claim is opened weeks or months after the crash (a median of
-  about two months, an eighth within a week), and the other driver's insurer tenders its limit between the opening
-  and the company's first payment; after a cancellation for non-payment the account is held for the 30-day
+  about two months, an eighth within a week), and the other driver's insurer tenders its limit once for the
+  accident, between the first of its underinsured claims opening and the company's first payment on any of them
+  (`claim_feature.other_insurer_payment_date`), the claims reserved within the policy's own limits until then; after a cancellation for non-payment the account is held for the 30-day
   reinstatement window before a final balance is billed; and about one new policy in twenty starts with a car
   bought new the day the policy was written. A total loss whose valuation leaves the reserve where it was writes no
-  reserve transaction, so a valued total loss can show no review. The answer key's expected rental cost on a total
-  loss does not reflect the cap at the settlement plus 5 days, so rental runs a few percent below expected.
+  reserve transaction, so a valued total loss can show no review; its `total_loss_date` still shows the valuation.
+  The answer key's expected rental cost on a total loss does not reflect the cap at the settlement plus 5 days, so
+  rental runs a few percent below expected.
 - Case reserves are capped so that paid plus reserve stays within each limit. Where an accident's
   injury claimants share a per-accident limit, the room is shared from what is known each day (payments to
   date and current estimates), rebalanced at the end of each business day with news

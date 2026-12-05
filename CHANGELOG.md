@@ -138,6 +138,11 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
    attorneys, suits and payments; a change keyed after the valuation date is not booked by it; one bill is out at a
    time; renewals are priced with the company's own changes and numbered when they take effect; and a dozen smaller
    fixes, from claimants' ages to the catastrophe treaty's cost.
+28. **Unreleased, An audit of a43648e (PR_LINK).**
+   Records already in the books stay as they were when later ones are added: billing's draws belong to the bill,
+   payment or refund they are for; a claim moves to the total-loss unit the day the car is valued
+   (`claim_feature.total_loss_date`); and an underinsured motorist claim is reserved on the policy's own limits
+   until the other driver's insurer tenders (`claim_feature.other_insurer_payment_date`).
 
 ### Releases
 
@@ -170,6 +175,36 @@ published files; it is given where the changelog recorded it.
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
+
+## Unreleased: An audit of a43648e (PR_LINK)
+
+An audit of `main` after PR #33 ([docs/realism-audit-a43648e.md](docs/realism-audit-a43648e.md)) replayed billing,
+claim routing and underinsured motorist reserves with fixed inputs, looking for records that a later event rewrites
+or that act on something not yet known. It found four issues (one high, two medium, one low), and all are fixed.
+
+Figures are for the default run after these changes (content hash `e43e21c78330bed5`): 30,317 claims, an overall
+loss ratio of 69.7% (claims, payments and loss ratios are unchanged), 411 checks, passed by seeds 101, 7, 11, 23 and
+42 as well. `docs/review_response.md` ("Audit of a43648e") answers each finding with before and after counts.
+
+- **Billing that does not rewrite itself.** Billing drew each kind of draw as one block from one stream, so a bill
+  added later (an endorsement, a cancellation's refund) shifted the draws of every bill after it: in the audit's
+  replay a May endorsement moved January to March receipts. Every draw is now keyed to what it is for
+  (`refdata.keyed`): a payment, late fee, returned draft or redraft to its bill (term, instalment, and for an
+  endorsement's own bill the day it took effect), a refund to the change or settlement it repays, a household's
+  way of paying to the policy. Premium transactions' processing days and customer notices are keyed the same way.
+  A later event leaves the bills, numbers, payments, refunds and notices before it unchanged.
+- **Total losses moved when valued.** The claim moved to the Total Loss and Theft Unit three business days after the
+  damage feature opened, while the car was valued 3 to 10 business days in: 86% of these transfers came first.
+  Routing now reads the valuation day, published as `claim_feature.total_loss_date`; no transfer precedes it.
+- **Underinsured motorist reserves.** The other insurer's payment capped the reserves from the opening, before it
+  had tendered. The tender is now drawn once for the accident before the reserves; until it, the claim is reserved
+  within the policy's own limits, and on the day of the tender reviewed against what is left. The day is published
+  as `claim_feature.other_insurer_payment_date`.
+- **Documentation.** The answer to the earlier audit's finding on underinsured motorist claims opened at notice is
+  corrected (the cover is for the insured's injuries, not the car); the samples' README says they follow `main`;
+  the README, the data dictionary, `docs/limitations.md` and `docs/schema_changes.md` cover the two new columns.
+- **Validator and tests.** `validate.py` adds `integrity_audit_a43648e_claims`; its routing and reserve-sharing
+  checks read the new dates. `tests/test_audit_a43648e.py` covers the fixes.
 
 ## Unreleased: An audit of v1.1.19 ([PR #33](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/33))
 

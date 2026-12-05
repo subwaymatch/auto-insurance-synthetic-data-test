@@ -51,10 +51,8 @@ VACANCY_DAYS = (5, 45)                                              # a desk sta
 # open, a vehicle theft or a car found a total loss, glass or roadside assistance, a car garaged in Chicago, the rest
 CATASTROPHE_OFFICE, INJURY_OFFICE, TOTAL_LOSS_OFFICE, EXPRESS_OFFICE, CITY_OFFICE, SUBURBAN_OFFICE = 6, 3, 5, 4, 1, 2
 INJURY_FEATURES = ("BI", "UM")              # bodily injury and uninsured motorist bodily injury (medical payments stays)
-# ASSUMED: a car is found a total loss at its appraisal, this many business days after its physical damage feature is
-# opened (the appraisal claims._schedule waits for before an interim repair payment); sooner if the car is paid for,
-# or its gap cover set up, before then (either is done only once it has been found one)
-TOTAL_LOSS_APPRAISAL_DAYS = 3
+# A car is found a total loss the day the company values it (claims: value_day, VALUATION_BUSINESS_DAYS after its
+# physical damage feature opens), the day the claim file's reserve is set to the car's value: routing moves the file then
 
 # ------------------------------------------------------------------------------------------- vendors
 WORDS = ["Lakeland", "Prairie", "Midwest", "Heartland", "Great Lakes", "Tri-State", "Windy City", "Fox Valley", "North Shore",
@@ -216,8 +214,7 @@ class Roster:
         return out
 
 
-def routing(cal, claims: pd.DataFrame, feats: pd.DataFrame, paid_day: np.ndarray, city: np.ndarray,
-            last_day: np.ndarray) -> dict:
+def routing(cal, claims: pd.DataFrame, feats: pd.DataFrame, city: np.ndarray, last_day: np.ndarray) -> dict:
     """Which office handles each claim, and from when, decided each day on what is known that day.
 
     The rule, by the first that applies: a catastrophe claim to the Catastrophe Response Team (6); a claim with a
@@ -225,17 +222,17 @@ def routing(cal, claims: pd.DataFrame, feats: pd.DataFrame, paid_day: np.ndarray
     or a car found a total loss, to the Total Loss and Theft Unit (5); glass and roadside assistance to the Express and
     Glass Desk (4); a car garaged in Chicago to the Chicago City Field Office (1); the rest to the Suburban Auto Damage
     Center (2). On the report day it reads what is known then: the cause, the catastrophe, where the car is garaged, the
-    features opened by that day. A theft is known from the report. A car is found a total loss at its appraisal,
-    TOTAL_LOSS_APPRAISAL_DAYS business days after its physical damage feature opened, or sooner if it is paid for or
-    its gap cover set up before then. When an injury feature opens later on a claim handled elsewhere, or a car on a
+    features opened by that day. A theft is known from the report. A car is found a total loss the day the company
+    values it (claims: value_day), which is when the claim file's reserve is set to the car's value; nothing is paid for
+    it, and no gap cover set up, before then. When an injury feature opens later on a claim handled elsewhere, or a car on a
     claim handled elsewhere is found a total loss, the file is transferred that day (the next business day, if that day
     is not one) to the office the rule then names, if that changes; an injury claim stays with the Casualty and Injury
     Unit, and a catastrophe claim with its team. Nothing after `last_day` (the claim's close, or the valuation date
     while it is open) is known, so no transfer is made after it.
 
     claims: the reported claims in claim_id order (peril, cat, report_day); feats: their features (claim_id, cvg,
-    open_day, total); paid_day: by feature, the day it first paid a loss (a large number if it has not); city: by
-    claim, whether the car was garaged in Chicago at the loss.
+    open_day, total, value_day: the day a total loss is valued); city: by claim, whether the car was garaged in Chicago
+    at the loss.
 
     Returns dict(first: the office on the report day; moves: the transfers, a frame of (claim, day, office) in claim
     and day order; final: the office on `last_day`; home: the office the rule names once every feature known at the
@@ -258,11 +255,9 @@ def routing(cal, claims: pd.DataFrame, feats: pd.DataFrame, paid_day: np.ndarray
 
     injury = first_by_claim(np.isin(cvg, INJURY_FEATURES), opened)
     total = feats.total.to_numpy().astype(bool)
-    found = np.full(len(feats), never, dtype=np.int64)
-    if total.any():
-        appraisal = cal._offset(opened[total], TOTAL_LOSS_APPRAISAL_DAYS)
-        found[total] = np.minimum(appraisal, np.asarray(paid_day, dtype=np.int64)[total])
-    found = np.where(cvg == "GAP", opened, found)
+    valued = np.minimum(feats.value_day.to_numpy().astype(np.int64), never)
+    found = np.where(total, valued, never)
+    found = np.where(cvg == "GAP", opened, found)          # (a gap claim is set up once the car has been valued)
     wreck = np.minimum(first_by_claim(found < never, found), np.where(theft, report, never))
     # (what happened by the report day is known on it; anything later moves the file on a business day)
     def business(d) -> np.ndarray:
