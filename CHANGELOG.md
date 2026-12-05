@@ -96,30 +96,30 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
     wreck reported before the renewal takes effect revises the renewal, a claimant killed in a crash is paid through
     their estate, a replacement arriving on a renewal date joins the telematics program, and contacts stop when a
     cancellation is on the books, not from its backdated date.
-21. **Unreleased, An audit of v1.1.14 and the limitations that could be built ([PR #23](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/23)).** Seven
+21. **2026-12-01, [v1.1.15](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.15): An audit of v1.1.14 and the limitations that could be built ([PR #23](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/23)).** Seven
     audit findings fixed (first notice before a wrecked car's removal, mileage at real levels, tax and fees on a total
     loss, a premium waiver rule, payments in the order made, stale checks and unclaimed property, licensing ages),
     and 23 documented limitations built: reinstatement, coverage changes, an account that moves over the years,
     roadside assistance, two more coverages, excluded drivers, loans and lienholders, comparative fault, claim
     files, quote versions, producer and agency departures, an income statement and reinsurance. Nine new tables.
-22. **Unreleased, An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/24)).** Each
+22. **2026-12-01, [v1.1.16](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.16): An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/24)).** Each
    company's books hold the terms written in it (a policy moved at a renewal had taken its past claims and cessions
    with it, leaving Prairie Path Casualty insolvent), a renewal is billed and paid on the plan chosen for it, a
    reinstated term is billed as any other and pays no lapse loss before it is reinstated, tax and fees on a total loss
    are reserved only once a replacement is shown, the renewal review counts the drivers of the offer date, crashes
    with an excluded driver are denied at the desk, declined prospects come on top of the quotes offered, and eight
    smaller fixes.
-23. **Unreleased, An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/25)).** A
+23. **2026-12-02, [v1.1.17](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.17): An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/25)).** A
    lease ends when it matures (handed back, extended a few months, or bought with cash or a loan) and a car bought
    during a policy is leased only if new; a special investigation is decided on what the claim showed that day; the
    catastrophe treaty is sized on the endorsements booked as well; the bulk reserve splits premium by what each
    transaction changed; the real-data comparison reads each term's own plan and score and counts calendar years; and
    the release summary gives the drivers of the period and the policies and drivers in force at its end.
-24. **Unreleased, Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26)).**
+24. **2026-12-02, [v1.1.18](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.18): Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26)).**
    Each zip holds its tables and `data_dictionary.csv`, every table and column described, and nothing else: the
    documentation, the run summary and the answer key's rating plan stay out. The release notes no longer call the
    data synthetic, and the samples are in `samples/data`.
-25. **Unreleased, An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26)).**
+25. **2026-12-02, [v1.1.18](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.18): An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26)).**
    A total loss's reserve holds no replacement tax and fees before a purchase is shown, the company's review and
    the household's changes are recorded apart, an investigation closes on what was known that day (and within 180
    days), a lease buyout is owed as bought from its day, the bulk reserve's coverage split uses only what was rated
@@ -156,7 +156,11 @@ published files; it is given where the changelog recorded it.
 | [v1.1.12](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.12) | 2026-11-26 | `936ac8c` | #20 | 43,368 policies to 2026-12-31 | `fd98210cf77e83ca` |
 | [v1.1.13](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.13) | 2026-11-29 | `a698d00` | #21 | 43,368 policies to 2026-12-31 | `0c7f9c9ced41ba29` |
 | [v1.1.14](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.14) | 2026-11-30 | `80003e5` | #22 | 43,368 policies to 2026-12-31 | `e93b8a9a87f74f35` |
-| Unreleased | | | #23, #24, #25, #26, #27 | 43,368 policies to 2026-12-31 | `3e92e80f97e88422` |
+| [v1.1.15](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.15) | 2026-12-01 | `4b59d7f` | #23 | 43,368 policies to 2026-12-31 | `1fbc42682560c17c` |
+| [v1.1.16](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.16) | 2026-12-01 | `3aa2fcf` | #24 | 43,368 policies to 2026-12-31 | `7f6e97ef3d50d064` |
+| [v1.1.17](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.17) | 2026-12-02 | `86cfc11` | #25 | 43,368 policies to 2026-12-31 | `fc09dbeaaab67a7e` |
+| [v1.1.18](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.18) | 2026-12-02 | `30514bc` | #26 | 43,368 policies to 2026-12-31 | `f102a20055cd4a02` |
+| Unreleased | | | #27 | 43,368 policies to 2026-12-31 | `3e92e80f97e88422` |
 
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
@@ -218,7 +222,7 @@ and after counts for both seeds.
 - **Validator and tests.** `validate.py` adds `integrity_audit_v1118_reserves`, `_renewals`, `_ledger`, `_claims`,
   `_vehicles` and `_transfers`. `tests/test_audit_v1118_*.py` cover the fixes.
 
-## Unreleased: An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26))
+## 2026-12-02, [v1.1.18](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.18): An audit of v1.1.17 ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26))
 
 An audit of the state after PR #25 (default run and seed 101; [docs/realism-audit-v1.1.17.md](docs/realism-audit-v1.1.17.md))
 found two high issues, three medium and two lower ones, most of them a decision or figure that used something not
@@ -261,7 +265,7 @@ changes (content hash `f102a20055cd4a02`): 30,089 claims, an overall loss ratio 
 - `validate.py` adds `integrity_audit_v1117` (four checks); `tests/test_audit_v1117.py` and new tests in
   `tests/test_audit_v1116.py` and `tests/test_claim_files.py` cover the fixes and the audit's fixtures.
 
-## Unreleased: Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26))
+## 2026-12-02, [v1.1.18](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.18): Release zips hold only the data and a data dictionary ([PR #26](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/26))
 
 - **What a zip holds.** Each release zip now holds its tables and `data_dictionary.csv` and nothing else.
   `README.md`, `CHANGELOG.md` and `docs/` are no longer copied into every zip (an earlier review had asked for them
@@ -280,7 +284,7 @@ changes (content hash `f102a20055cd4a02`): 30,089 claims, an overall loss ratio 
   repository still carry its name).
 - `tests/test_release.py` packages the samples and checks each zip's files and dictionary.
 
-## Unreleased: An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/25))
+## 2026-12-02, [v1.1.17](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.17): An audit of v1.1.16 ([PR #25](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/25))
 
 An audit of the state after PR #24 (default run and seed 101; [docs/realism-audit-v1.1.16.md](docs/realism-audit-v1.1.16.md))
 found five medium issues and one lower one, mostly in how the generator or its analysis scripts reconstruct a past
@@ -339,7 +343,7 @@ accounts and which only a benchmark.
   (earned premium by coverage group, and with it the estimates) change.
 - Every surrogate key and most figures change, as the random draws do.
 
-## Unreleased: An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/24))
+## 2026-12-01, [v1.1.16](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.16): An audit of v1.1.15 ([PR #24](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/24))
 
 An audit of the state after PR #23 (default run and seed 101; [docs/realism-audit-v1.1.15.md](docs/realism-audit-v1.1.15.md))
 found one high, seven medium and four lower issues and some documentation drift; both books had passed every check.
@@ -414,7 +418,7 @@ before and after counts for both seeds.
 - `claim_feature.reopen_date` can now mark a total loss reopened for tax and fees, with no supplemental payment.
 - Every surrogate key and most figures change, as the random draws do.
 
-## Unreleased: An audit of v1.1.14, and the limitations that could be built ([PR #23](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/23))
+## 2026-12-01, [v1.1.15](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases/tag/v1.1.15): An audit of v1.1.14, and the limitations that could be built ([PR #23](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/23))
 
 An audit of v1.1.14 (default run and seed 101; [docs/realism-audit-v1.1.14.md](docs/realism-audit-v1.1.14.md)) found
 seven issues and reviewed which of the documented limitations could be built. This stage fixes the seven and builds
