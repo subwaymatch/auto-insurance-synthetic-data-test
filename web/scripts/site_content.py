@@ -221,20 +221,34 @@ DIAGRAM_LINKS = [  # (child, parent): the child's foreign key points to the pare
 
 
 def data_model_svg(tables: dict[str, Table], root: str) -> str:
-    box_w, box_h, col_gap, row_gap, top = 214, 38, 52, 20, 44
+    # Box and text sizes go with .dm-name (13.5px) and .dm-rows (12px) in site.css: the longest name,
+    # claim_reserve_transaction, fits the box with 12px to spare on each side.
+    box_w, box_h, col_gap, row_gap, top = 232, 48, 64, 26, 48
+    step = box_h + row_gap
+
+    def bulge(y1: float, y2: float) -> float:
+        """How far a link between two boxes of one column curves out to their left: more the longer it is, so that
+        parallel links do not overlap."""
+        return 14 + 6 * abs(y2 - y1) / step
+
+    # A same-column link's curve reaches 3/4 of its bulge to the left of the column, so the margins leave room for
+    # the first column's longest one (and the dots on the box edges).
+    rows = {name: (ci, ri) for ci, (_, names) in enumerate(DIAGRAM_COLUMNS) for ri, name in enumerate(names)}
+    first = [bulge(rows[c][1] * step, rows[p][1] * step) for c, p in DIAGRAM_LINKS
+             if c in rows and p in rows and rows[c][0] == rows[p][0] == 0]
+    left, right = 8 + 0.75 * max(first, default=0), 8
     pos = {}
     for ci, (_, names) in enumerate(DIAGRAM_COLUMNS):
-        x = 8 + ci * (box_w + col_gap)
+        x = left + ci * (box_w + col_gap)
         for ri, name in enumerate(names):
-            pos[name] = (x, top + ri * (box_h + row_gap), ci)
-    width = 8 * 2 + len(DIAGRAM_COLUMNS) * box_w + (len(DIAGRAM_COLUMNS) - 1) * col_gap
-    height = top + max(len(n) for _, n in DIAGRAM_COLUMNS) * (box_h + row_gap) + 4
+            pos[name] = (x, top + ri * step, ci)
+    width = left + right + len(DIAGRAM_COLUMNS) * box_w + (len(DIAGRAM_COLUMNS) - 1) * col_gap
+    height = top + max(len(n) for _, n in DIAGRAM_COLUMNS) * step - row_gap + 8
     parts = []
     for ci, (label, _) in enumerate(DIAGRAM_COLUMNS):
-        x = 8 + ci * (box_w + col_gap)
-        parts.append(f'<text class="dm-col" x="{x + 2}" y="20">{html.escape(label)}</text>')
-    # Links first, so boxes sit on top of them. Same-column links bulge out on the left by an amount
-    # that grows with their length, so parallel ones do not overlap.
+        x = left + ci * (box_w + col_gap)
+        parts.append(f'<text class="dm-col" x="{x + 2}" y="22">{html.escape(label)}</text>')
+    # Links first, so boxes sit on top of them. Same-column links bulge out on the left.
     for child, parent in DIAGRAM_LINKS:
         if child not in tables or parent not in tables:
             continue
@@ -242,8 +256,8 @@ def data_model_svg(tables: dict[str, Table], root: str) -> str:
         px, py, pc = pos[parent]
         if cc == pc:
             y1, y2 = cy + box_h / 2, py + box_h / 2
-            bulge = 14 + 6 * abs(y2 - y1) / (box_h + row_gap)
-            d = f"M{cx} {y1}C{cx - bulge} {y1} {cx - bulge} {y2} {px} {y2}"
+            b = bulge(y1, y2)
+            d = f"M{cx:g} {y1:g}C{cx - b:g} {y1:g} {cx - b:g} {y2:g} {px:g} {y2:g}"
         else:
             if cc > pc:   # parent on the left
                 x1, x2 = cx, px + box_w
@@ -251,21 +265,21 @@ def data_model_svg(tables: dict[str, Table], root: str) -> str:
                 x1, x2 = cx + box_w, px
             y1, y2 = cy + box_h / 2, py + box_h / 2
             mid = (x1 + x2) / 2
-            d = f"M{x1} {y1}C{mid} {y1} {mid} {y2} {x2} {y2}"
+            d = f"M{x1:g} {y1:g}C{mid:g} {y1:g} {mid:g} {y2:g} {x2:g} {y2:g}"
         parts.append(f'<path class="dm-link" d="{d}"><title>{child} → {parent}</title></path>')
         ex, ey = (px, py + box_h / 2) if cc == pc else (x2, y2)
-        parts.append(f'<circle class="dm-dot" cx="{ex}" cy="{ey}" r="3"/>')
+        parts.append(f'<circle class="dm-dot" cx="{ex:g}" cy="{ey:g}" r="3"/>')
     for name, (x, y, _) in pos.items():
         t = tables.get(name)
         if t is None:
             continue
-        rows = f"{t.rows:,} rows" if t.rows else ""
+        rows_text = f"{t.rows:,} rows" if t.rows else ""
         parts.append(
             f'<a href="{root}data-dictionary/{name}/" class="dm-node"><title>{html.escape(t.grain)}</title>'
-            f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="7"/>'
-            f'<text class="dm-name" x="{x + 12}" y="{y + 17}">{name}</text>'
-            f'<text class="dm-rows" x="{x + 12}" y="{y + 31}">{rows}</text></a>')
-    return (f'<svg class="data-model" viewBox="0 0 {width} {height}" role="img" '
+            f'<rect x="{x:g}" y="{y:g}" width="{box_w}" height="{box_h}" rx="7"/>'
+            f'<text class="dm-name" x="{x + 12:g}" y="{y + 20:g}">{name}</text>'
+            f'<text class="dm-rows" x="{x + 12:g}" y="{y + 36.5:g}">{rows_text}</text></a>')
+    return (f'<svg class="data-model" viewBox="0 0 {width:g} {height:g}" role="img" '
             f'aria-label="How the main tables link">{"".join(parts)}</svg>')
 
 

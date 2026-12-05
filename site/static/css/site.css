@@ -316,17 +316,124 @@ hr { border: 0; margin: 48px 0; }
 
 /* ---------------------------------------------------------------- data model diagram */
 
-.diagram { overflow-x: auto; margin: 32px 0 16px; padding: 0; }
+/* A wide page (`wide: true`) runs its diagrams across the whole window; its text keeps the usual measure, lined up
+   with the header's content column (1184px: .wrap's 1240px less its padding). */
+.page-grid.wide { max-width: none; }
 .page-grid.wide .prose { max-width: none; margin: 0; }
-.page-grid.wide .prose > :not(.diagram) { max-width: 780px; }
-.data-model { display: block; min-width: 980px; width: 100%; height: auto; font-family: "Inter", system-ui, sans-serif; }
-.dm-col { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; fill: var(--text-2); }
+.page-grid.wide .page-head,
+.page-grid.wide .page-body > :not(.diagram, .er-diagram) {
+  max-width: 780px;
+  margin-left: max(0px, calc((100% - 1184px) / 2));
+}
+.diagram { overflow-x: auto; margin: 32px 0 16px; padding: 0; }
+/* Scales with the window, between the width at which its text stays readable (scrolling below it) and the width
+   at which its text would grow too large. */
+.data-model {
+  display: block; width: 100%; min-width: 1100px; max-width: 1700px; height: auto; margin: 0 auto;
+  font-family: "Inter", system-ui, sans-serif;
+}
+.dm-col { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; fill: var(--text-2); }
 .dm-link { fill: none; stroke: var(--line-strong); stroke-width: 1.4; }
 .dm-dot { fill: var(--line-strong); }
 .dm-node rect { fill: var(--bg-sunk); stroke: none; }
 .dm-node:hover rect { fill: var(--accent-soft); }
-.dm-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; fill: var(--text); }
-.dm-rows { font-size: 11px; fill: var(--muted); }
+.dm-name { font-family: var(--mono); font-size: 13.5px; font-weight: 600; fill: var(--text); }
+.dm-rows { font-size: 12px; fill: var(--muted); }
+
+/* ---------------------------------------------------------------- ER diagram */
+/* app/site/ErDiagramCanvas.client.tsx: sizes marked "layout" there set where ELK puts each line's ends. */
+
+.prose .er-diagram { margin: 28px 0 20px; padding: 0; }
+.er-frame {
+  position: relative; display: flex; flex-direction: column; height: clamp(560px, 80vh, 920px); max-width: 1700px;
+  margin: 0 auto; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--bg);
+}
+.er-canvas { position: relative; flex: 1 1 auto; min-height: 0; }
+.er-canvas > .react-flow { position: absolute; inset: 0; }
+.er-placeholder { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 15px; }
+.er-markers { position: absolute; width: 0; height: 0; overflow: hidden; }
+/* React Flow's edge layers are SVGs sized by their content, inside a box of no width: the site's
+   `svg { max-width: 100% }` would make them zero-width, and a zero-width SVG is not drawn at all. */
+.er-frame .react-flow svg { max-width: none; }
+.er-frame .react-flow {
+  --xy-background-color: var(--bg);
+  --xy-background-pattern-color: var(--line-strong);
+  --xy-controls-box-shadow: none;
+  --xy-controls-button-background-color: var(--bg);
+  --xy-controls-button-background-color-hover: var(--bg-sunk);
+  --xy-controls-button-color: var(--text-2);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--line);
+  --xy-attribution-background-color: transparent;
+  font-family: "Inter", system-ui, sans-serif;
+  line-height: 1.35;
+}
+.er-frame .react-flow__controls { border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
+.er-frame .react-flow__controls-button { width: 30px; height: 30px; }
+.er-frame .react-flow__controls-button:last-child { border-bottom: 0; }
+.er-frame .react-flow__attribution a { color: var(--muted); }
+
+.er-node {
+  width: 272px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden;
+  color: var(--text); font-size: 12px; cursor: pointer; transition: opacity .15s;
+}
+.er-node--faded { opacity: .3; }
+.er-node--selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.er-node-header {   /* layout: 38px */
+  height: 38px; display: flex; align-items: center; gap: 7px; padding: 0 6px 0 10px;
+  background: var(--bg-sunk); border-bottom: 1px solid var(--line-strong);
+}
+.er-node-icon { flex-shrink: 0; color: var(--accent); }
+.er-node-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 12.5px; font-weight: 600;
+}
+.er-node-rows { flex-shrink: 0; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.prose .er-node-open { display: inline-flex; flex-shrink: 0; padding: 3px; border-radius: 5px; color: var(--muted); text-decoration: none; }
+.prose .er-node-open:hover { color: var(--accent-text); background: var(--accent-soft); }
+.er-node-columns { padding: 4px 0; }   /* layout: 4px */
+.er-row { position: relative; display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; }   /* layout: 24px */
+.er-row--lit { background: var(--accent-soft); }
+.er-row-keys { display: inline-flex; align-items: center; gap: 2px; width: 28px; flex-shrink: 0; }
+.er-key { flex-shrink: 0; font-size: 12.5px; color: var(--muted); }
+.er-key--pk { color: var(--accent-text); }
+.er-row-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 11.5px;
+}
+.er-row-type { flex-shrink: 0; font-size: 10.5px; color: var(--muted); }
+.er-node-more {   /* layout: 24px */
+  height: 24px; display: flex; align-items: center; padding: 0 10px 0 44px;
+  border-top: 1px dashed var(--line); font-size: 11px; color: var(--muted);
+}
+.er-frame .er-handle { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* Lines keep their width on screen at any zoom: the whole diagram shows at about a third of its size. */
+.er-edge-line { fill: none; stroke: var(--muted); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.er-edge-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; vector-effect: non-scaling-stroke; }
+.er-edge--lit .er-edge-line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 10 5; animation: er-flow .9s linear infinite; }
+.er-edge--dim .er-edge-line { stroke: var(--line-strong); }
+.er-marker path { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+.er-marker-lit path { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+.er-marker-dim path { fill: none; stroke: var(--line-strong); stroke-width: 1.2; }
+@keyframes er-flow { from { stroke-dashoffset: 30; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .er-edge--lit .er-edge-line { animation: none; stroke-dasharray: none; }
+}
+
+.er-toolbar { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.er-count { padding: 3px 8px; border-radius: 6px; background: var(--bg); }
+.er-toggle { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--bg); }
+.er-toggle button {
+  padding: 5px 12px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer;
+}
+.er-toggle button + button { border-left: 1px solid var(--line-strong); }
+.er-toggle button:hover { background: var(--bg-sunk); }
+.er-toggle button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.prose .er-hint {
+  flex: none; margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--bg);
+  font-size: 13.5px; line-height: 1.45; color: var(--text-2);
+}
 
 /* ---------------------------------------------------------------- territory map */
 /* Sequential ramp in the logo's lake blue, six classes of two territories, light to dark. Validated with the
