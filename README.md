@@ -52,7 +52,10 @@ CSV files and much quicker to load, with column types already set (see "Parquet 
 
 Versioned releases (`v1.0.0` and so on) are listed on the [releases page](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/releases).
 To look at the data without downloading it, browse [`samples/`](samples/README.md): the first 100
-rows of every table. To build the data yourself, see below.
+rows of every table. The [website](https://lakefront-dataset.subwaymatch.workers.dev/) has the
+[data dictionary](https://lakefront-dataset.subwaymatch.workers.dev/data-dictionary/) and a
+[SQL viewer](https://lakefront-dataset.subwaymatch.workers.dev/query/) that queries every student table of the `latest`
+release in the browser (not the answer key). To build the data yourself, see below.
 
 ## Quick start
 
@@ -1648,6 +1651,9 @@ autoins/tables.py        output tables and answer key
 autoins/schema.py        each table's primary key and foreign keys (declared in the SQLite release)
 output/                  where generate.py writes (ignored by git; published as releases)
 samples/                 first 100 rows of every table (written by the samples workflow)
+site/                    the website's content: pages in Markdown, the data dictionary (also each release's
+                         data_dictionary.csv), the territory map, icons, stylesheet and fonts
+web/                     the website: a React app on Cloudflare Workers with the SQL viewer on D1 (web/README.md)
 reference/               ZIP reference data, vehicle catalog and its curation, names, Chicago's daily crash and
                          theft index and hour-of-day profiles
 real_data/               a real motor insurance portfolio, for comparison (CC BY 4.0)
@@ -1658,7 +1664,7 @@ scripts/                 build reference/ from public sources (ZIPs, vehicles, n
                          samples; real-data comparison; readme_figures.py prints the run figures the documentation
                          quotes; seed_spread.py builds several seeds and reports each validator band's spread;
                          reserve_diagnostics.py shows case reserve runoff and revisions by coverage and age
-.github/workflows/       release and samples workflows
+.github/workflows/       release and samples workflows, and the website's checks and data loading
 tests/                   python -m unittest discover tests
 CHANGELOG.md             what changed, and why, since the first version
 ```

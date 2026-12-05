@@ -4,8 +4,9 @@ The Lakefront website as a React app on Cloudflare Workers, with a SQL viewer at
 queries on the full dataset in Cloudflare D1. The data is reloaded automatically whenever the generator changes on
 `main` (see [Loading the data](#loading-the-data)).
 
-The GitHub Pages site in [`../site/`](../site/) is unchanged and keeps publishing. This app renders the same
-Markdown pages, data dictionary and stylesheet, so the two sites read the same.
+The site's content is in [`../site/`](../site/): the pages in Markdown, the data dictionary (whose descriptions also
+go into each release's `data_dictionary.csv`), the territory map, icons, the stylesheet and fonts. This app renders
+it.
 
 | Path | What it is |
 | --- | --- |
@@ -15,6 +16,8 @@ Markdown pages, data dictionary and stylesheet, so the two sites read the same.
 | `workers/liveDb.ts` | Which of the two D1 databases holds the newest complete load (tested in `liveDb.test.ts`) |
 | `workers/sqlGuard.ts` | What makes the API read-only (tested in `sqlGuard.test.ts`) |
 | `scripts/export_content.py` | Renders `site/content/*.md` and `site/dictionary/` to `app/generated/content.json` |
+| `scripts/site_content.py` | What it renders with: Markdown, links to the dictionary, the data model diagram, the territory map and the dictionary checks |
+| `requirements.txt` | The Python package `export_content.py` needs (Markdown) |
 | `scripts/build_d1_sql.py` | Writes the student tables as one SQL file to load into D1 |
 | `scripts/load_d1.py` | Loads that file into the D1 database the site is not serving |
 
@@ -31,7 +34,7 @@ Instructors get the answer key from the release files, as before.
 Needs Node 22 and Python 3.13.
 
 ```bash
-pip install -r ../site/requirements.txt
+pip install -r requirements.txt
 ```
 
 ```bash
@@ -99,14 +102,16 @@ There is no database to create by hand, and no id to commit.
    | Worker name | `lakefront-dataset`. It must match `name` in `wrangler.jsonc`. |
    | Production branch | `main` |
    | Root directory | `web` |
-   | Build command | `pip install -r ../site/requirements.txt && npm run build` |
+   | Build command | `pip install -r requirements.txt && npm run build` |
    | Deploy command | `npx wrangler deploy` |
-   | Non-production branch deploy command | `npx wrangler versions upload` |
+   | Preview command (shown as Version command in the Worker's settings) | `npx wrangler versions upload` |
    | Build watch paths, include | `web/*`, `site/*`, `samples/*`, `autoins/schema.py`, `brand/logo/*` |
 
-2. Let the build token use D1. The token Workers Builds creates can edit Workers, KV and R2 but not D1, and Wrangler
-   needs D1 to find or create the databases. Under My Profile, API Tokens, edit that token and add the permission
-   Account, D1, Edit. If a build already failed without it, retry the build.
+   Leave "Builds for non-production branches" on, and do not select "Set up Worker Previews": see the end of this
+   section.
+2. Check that the build token can use D1, which Wrangler needs to find or create the databases. The token Workers
+   Builds creates for a new Worker includes Account, D1, Edit; an older one may not. If a build fails on the D1
+   databases, add that permission to the token (My Profile, API Tokens) and retry the build.
 3. Let GitHub load the data. Create an API token with the permission Account, D1, Edit (My Profile, API Tokens,
    Create Token, Custom token), and add two repository secrets on GitHub (Settings, Secrets and variables, Actions):
    `CLOUDFLARE_API_TOKEN`, that token, and `CLOUDFLARE_ACCOUNT_ID`, the account's id (on the Workers & Pages
@@ -114,14 +119,14 @@ There is no database to create by hand, and no id to commit.
    data in several minutes. Until then the site works and the SQL viewer shows no tables.
 
 Workers Builds installs the npm packages from `package-lock.json` before the build command runs. The build command
-installs Markdown and Jinja2 because `npm run build` starts with `scripts/export_content.py`, which renders the site's
-pages from `../site/`. Node is pinned to 22 by `.node-version`; Python is the build image's.
+installs Markdown (`requirements.txt`) because `npm run build` starts with `scripts/export_content.py`, which renders
+the site's pages from `../site/`. Node is pinned to 22 by `.node-version`; Python is the build image's.
 
 `wrangler deploy` and `wrangler versions upload` read the configuration the build writes (`build/server/wrangler.json`,
 found through `.wrangler/deploy/config.json`), so the D1 and rate limiting bindings come from `wrangler.jsonc`.
-Preview versions use the same database, which the API only reads. Do not use `npx wrangler preview` for other
-branches (the dashboard may offer it): it binds only databases listed with an id under `previews`, so a preview would
-have no database.
+Versions uploaded from other branches use the same databases, which the API only reads, and get a version URL. Do
+not use `npx wrangler preview` for other branches (the dashboard offers it, and "Set up Worker Previews" switches to
+it, for good): it binds only databases listed with an id under `previews`, so a preview would have no database.
 
 To deploy by hand instead: `npm run deploy`. If that deploy creates the databases, Wrangler writes their ids into
 `wrangler.jsonc`; committing that change and discarding it both work.

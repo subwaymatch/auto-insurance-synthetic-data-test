@@ -8,7 +8,7 @@ export default defineConfig({
     tsconfigPaths: true,
   },
   server: {
-    // The site's stylesheet and fonts live in ../site/static/, shared with the GitHub Pages site.
+    // The site's stylesheet and fonts live in ../site/static/, with the rest of the site's content.
     fs: { allow: [".."] },
   },
 });

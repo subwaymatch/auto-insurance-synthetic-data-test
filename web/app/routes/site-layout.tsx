@@ -1,6 +1,6 @@
 import { isRouteErrorResponse, Outlet, useRouteError, useRouteLoaderData } from "react-router";
 import type { Route } from "./+types/site-layout";
-// The GitHub Pages site's stylesheet, used as is; its fonts are bundled from site/static/fonts/.
+// The site's stylesheet, in site/static/css/; its fonts are bundled from site/static/fonts/.
 import siteCss from "../../../site/static/css/site.css?url";
 import { chrome } from "../content.server";
 import { SiteFooter, SiteHeader } from "../site/Chrome";
