@@ -925,6 +925,19 @@ html[data-playground-theme="light"] .sql-result-ok {
   overflow: auto;
 }
 
+/* Room to scroll past the last row. Without it the final row stops flush
+   against the pager, the hardest place in the pane to read, and a page that
+   ends looks the same as one that was cut off. A few rows' worth of blank
+   says "this is the end of the page". It is a flex item at the end of the
+   scroll container rather than padding on the table, so a zero-row result's
+   "No rows returned." still sits directly under the header, and a result
+   that ends well short of the pane's bottom gets no scrollbar from it. */
+.sql-result-sets::after {
+  content: "";
+  flex: 0 0 auto;
+  height: 96px;
+}
+
 /* Flash-wrapper: plays a quick fade-in whenever the animation class is
    toggled (remove + reflow + add) on a new query result. The wrapper is
    a proper flex child so the result table fills available height. */
