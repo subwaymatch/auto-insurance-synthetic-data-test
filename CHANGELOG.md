@@ -138,7 +138,7 @@ v1.1.0. Figures for stages 1 to 4 are for the default run at the time (seed 2025
    attorneys, suits and payments; a change keyed after the valuation date is not booked by it; one bill is out at a
    time; renewals are priced with the company's own changes and numbered when they take effect; and a dozen smaller
    fixes, from claimants' ages to the catastrophe treaty's cost.
-28. **Unreleased, An audit of a43648e (PR_LINK).**
+28. **Unreleased, An audit of a43648e ([PR #35](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/35)).**
    Records already in the books stay as they were when later ones are added: billing's draws belong to the bill,
    payment or refund they are for; a claim moves to the total-loss unit the day the car is valued
    (`claim_feature.total_loss_date`); and an underinsured motorist claim is reserved on the policy's own limits
@@ -176,7 +176,7 @@ published files; it is given where the changelog recorded it.
 Every release is seed 20250101 from 1 January 2022, and the same seed and options always produce
 byte-identical files with the pinned library versions (`requirements.txt`).
 
-## Unreleased: An audit of a43648e (PR_LINK)
+## Unreleased: An audit of a43648e ([PR #35](https://github.com/subwaymatch/lakefront-auto-insurance-dataset/pull/35))
 
 An audit of `main` after PR #33 ([docs/realism-audit-a43648e.md](docs/realism-audit-a43648e.md)) replayed billing,
 claim routing and underinsured motorist reserves with fixed inputs, looking for records that a later event rewrites

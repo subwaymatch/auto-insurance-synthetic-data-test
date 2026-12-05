@@ -34,9 +34,10 @@ def keyed(seed: int, name: str, *keys) -> np.ndarray:
     there are, so adding a later event leaves the earlier ones as they were."""
     rows = np.broadcast_arrays(*[np.asarray(k, dtype=np.int64) for k in keys])
     h0 = (seed * 0x9E3779B97F4A7C15 + (zlib.crc32(name.encode()) << 17)) & _M64
-    h = _mix64(np.full(rows[0].shape, h0, dtype=np.uint64))
-    for k in rows:
-        h = _mix64(h + np.uint64(0x9E3779B97F4A7C15) + np.ascontiguousarray(k).view(np.uint64))
+    with np.errstate(over="ignore"):            # (scalar keys warn on the wrap-around arrays make silently)
+        h = _mix64(np.full(rows[0].shape, h0, dtype=np.uint64))
+        for k in rows:
+            h = _mix64(h + np.uint64(0x9E3779B97F4A7C15) + np.ascontiguousarray(k).view(np.uint64))
     return (h >> np.uint64(11)).astype(np.float64) * 2.0 ** -53
 
 
